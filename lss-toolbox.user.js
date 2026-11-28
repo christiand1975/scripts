@@ -3368,18 +3368,18 @@
     });
 
 
-    // ======================================================================
-    // MODUL 7: Kauf-Check (Fahrzeugkauf + Ausbildungs-Check + Zuweisung)
-    // Pro Fahrzeug mit Ausbildungsanforderung kommt ein Knopf "Check & Kauf":
-    //   1) freies Personal der Wache mit der Ausbildung zählen (Bedarf je Lehrgang aus den LSSM-Daten)
-    //   2) nur bei genug Personal kaufen (Credits-Link der Seite)
-    //   3) neues Fahrzeug finden und das Personal zuweisen
+  // ======================================================================
+    // MODUL 7: Kauf + Zuweisung
+    // Pro Fahrzeug mit Ausbildungsanforderung kommt ein Knopf "Kaufen + Zuweisen":
+    //   1) Fahrzeug wird IMMER gekauft (Credits-Link der Seite)
+    //   2) reicht das freie Personal mit der Ausbildung, wird es dem neuen Fahrzeug zugewiesen
+    //   3) reicht es nicht (oder klappt die Zuweisung nicht), bleibt das Fahrzeug gekauft und geht auf Status 6
     // Einfügen direkt VOR dem Block "NEUES MODUL HINZUFÜGEN".
     // ======================================================================
     register({
         id: 'kaufcheck',
-        name: 'Kauf-Check (Kauf + Zuweisung)',
-        description: 'Prüft vor dem Kauf, ob genug freies Personal mit der Ausbildung da ist, kauft und weist es danach zu.',
+        name: 'Kauf + Zuweisung',
+        description: 'Kauft das Fahrzeug immer, weist Personal mit der nötigen Ausbildung zu; reicht es nicht, wird das Fahrzeug auf Status 6 gesetzt.',
         where: '/buildings/…/vehicles/new',
         match: loc => /^\/buildings\/\d+\/vehicles\/new/.test(loc.pathname),
 
@@ -3664,55 +3664,91 @@
                 return { ok, fail, missing };
             }
 
-            // ── Ablauf pro Fahrzeug ─────────────────────────────────────────────
+            // ── Status 6 (nicht einsatzbereit) ──────────────────────────────────
+            // Erst GET, dann POST (je nachdem, was der Server für /set_fms annimmt); danach per API prüfen.
+            async function setStatus6(vid) {
+                for (const method of ['GET', 'POST']) {
+                    try {
+                        const opts = { credentials: 'same-origin', headers: hdr() };
+                        if (method !== 'GET') opts.method = method;
+                        const res = await fetch('/vehicles/' + vid + '/set_fms/6', opts);
+                        if (!res.ok) { log('set_fms/6 per ' + method + ': HTTP ' + res.status); continue; }
+                    } catch (e) { log('set_fms/6 per ' + method + ': ' + e.message); continue; }
+                    await sleep(800);
+                    const v = (await loadVehicles()).find(x => x.id === vid);
+                    const fms = v ? (v.fms_real !== undefined ? v.fms_real : v.fms_show) : undefined;
+                    if (fms === undefined) return 'unverified';
+                    if (Number(fms) === 6) return 'ok';
+                    log('Status nach ' + method + ' ist ' + fms + ', nicht 6');
+                }
+                return 'failed';
+            }
+
+            // ── Ablauf pro Fahrzeug: IMMER kaufen; Personal zuweisen; bei zu wenig Personal Status 6 ──
             async function run(link, typeId, reqs, btn) {
                 if (busy) return;
                 busy = true;
                 btn.disabled = true;
                 try {
                     status('Prüfe Personal …');
-                    const per = await loadPersonnel();
-                    if (per.linkCount === 0 && per.assignedApi > 0) {
-                        alert('Kauf gesperrt: Die Fahrzeug-Zuweisungen des Personals konnten nicht erkannt werden ' +
-                            '(laut API sind ' + per.assignedApi + ' Personen zugewiesen, auf der Seite ist keine zu sehen). ' +
-                            'Bitte "Diagnose" ausführen.');
-                        return;
-                    }
-                    const res = plan(reqs, per.people);
-                    const txt = res.lines.map(l => '• ' + l.name + ': ' + l.have + ' von ' + l.need + ' frei (passend gesamt: ' + l.total + ')').join('\n');
-                    if (!res.ok) {
-                        status('Zu wenig Personal – nicht gekauft.');
-                        alert('Kauf gesperrt – zu wenig freies Personal:\n\n' + txt);
-                        return;
-                    }
+                    let per = null;
+                    try { per = await loadPersonnel(); } catch (e) { log('Personal nicht ladbar: ' + e.message); }
+                    // Zuweisungen auf der Seite nicht erkennbar -> kein sicherer Stand, dann nichts zuweisen
+                    const reliable = !!per && !(per.linkCount === 0 && per.assignedApi > 0);
+                    const res = reliable ? plan(reqs, per.people) : null;
+                    const enough = !!(res && res.ok);
                     const doAssign = ctx.get('assign', true);
-                    if (ctx.get('confirm', true)) {
-                        const hint = per.linkCount !== per.assignedApi
-                            ? '\n\nHinweis: erkannte Zuweisungen ' + per.linkCount + ', laut API ' + per.assignedApi + '.' : '';
-                        if (!confirm('Personal reicht:\n\n' + txt + '\n\nKaufen' + (doAssign ? ' und ' + res.ids.length + ' Personen zuweisen' : '') + '?' + hint)) {
-                            status('Abgebrochen.');
-                            return;
-                        }
+                    const partial = ctx.get('partial', false);
+                    const need = reqs.map(r => r.need + '× ' + r.name).join(', ');
+                    const lineTxt = res ? res.lines.map(l => '• ' + l.name + ': ' + l.have + ' von ' + l.need + ' frei').join('\n') : '(Personalstand nicht sicher erkennbar)';
+
+                    if (ctx.get('confirm', false)) {
+                        const after = !doAssign ? 'Kaufen (ohne Zuweisung).'
+                            : enough ? 'Personal reicht: kaufen und ' + res.ids.length + ' Personen zuweisen.'
+                            : 'Personal reicht NICHT: kaufen und danach auf Status 6 setzen.';
+                        if (!confirm('Benötigt: ' + need + '\n\n' + lineTxt + '\n\n' + after)) { status('Abgebrochen.'); return; }
                     }
-                    const before = new Set(per.vehicles.map(v => v.id));
+
+                    const before = new Set((per ? per.vehicles : await loadVehicles()).map(v => v.id));
                     status('Kaufe …');
                     await buy(link);
                     log('✔ Gekauft (Typ ' + typeId + ')');
                     const created = await waitForNew(before, typeId);
                     if (!created.length) {
                         status('Gekauft, neues Fahrzeug nicht gefunden.');
-                        alert('Das Fahrzeug wurde gekauft, aber noch nicht in der Fahrzeugliste gefunden. Die Zuweisung bitte später manuell oder erneut anstoßen.');
+                        alert('Das Fahrzeug wurde gekauft, aber nicht in der Fahrzeugliste gefunden. Zuweisung/Status 6 bitte manuell prüfen.');
                         return;
                     }
-                    if (doAssign) {
+                    const vid = created[0];
+                    if (!doAssign) { status('Gekauft (ohne Zuweisung).'); return; }
+
+                    let fully = false, assignedTxt = '';
+                    const toAssign = enough ? res.ids : (partial && res ? res.ids : []);
+                    if (toAssign.length) {
                         status('Weise Personal zu …');
                         await pause();
-                        const r = await assignPersonnel(created[0], res.ids);
-                        const v = (await loadVehicles()).find(x => x.id === created[0]);
-                        status('Fertig: ' + r.ok + ' zugewiesen' + (r.fail ? ', ' + r.fail + ' Fehler' : '') +
-                            (v ? ' (API: ' + (v.assigned_personnel_count || 0) + ' auf dem Fahrzeug)' : ''));
+                        try {
+                            const r = await assignPersonnel(vid, toAssign);
+                            fully = enough && r.fail === 0 && r.missing === 0 && r.ok === toAssign.length;
+                            assignedTxt = r.ok + ' zugewiesen' + (r.fail ? ', ' + r.fail + ' Fehler' : '');
+                        } catch (e) {
+                            log('✖ Zuweisung: ' + e.message);
+                            assignedTxt = 'Zuweisung fehlgeschlagen';
+                        }
                     } else {
-                        status('Gekauft (ohne Zuweisung).');
+                        assignedTxt = 'niemand zugewiesen';
+                    }
+
+                    if (fully) {
+                        status('Fertig: ' + assignedTxt + ', Fahrzeug bleibt einsatzbereit.');
+                    } else {
+                        status('Setze Status 6 …');
+                        await pause();
+                        const st = await setStatus6(vid);
+                        const why = !reliable ? 'Personalstand unsicher' : (enough ? 'Zuweisung unvollständig' : 'zu wenig Personal mit Ausbildung');
+                        status('Gekauft, ' + assignedTxt + ' (' + why + '). Status 6: ' +
+                            (st === 'ok' ? 'gesetzt ✔' : st === 'unverified' ? 'gesendet (nicht prüfbar)' : 'FEHLGESCHLAGEN – bitte manuell setzen'));
+                        if (st === 'failed') alert('Das Fahrzeug wurde gekauft, aber Status 6 konnte nicht gesetzt werden. Bitte manuell auf 6 setzen!');
                     }
                     const refresh = document.getElementById('lss-ac-refresh');
                     if (refresh) refresh.click();
@@ -3737,8 +3773,9 @@
             const box = document.createElement('div');
             box.id = 'lss-kaufcheck';
             box.innerHTML = `
-                <b>🛒 Kauf-Check</b>
+                <b>🛒 Kauf + Zuweisung</b>
                 <label style="margin-left:12px"><input type="checkbox" id="lss-kc-assign"> nach dem Kauf Personal zuweisen</label>
+                <label><input type="checkbox" id="lss-kc-partial"> bei zu wenig Personal vorhandene Ausgebildete trotzdem zuweisen</label>
                 <label><input type="checkbox" id="lss-kc-confirm"> vor dem Kauf nachfragen</label>
                 <button type="button" id="lss-kc-diag" class="btn btn-xs btn-default">Diagnose</button>
                 <span id="lss-kc-status"></span>
@@ -3749,7 +3786,9 @@
 
             const $ = id => box.querySelector('#' + id);
             $('lss-kc-assign').checked = ctx.get('assign', true);
-            $('lss-kc-confirm').checked = ctx.get('confirm', true);
+            $('lss-kc-confirm').checked = ctx.get('confirm', false);
+            $('lss-kc-partial').checked = ctx.get('partial', false);
+            $('lss-kc-partial').addEventListener('change', e => ctx.set('partial', e.target.checked));
             $('lss-kc-assign').addEventListener('change', e => ctx.set('assign', e.target.checked));
             $('lss-kc-confirm').addEventListener('change', e => ctx.set('confirm', e.target.checked));
 
@@ -3808,7 +3847,7 @@
                         b.type = 'button';
                         b.className = 'btn btn-xs btn-primary lsskc-btn';
                         b.style.marginLeft = '6px';
-                        b.textContent = '✔ Check & Kauf';
+                        b.textContent = '🛒 Kaufen + Zuweisen';
                         b.title = 'Benötigt: ' + reqs.map(r => r.need + '× ' + r.name).join(', ');
                         b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); run(a, tid, reqs, b); });
                         a.insertAdjacentElement('afterend', b);
