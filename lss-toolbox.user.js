@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.3
+// @version      2.3.4
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser)
 // @match        https://www.leitstellenspiel.de/*
 // @run-at       document-idle
@@ -16,7 +16,7 @@
     // ======================================================================
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
-    const VERSION = '2.3.3';      // muss zur @version im Header passen
+    const VERSION = '2.3.4';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -3367,6 +3367,466 @@
         }
     });
 
+
+    // ======================================================================
+    // MODUL 7: Kauf-Check (Fahrzeugkauf + Ausbildungs-Check + Zuweisung)
+    // Pro Fahrzeug mit Ausbildungsanforderung kommt ein Knopf "Check & Kauf":
+    //   1) freies Personal der Wache mit der Ausbildung zählen (Bedarf je Lehrgang aus den LSSM-Daten)
+    //   2) nur bei genug Personal kaufen (Credits-Link der Seite)
+    //   3) neues Fahrzeug finden und das Personal zuweisen
+    // Einfügen direkt VOR dem Block "NEUES MODUL HINZUFÜGEN".
+    // ======================================================================
+    register({
+        id: 'kaufcheck',
+        name: 'Kauf-Check (Kauf + Zuweisung)',
+        description: 'Prüft vor dem Kauf, ob genug freies Personal mit der Ausbildung da ist, kauft und weist es danach zu.',
+        where: '/buildings/…/vehicles/new',
+        match: loc => /^\/buildings\/\d+\/vehicles\/new/.test(loc.pathname),
+
+        init(ctx) {
+            const bm = location.pathname.match(/\/buildings\/(\d+)\/vehicles\/new/);
+            if (!bm) return;
+            const buildingId = bm[1];
+            const bidNum = parseInt(buildingId, 10);
+            let alive = true;
+            let busy = false;
+            let typesCache = null;
+            let typesFailedAt = 0;
+
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
+            const pause = () => sleep(500 + Math.random() * 500);          // 500–1000 ms zwischen Aktionen
+            const csrf = () => { const m = document.querySelector('meta[name="csrf-token"]'); return m ? m.content : ''; };
+            const hdr = () => ({ 'X-CSRF-Token': csrf(), 'X-Requested-With': 'XMLHttpRequest' });
+            const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+            async function fetchText(url) {
+                const r = await fetch(url, { credentials: 'same-origin' });
+                if (!r.ok) throw new Error('HTTP ' + r.status + ' bei ' + url);
+                return r.text();
+            }
+
+            // ── Ausbildungs-Zuordnung (Kopie aus dem Ausbildungscheck, damit das Modul eigenständig läuft) ──
+            // Zugfahrzeuge ohne eigenen Lehrgangseintrag in den LSSM-Daten, deren Anhänger aber einen Lehrgang verlangen
+            // (abgeleitet aus tractiveVehicles der Anhänger; Stand LSSM-API de_DE).
+            // Bewusst NICHT drin: 41 MzGW (FGr N) – weder LSSM-Daten noch Wiki nennen dafür eine Ausbildung.
+            // 124 MTW-OV: laut Leitstellenspiel-Wiki braucht er "Fachgruppe Rettungshundeführer" (die LSSM-Daten führen dafür den MTW-O).
+            const MISSING_SCHOOLING = {
+                122: { eduName: 'FGr E',                           min: 1 }, // zieht NEA200 (Fachgruppe Elektroversorgung)
+                123: { eduName: 'Fachgruppe Wasserschaden/Pumpen', min: 1 }, // zieht Anh SwPu / Anh 7
+                65:  { eduName: 'Fachgruppe Wassergefahren',       min: 1 }, // zieht Anh MzB / SchlB / MzAB
+                93:  { eduName: 'Rettungshundeführer (THW)',       min: 1 }, // zieht Anh Hund
+                124: { eduName: 'Rettungshundeführer (THW)',       min: 1 }, // laut Wiki
+                149: { eduName: 'Höhenretter',                    min: 1 }, // laut Wiki: Zugfahrzeug für Anh Höhenrettung
+                150: { eduName: 'Höhenretter',                    min: 1 }, // laut Wiki: Zugfahrzeug für Anh Höhenrettung
+            };
+            const EDU_MAP = {
+                'GW-Messtechnik Lehrgang': 'GW-Messtechnik', 'Höhenrettung Lehrgang': 'GW-Höhenrettung',
+                'Wechsellader Lehrgang': 'Wechsellader', 'GW-Taucher Lehrgang': 'GW-Taucher',
+                'GW-Wasserrettung Lehrgang': 'GW-Wasserrettung', 'Flugfeldlöschfahrzeug-Ausbildung': 'Flugfeldlöschfahrzeug',
+                'Rettungstreppen-Ausbildung': 'Rettungstreppen', 'Werkfeuerwehr-Ausbildung': 'Werkfeuerwehr',
+                'Feuerwehr-Verpflegungseinheit': 'Feuerwehr-Verpflegungseinheit', 'NEA200 Fortbildung': 'NEA200',
+                'Bahnrettung': 'Bahnrettung',
+                'Notarzt-Ausbildung': 'Notarzt', 'LNA-Ausbildung': 'LNA (Leitender Notarzt)', 'OrgL-Ausbildung': 'OrgL',
+                'SEG - Einsatzleitung': 'Einsatzleitung (SEG)', 'SEG - GW-San': 'GW-San', 'Betreuungsdienst': 'Betreuungshelfer',
+                'Rettungshundeführer': 'Rettungshundeführer (SEG)', 'Höhenretter': 'Höhenretter',
+                'Einsatzleiter Bergrettung': 'Einsatzleiter Bergrettung', 'Drohnenoperator': 'Drohnenoperator',
+                'Verpflegungshelfer': 'Verpflegungshelfer', 'Windenoperator': 'Windenoperator (RD)', 'Intensivpflege': 'Intensivpflege',
+                'Zugführer (leBefKw)': 'Zugführer (Pol)', 'Hundertschaftsführer (FüKw)': 'Hundertschaftsführer',
+                'Polizeihubschrauber': 'Polizeihubschrauber', 'Hundeführer (Schutzhund)': 'Hundeführer',
+                'Motorradstaffel': 'Motorradstaffel', 'Brandbekämpfung': 'Brandbekämpfung (Pol)', 'Kriminalpolizei': 'Kriminalpolizei',
+                'Dienstgruppenleitung': 'Dienstgruppenleitung', 'Reiterstaffel': 'Reiterstaffel', 'SEK': 'SEK', 'MEK': 'MEK',
+                'Wasserwerfer': 'Wasserwerfer', 'Lautsprecheroperator': 'Lautsprecheroperator',
+                'Zugtrupp': 'Zugtrupp', 'Fachgruppe Räumen': 'Fachgruppe Räumen', 'Fachgruppe Wassergefahren': 'Fachgruppe Wassergefahren',
+                'Fachgruppe Bergungstaucher': 'Fachgruppe Bergungstaucher', 'Fachgruppe Rettungshundeführer': 'Rettungshundeführer (THW)',
+                'Fachgruppe Wasserschaden/Pumpen': 'Fachgruppe Wasserschaden/Pumpen', 'Fachgruppe Schwere Bergung': 'FGr SB',
+                'Fachgruppe Elektroversorgung': 'FGr E', 'Trupp Unbemannte Luftfahrtsysteme': 'Tr UL',
+                'Fachzug Führung und Kommunikation': 'Fachzug Führung und Kommunikation',
+                'Seenotretter': 'Seenotretter', 'Hubschrauberpilot (Seenotrettung)': 'Hubschrauberpilot (Seenotrettung)',
+                'Wasserrettungsausbildung für Notfallsanitäter': 'Wasserrettungsausbildung Notfallsanitäter',
+                'Technik und Sicherheit': 'Technik und Sicherheit', 'Logistik-Verpflegung': 'Logistik-Verpflegung',
+                // Ergänzt (laut LSSM-Daten/Wiki im Spiel vorhanden). Personalname = Kurzname aus der Wiki bzw. gleicher Name:
+                'ELW 2 Lehrgang': 'ELW 2', 'GW-Gefahrgut Lehrgang': 'GW-Gefahrgut', 'Dekon-P Lehrgang': 'Dekon-P',
+                'Feuerwehrkran Lehrgang': 'Feuerwehrkran', 'Drohnen-Schulung': 'Drohnen-Schulung',
+                // nicht in der Wiki (nur LSSM-Daten) – Personalname noch ungeprüft, daher gleicher Name:
+                'Wald- und Vegetationsbrandbekämpfung': 'Wald- und Vegetationsbrandbekämpfung', 'Autobahnpolizei': 'Autobahnpolizei',
+                'Fachgruppe Brückenbau': 'Fachgruppe Brückenbau', 'Kranführer': 'Kranführer',
+            };
+            const bereinige = name => name.toLowerCase()
+                .replace(/lehrgang/g, '').replace(/ausbildung/g, '').replace(/fortbildung/g, '')
+                .replace(/^gw-/, '').replace(/[-_]/g, ' ').replace(/  +/g, ' ').trim();
+            function matchEduName(lssmName, personalName) {
+                const mapped = EDU_MAP[lssmName];
+                if (mapped && mapped.toLowerCase() === personalName.toLowerCase()) return true;
+                const a = lssmName.toLowerCase().trim(), b = personalName.toLowerCase().trim();
+                if (a === b || a.includes(b) || b.includes(a)) return true;
+                // bereinigt nur auf Gleichheit prüfen: "enthält" ließ "LNA (Leitender Notarzt)" als "Notarzt" durchgehen
+                return bereinige(lssmName) === bereinige(personalName);
+            }
+
+            // Anzahl Personen je Lehrgang und Fahrzeug laut Leitstellenspiel-Wiki (Seite "Lehrgänge", Stand der Seite: Jan. 2025).
+            // Nur Lehrgänge, bei denen die Wiki eine Zahl nennt; sonst gelten die LSSM-Regeln.
+            const WIKI_NEED = {
+                'GW-Messtechnik Lehrgang': 1, 'GW-Gefahrgut Lehrgang': 1, 'Höhenrettung Lehrgang': 1,
+                'Flugfeldlöschfahrzeug-Ausbildung': 2, 'Rettungstreppen-Ausbildung': 2, 'ELW 2 Lehrgang': 1,
+                'Dekon-P Lehrgang': 6, 'Feuerwehrkran Lehrgang': 1, 'GW-Taucher Lehrgang': 2, 'GW-Wasserrettung Lehrgang': 4,
+                'Notarzt-Ausbildung': 1, 'Werkfeuerwehr-Ausbildung': 1, 'Intensivpflege': 2, 'NEA200 Fortbildung': 1,
+                'Drohnen-Schulung': 1, 'Feuerwehr-Verpflegungseinheit': 1, 'Verpflegungshelfer': 2, 'Bahnrettung': 1,
+                'Drohnenoperator': 1, 'Betreuungsdienst': 1, 'Einsatzleiter Bergrettung': 1, 'Windenoperator': 1,
+                'Reiterstaffel': 2, 'Fachgruppe Schwere Bergung': 1, 'Fachgruppe Elektroversorgung': 1,
+                'Fachzug Führung und Kommunikation': 1, 'Seenotretter': 1, 'Hubschrauberpilot (Seenotrettung)': 1,
+                'Wasserrettungsausbildung für Notfallsanitäter': 1,
+            };
+            // 'wiki': Zahl der Wiki gewinnt. 'max': der höhere Wert aus Wiki und LSSM-Daten (vorsichtiger).
+            const NEED_MODE = 'wiki';
+
+            // Was braucht ein Fahrzeugtyp? LSSM-Regeln:
+            //   { all: true } -> alle Besatzungsmitglieder (staff.min); { min: N } -> mindestens N; N = 0 -> am Fahrzeug niemand nötig
+            // Anhänger (staff.max = 0) haben keine Besatzung und bekommen keinen Knopf; es werden nie mehr Personen
+            // eingeplant, als ins Fahrzeug passen (staff.max).
+            function requirements(typeId, typ) {
+                const reqs = [];
+                const st = (typ && typ.staff) || null;
+                if (typ && typ.schooling && st && st.max !== 0) {
+                    const seats = st.max === undefined ? Infinity : st.max;
+                    Object.values(typ.schooling).forEach(org => Object.entries(org).forEach(([name, rule]) => {
+                        let api = rule && rule.all ? (st.min || 0) : ((rule && rule.min) || 0);
+                        if (api <= 0 && st.trainingAtScene) api = Math.min(st.trainingAtScene, seats);
+                        const wiki = WIKI_NEED[name];
+                        let need = wiki === undefined ? api : (NEED_MODE === 'max' ? Math.max(wiki, api) : wiki);
+                        need = Math.min(need, seats);
+                        if (need <= 0) return;
+                        const ex = reqs.find(r => r.name === name);       // gleicher Lehrgang unter mehreren Organisationen
+                        if (ex) ex.need = Math.max(ex.need, need); else reqs.push({ name, need });
+                    }));
+                }
+                const miss = MISSING_SCHOOLING[typeId];
+                if (miss && !reqs.some(r => matchEduName(r.name, miss.eduName))) reqs.push({ name: miss.eduName, need: miss.min });
+                return reqs;
+            }
+
+            // ── Daten ───────────────────────────────────────────────────────────
+            async function loadTypes() {
+                if (typesCache) return typesCache;
+                if (Date.now() - typesFailedAt < 30000) throw new Error('Typliste kürzlich nicht ladbar');
+                try {
+                    const r = await fetch('https://api.lss-manager.de/de_DE/vehicles');
+                    if (!r.ok) throw new Error('HTTP ' + r.status);
+                    typesCache = await r.json();
+                    return typesCache;
+                } catch (e) { typesFailedAt = Date.now(); throw e; }
+            }
+
+            async function loadVehicles() {
+                const r = await fetch('/api/buildings/' + buildingId + '/vehicles', { credentials: 'same-origin' });
+                if (!r.ok) throw new Error('HTTP ' + r.status + ' (Fahrzeugliste)');
+                const list = await r.json();
+                return list.filter(v => v.building_id === bidNum);
+            }
+
+            // Frei = keine Fahrzeugverlinkung in der Zeile und Checkbox nicht gesperrt (wie im Lehrgangszuweiser)
+            async function loadPersonnel() {
+                const [html, vehicles] = await Promise.all([
+                    fetchText('/buildings/' + buildingId + '/schooling_personal_select'),
+                    loadVehicles(),
+                ]);
+                const doc = new DOMParser().parseFromString(html, 'text/html');
+                const people = [];
+                let linkCount = 0;
+                doc.querySelectorAll('[id^="school_personal_education_"]').forEach(span => {
+                    const id = span.id.replace('school_personal_education_', '');
+                    const row = span.closest('tr') || span.parentElement;
+                    const cb = row ? row.querySelector('input[type="checkbox"]') : null;
+                    const onVehicle = !!(row && row.querySelector('a[href^="/vehicles/"]'));
+                    if (onVehicle) linkCount++;
+                    people.push({
+                        id,
+                        edus: span.textContent.split(/[,;\n]+/).map(s => s.trim()).filter(Boolean),
+                        busy: onVehicle || !!(cb && cb.disabled),
+                        rowHtml: row ? row.outerHTML : '',
+                    });
+                });
+                const assignedApi = vehicles.reduce((s, v) => s + (v.assigned_personnel_count || 0), 0);
+                return { people, linkCount, assignedApi, vehicles };
+            }
+
+            // Personal je Anforderung einplanen; Personen mit wenigen Ausbildungen zuerst, Spezialisten bleiben frei
+            function plan(reqs, people) {
+                const free = people.filter(p => !p.busy);
+                const used = new Set();
+                const lines = [];
+                let ok = true;
+                const matches = (p, r) => p.edus.some(e => matchEduName(r.name, e));
+                reqs.map(r => ({ r, n: free.filter(p => matches(p, r)).length }))
+                    .sort((a, b) => a.n - b.n)
+                    .forEach(({ r }) => {
+                        const cands = free.filter(p => !used.has(p.id) && matches(p, r))
+                            .sort((a, b) => a.edus.length - b.edus.length);
+                        const take = cands.slice(0, r.need);
+                        take.forEach(p => used.add(p.id));
+                        lines.push({ name: r.name, need: r.need, have: take.length, total: cands.length });
+                        if (take.length < r.need) ok = false;
+                    });
+                return { ok, lines, ids: [...used] };
+            }
+
+            // ── Kauf ────────────────────────────────────────────────────────────
+            async function buy(link) {
+                const href = link.getAttribute('href');
+                const method = (link.getAttribute('data-method') || 'post').toUpperCase();
+                for (let i = 0; i < 3; i++) {
+                    const res = await fetch(href, { method, credentials: 'same-origin', headers: hdr() });
+                    if (res.status === 429) { await sleep(1000 * (i + 1)); continue; }   // nur bei Überlastung wiederholen
+                    if (!res.ok) throw new Error('HTTP ' + res.status + ' beim Kauf');
+                    return;
+                }
+                throw new Error('HTTP 429 (zu viele Versuche)');
+            }
+
+            async function waitForNew(beforeIds, typeId) {
+                for (let i = 0; i < 10; i++) {
+                    await sleep(1000);
+                    const now = await loadVehicles();
+                    const fresh = now.filter(v => !beforeIds.has(v.id) && String(v.vehicle_type) === String(typeId));
+                    if (fresh.length) return fresh.map(v => v.id);
+                }
+                return [];
+            }
+
+            // ── Zuweisung (liest die Zuweisungsseite des neuen Fahrzeugs) ───────
+            function numbersIn(row) {
+                const out = new Set();
+                [row, ...row.querySelectorAll('*')].forEach(el => {
+                    for (const at of el.attributes) (at.value.match(/\d+/g) || []).forEach(n => out.add(n));
+                });
+                return [...out];
+            }
+
+            function actionOf(row) {
+                const a = [...row.querySelectorAll('a[href]')].find(x => {
+                    const h = x.getAttribute('href') || '';
+                    return h && h !== '#' && !/^javascript/i.test(h) && /zuweis|assign|personal/i.test(h);
+                });
+                if (a) return { type: 'link', href: a.getAttribute('href'), method: (a.getAttribute('data-method') || 'get').toUpperCase() };
+                const f = row.querySelector('form');
+                if (f) return { type: 'form', form: f };
+                return null;
+            }
+
+            function parseZuweisung(html, vid, wantIds) {
+                const doc = new DOMParser().parseFromString(html, 'text/html');
+                const want = new Set(wantIds.map(String));
+                const found = new Map();
+                const rows = [...doc.querySelectorAll('tr')];
+                rows.forEach(row => {
+                    const pid = numbersIn(row).filter(n => n !== String(vid)).find(n => want.has(n));
+                    if (!pid || found.has(pid)) return;
+                    found.set(pid, actionOf(row));
+                });
+                return { found, rows };
+            }
+
+            async function runAction(act) {
+                if (act.type === 'link') {
+                    const opts = { credentials: 'same-origin', headers: hdr() };
+                    if (act.method !== 'GET') opts.method = act.method;
+                    return fetch(act.href, opts);
+                }
+                const f = act.form;
+                const url = new URL(f.getAttribute('action') || '', location.origin).href;
+                return fetch(url, { method: (f.getAttribute('method') || 'post').toUpperCase(), credentials: 'same-origin', headers: hdr(), body: new FormData(f) });
+            }
+
+            async function assignPersonnel(vid, ids) {
+                const html = await fetchText('/vehicles/' + vid + '/zuweisung');
+                const { found, rows } = parseZuweisung(html, vid, ids);
+                if (!found.size) {
+                    log('Zuweisungsseite: ' + rows.length + ' Zeilen, aber keine der geplanten Personen erkannt.');
+                    if (rows[1]) log('Beispielzeile: ' + rows[1].outerHTML.replace(/\s+/g, ' ').slice(0, 600));
+                    throw new Error('Zuweisungsseite nicht erkannt');
+                }
+                let ok = 0, fail = 0, streak = 0;
+                for (const [pid, act] of found) {
+                    if (!alive) break;
+                    if (!act) { fail++; log('✖ Person ' + pid + ': keine Zuweisen-Aktion in der Zeile gefunden'); continue; }
+                    try {
+                        const res = await runAction(act);
+                        if (!res.ok) throw new Error('HTTP ' + res.status);
+                        ok++; streak = 0;
+                        log('✔ Person ' + pid + ' zugewiesen');
+                    } catch (e) {
+                        fail++; streak++;
+                        log('✖ Person ' + pid + ': ' + e.message);
+                        if (streak >= 3) { log('⏹ Abbruch nach 3 Fehlern in Folge'); break; }
+                    }
+                    await pause();
+                }
+                const missing = ids.filter(id => !found.has(String(id))).length;
+                return { ok, fail, missing };
+            }
+
+            // ── Ablauf pro Fahrzeug ─────────────────────────────────────────────
+            async function run(link, typeId, reqs, btn) {
+                if (busy) return;
+                busy = true;
+                btn.disabled = true;
+                try {
+                    status('Prüfe Personal …');
+                    const per = await loadPersonnel();
+                    if (per.linkCount === 0 && per.assignedApi > 0) {
+                        alert('Kauf gesperrt: Die Fahrzeug-Zuweisungen des Personals konnten nicht erkannt werden ' +
+                            '(laut API sind ' + per.assignedApi + ' Personen zugewiesen, auf der Seite ist keine zu sehen). ' +
+                            'Bitte "Diagnose" ausführen.');
+                        return;
+                    }
+                    const res = plan(reqs, per.people);
+                    const txt = res.lines.map(l => '• ' + l.name + ': ' + l.have + ' von ' + l.need + ' frei (passend gesamt: ' + l.total + ')').join('\n');
+                    if (!res.ok) {
+                        status('Zu wenig Personal – nicht gekauft.');
+                        alert('Kauf gesperrt – zu wenig freies Personal:\n\n' + txt);
+                        return;
+                    }
+                    const doAssign = ctx.get('assign', true);
+                    if (ctx.get('confirm', true)) {
+                        const hint = per.linkCount !== per.assignedApi
+                            ? '\n\nHinweis: erkannte Zuweisungen ' + per.linkCount + ', laut API ' + per.assignedApi + '.' : '';
+                        if (!confirm('Personal reicht:\n\n' + txt + '\n\nKaufen' + (doAssign ? ' und ' + res.ids.length + ' Personen zuweisen' : '') + '?' + hint)) {
+                            status('Abgebrochen.');
+                            return;
+                        }
+                    }
+                    const before = new Set(per.vehicles.map(v => v.id));
+                    status('Kaufe …');
+                    await buy(link);
+                    log('✔ Gekauft (Typ ' + typeId + ')');
+                    const created = await waitForNew(before, typeId);
+                    if (!created.length) {
+                        status('Gekauft, neues Fahrzeug nicht gefunden.');
+                        alert('Das Fahrzeug wurde gekauft, aber noch nicht in der Fahrzeugliste gefunden. Die Zuweisung bitte später manuell oder erneut anstoßen.');
+                        return;
+                    }
+                    if (doAssign) {
+                        status('Weise Personal zu …');
+                        await pause();
+                        const r = await assignPersonnel(created[0], res.ids);
+                        const v = (await loadVehicles()).find(x => x.id === created[0]);
+                        status('Fertig: ' + r.ok + ' zugewiesen' + (r.fail ? ', ' + r.fail + ' Fehler' : '') +
+                            (v ? ' (API: ' + (v.assigned_personnel_count || 0) + ' auf dem Fahrzeug)' : ''));
+                    } else {
+                        status('Gekauft (ohne Zuweisung).');
+                    }
+                    const refresh = document.getElementById('lss-ac-refresh');
+                    if (refresh) refresh.click();
+                } catch (e) {
+                    ctx.error(e);
+                    log('✖ Fehler: ' + e.message);
+                    status('Fehler: ' + e.message);
+                } finally {
+                    busy = false;
+                    btn.disabled = false;
+                }
+            }
+
+            // ── Oberfläche ──────────────────────────────────────────────────────
+            ctx.addStyle(`
+                #lss-kaufcheck { background:#1a1a2e; border:1px solid #2d2d5e; border-radius:10px; padding:10px 16px;
+                    margin-bottom:16px; font:13px 'Segoe UI',sans-serif; color:#e8eaf6; }
+                #lss-kaufcheck label { font-weight:normal; margin:0 14px 0 0; cursor:pointer; }
+                #lss-kc-status { color:#90caf9; margin-left:6px; }
+                #lss-kc-log { display:none; max-height:180px; overflow:auto; margin:8px 0 0; font-size:11px; background:#12122a; color:#cfd8dc; border:1px solid #2d2d5e; }
+            `);
+            const box = document.createElement('div');
+            box.id = 'lss-kaufcheck';
+            box.innerHTML = `
+                <b>🛒 Kauf-Check</b>
+                <label style="margin-left:12px"><input type="checkbox" id="lss-kc-assign"> nach dem Kauf Personal zuweisen</label>
+                <label><input type="checkbox" id="lss-kc-confirm"> vor dem Kauf nachfragen</label>
+                <button type="button" id="lss-kc-diag" class="btn btn-xs btn-default">Diagnose</button>
+                <span id="lss-kc-status"></span>
+                <pre id="lss-kc-log"></pre>`;
+            const anchor = document.getElementById('lss-ausbildungscheck');
+            if (anchor) anchor.insertAdjacentElement('afterend', box);
+            else (document.querySelector('h1')?.parentElement || document.querySelector('.container') || document.body).prepend(box);
+
+            const $ = id => box.querySelector('#' + id);
+            $('lss-kc-assign').checked = ctx.get('assign', true);
+            $('lss-kc-confirm').checked = ctx.get('confirm', true);
+            $('lss-kc-assign').addEventListener('change', e => ctx.set('assign', e.target.checked));
+            $('lss-kc-confirm').addEventListener('change', e => ctx.set('confirm', e.target.checked));
+
+            function status(t) { $('lss-kc-status').textContent = t; }
+            function log(t) {
+                const l = $('lss-kc-log');
+                l.style.display = 'block';
+                l.textContent += t + '\n';
+                l.scrollTop = l.scrollHeight;
+                ctx.log(t);
+            }
+
+            // Zeigt, was das Script auf der Seite und auf der Zuweisungsseite wirklich sieht
+            $('lss-kc-diag').addEventListener('click', async () => {
+                try {
+                    log('--- Diagnose ---');
+                    const links = [...document.querySelectorAll('a[href*="vehicle"]')].slice(0, 5)
+                        .map(a => a.getAttribute('href') + ' | data-method=' + a.getAttribute('data-method') + ' | "' + a.textContent.trim().slice(0, 30) + '"');
+                    log('Beispiel-Links:\n' + (links.join('\n') || '(keine)'));
+                    log('Check&Kauf-Knöpfe gesetzt: ' + document.querySelectorAll('.lsskc-btn').length);
+                    const per = await loadPersonnel();
+                    log('Personal: ' + per.people.length + ' gesamt, ' + per.people.filter(p => p.busy).length + ' belegt; ' +
+                        'erkannte Fahrzeug-Links ' + per.linkCount + ', laut API zugewiesen ' + per.assignedApi);
+                    if (per.people[0]) log('Beispiel-Personalzeile: ' + per.people[0].rowHtml.replace(/\s+/g, ' ').slice(0, 500));
+                    const v = per.vehicles.find(x => (x.assigned_personnel_count || 0) > 0) || per.vehicles[0];
+                    if (!v) { log('Kein Fahrzeug in dieser Wache für den Zuweisungsseiten-Test.'); return; }
+                    const html = await fetchText('/vehicles/' + v.id + '/zuweisung');
+                    const doc = new DOMParser().parseFromString(html, 'text/html');
+                    const rows = [...doc.querySelectorAll('tr')];
+                    log('Zuweisungsseite von Fahrzeug ' + v.id + ': ' + rows.length + ' Tabellenzeilen');
+                    rows.slice(1, 3).forEach((r, i) => log('Zeile ' + (i + 1) + ': ' + r.outerHTML.replace(/\s+/g, ' ').slice(0, 700)));
+                } catch (e) { log('✖ Diagnose-Fehler: ' + e.message); }
+            });
+
+            // Kauf-Links finden (nur Credits-Käufe, nur Fahrzeuge mit Ausbildungsanforderung)
+            function typeIdOf(a) {
+                const h = a.getAttribute('href') || '';
+                const m = h.match(/\/vehicle\/\d+\/(\d+)\/credits/) || h.match(/[?&](?:vehicle_)?type=(\d+)/);
+                return m ? m[1] : null;
+            }
+
+            let scanning = false;
+            async function scan() {
+                if (!alive || scanning) return;
+                scanning = true;
+                try {
+                    const types = await loadTypes();
+                    document.querySelectorAll('a[href*="/credits"]').forEach(a => {
+                        if (a.dataset.lsskc) return;
+                        const tid = typeIdOf(a);
+                        if (!tid) return;
+                        a.dataset.lsskc = '1';
+                        const reqs = requirements(tid, types[tid]);
+                        if (!reqs.length) return;
+                        const b = document.createElement('button');
+                        b.type = 'button';
+                        b.className = 'btn btn-xs btn-primary lsskc-btn';
+                        b.style.marginLeft = '6px';
+                        b.textContent = '✔ Check & Kauf';
+                        b.title = 'Benötigt: ' + reqs.map(r => r.need + '× ' + r.name).join(', ');
+                        b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); run(a, tid, reqs, b); });
+                        a.insertAdjacentElement('afterend', b);
+                    });
+                } catch (e) { /* Typliste nicht erreichbar: nächster Versuch später */ }
+                scanning = false;
+            }
+            ctx.interval(scan, 1500);
+            scan();
+
+            ctx.onCleanup(() => {
+                alive = false;
+                document.querySelectorAll('.lsskc-btn').forEach(b => b.remove());
+                document.querySelectorAll('a[data-lsskc]').forEach(a => delete a.dataset.lsskc);
+                box.remove();
+            });
+        },
+    });
     // ======================================================================
     // NEUES MODUL HINZUFÜGEN – Vorlage (einfach kopieren und ausfüllen):
     //
