@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.5
+// @version      2.3.6
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser)
 // @match        https://www.leitstellenspiel.de/*
 // @run-at       document-idle
@@ -16,7 +16,7 @@
     // ======================================================================
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
-    const VERSION = '2.3.5';      // muss zur @version im Header passen
+    const VERSION = '2.3.6';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -2954,10 +2954,13 @@
         },
     });
 
-    // ======================================================================
-    // MODUL 6: Lehrgangszuweiser (Zusatzausbildung)
-    // In die Toolbox-Registry integriert; eigener Cleanup, keine fremden
-    // Spiel-Handler werden entfernt.
+// ======================================================================
+    // MODUL 6: Lehrgangszuweiser (Zusatzausbildung) – Neuaufbau
+    // - Auswahl per echtem click(), damit die Spiel-Handler (Kosten, freie
+    //   Plätze) mitlaufen und das Formular die Personen sicher übernimmt.
+    // - Freie Plätze kommen aus dem Spiel, nicht aus eigener Zählung.
+    // - Diagnose-Log pro Wache (warum wurde wer übersprungen).
+    // - Eigener Cleanup, keine fremden Spiel-Handler werden entfernt.
     // ======================================================================
     register({
         id: 'lehrgangszuweiser',
@@ -2977,14 +2980,20 @@
 
             const OPTIONS_ID = 'schooling-assigner-options';
             const PREFIX_ID = 'schooling-assigner-';
+            const COUNTER_PREFIX = 'personnel-selection-counter-';
+            // Platzhalter, die das Spiel statt einer leeren Ausbildungszelle zeigen könnte.
+            const PLACEHOLDER = /^(keine?|keine ausbildung|-+|–+|—+|\/)$/i;
             let built = false;
 
+            // ---------------------------------------------------------------
+            // Hilfsfunktionen
+            // ---------------------------------------------------------------
             const norm = value => String(value || '')
                 .replace(/\s+/g, ' ')
                 .trim()
                 .toLocaleLowerCase('de');
 
-            // Dauer/Kosten aus dem Label entfernen, Klammerzusätze bleiben bewusst weg.
+            // Dauer/Kosten/Klammern aus dem Label entfernen.
             const cleanName = value => String(value || '')
                 .replace(/\s+/g, ' ')
                 .trim()
@@ -2995,42 +3004,110 @@
                 const p = norm(part);
                 const n = norm(name);
                 if (!p || !n) return false;
-                return p === n || (n.length >= 4 && p.includes(n)) ||
+                return p === n ||
+                    (n.length >= 4 && p.includes(n)) ||
                     (p.length >= 4 && n.includes(p));
             }
 
+            // Liste der Ausbildungen einer Person; null = Zelle nicht gefunden.
             function educationsOf(checkbox) {
-                const cell = document.getElementById(
-                    'school_personal_education_' + checkbox.value
-                );
+                const cell = document.getElementById('school_personal_education_' + checkbox.value);
                 if (!cell) return null;
                 return cell.textContent
                     .split(/[,;\n]+/)
                     .map(x => x.replace(/\s+/g, ' ').trim())
-                    .filter(Boolean);
+                    .filter(x => x && !PLACEHOLDER.test(x));
+            }
+
+            function labelOf(radio) {
+                const label = radio.closest('label') || radio.parentElement;
+                return cleanName(label ? label.textContent : '');
+            }
+
+            // Lehrgangsname ohne Dauer und ohne das Wort „Lehrgang“ am Ende.
+            const educationName = text =>
+                cleanName(text).replace(/\s+Lehrgang$/i, '').trim();
+
+            // Die Schule kann den Lehrgang als Dropdown ODER als Radiobuttons anbieten.
+            function educationSelect() {
+                return document.querySelector('select[name="education"], select#education') ||
+                    [...document.querySelectorAll('select')].find(select =>
+                        [...select.options].some(o => /\(\s*\d+\s*Tage?\s*\)/i.test(o.textContent))
+                    ) || null;
             }
 
             function schoolEducations() {
                 const seen = new Set();
                 const result = [];
-                document.querySelectorAll('input[name="education"]').forEach(radio => {
-                    const label = radio.closest('label') || radio.parentElement;
-                    const name = cleanName(label ? label.textContent : '');
+                const add = name => {
                     if (name && !seen.has(name)) {
                         seen.add(name);
                         result.push(name);
                     }
-                });
+                };
+                const select = educationSelect();
+                if (select) [...select.options].forEach(o => add(educationName(o.textContent)));
+                document.querySelectorAll('input[name="education"]').forEach(radio =>
+                    add(educationName(labelOf(radio)))
+                );
                 return result;
             }
 
             function selectedTarget() {
                 const radio = document.querySelector('input[name="education"]:checked');
-                if (!radio) return '';
-                const label = radio.closest('label') || radio.parentElement;
-                return cleanName(label ? label.textContent : '');
+                if (radio) return educationName(labelOf(radio));
+                const select = educationSelect();
+                const option = select && select.selectedOptions[0];
+                return option ? educationName(option.textContent) : '';
             }
 
+            // education_key des gewählten Lehrgangs (Radio oder Dropdown).
+            function selectedEducationKey() {
+                const radio = document.querySelector('input[name="education"]:checked');
+                if (radio) return radio.getAttribute('education_key');
+                const select = educationSelect();
+                const option = select && select.selectedOptions[0];
+                return option ? option.getAttribute('education_key') : null;
+            }
+
+            // Freie Plätze laut Spiel; Infinity, wenn das Element fehlt.
+            function readFree() {
+                const el = document.getElementById('schooling_free');
+                if (!el) return Infinity;
+                const n = Number.parseInt(el.textContent, 10);
+                return Number.isNaN(n) ? Infinity : n;
+            }
+
+            function refreshGameCounters() {
+                if (typeof W.update_schooling_free === 'function') W.update_schooling_free();
+                if (typeof W.update_costs === 'function') W.update_costs();
+            }
+
+            function applySchoolingRules() {
+                const selected = selectedEducationKey() ?? undefined;
+                if (typeof selected === 'undefined') {
+                    if (typeof W.globalEducationKey !== 'undefined' &&
+                        typeof W.schooling_disable === 'function') {
+                        W.schooling_disable(W.globalEducationKey);
+                    }
+                } else {
+                    if (typeof W.schooling_disable === 'function') W.schooling_disable(selected);
+                    refreshGameCounters();
+                }
+            }
+
+            const getPanelHeading = id =>
+                document.querySelector(`.personal-select-heading[building_id="${id}"]`);
+            const getPanelBody = id =>
+                document.querySelector(`.panel-body[building_id="${id}"]`);
+            const checkboxesOf = id =>
+                [...document.querySelectorAll(`.schooling_checkbox[building_id="${id}"]`)];
+            const countSelected = id =>
+                document.querySelectorAll(`.schooling_checkbox[building_id="${id}"]:checked`).length;
+
+            // ---------------------------------------------------------------
+            // Oberfläche: Optionsbox
+            // ---------------------------------------------------------------
             function createOptionsBox() {
                 const box = document.createElement('div');
                 box.id = OPTIONS_ID;
@@ -3089,29 +3166,9 @@
                 };
             }
 
-            function getPanelHeading(buildingId) {
-                return document.querySelector(
-                    `.personal-select-heading[building_id="${buildingId}"]`
-                );
-            }
-
-            function getPanelBody(buildingId) {
-                return document.querySelector(
-                    `.panel-body[building_id="${buildingId}"]`
-                );
-            }
-
-            function applySchoolingRules() {
-                const selected = $('input[name="education"]:checked').attr('education_key');
-                if (typeof selected === 'undefined' && typeof W.globalEducationKey !== 'undefined') {
-                    if (typeof W.schooling_disable === 'function') W.schooling_disable(W.globalEducationKey);
-                } else if (typeof selected !== 'undefined') {
-                    if (typeof W.schooling_disable === 'function') W.schooling_disable(selected);
-                    if (typeof W.update_schooling_free === 'function') W.update_schooling_free();
-                }
-            }
-
-            // Lädt den Personalbereich bei Bedarf, ohne die Click-Handler des Spiels zu entfernen.
+            // ---------------------------------------------------------------
+            // Personalbereich einer Wache laden (ohne Spiel-Handler anzufassen)
+            // ---------------------------------------------------------------
             async function ensurePanelLoaded(buildingId) {
                 const heading = getPanelHeading(buildingId);
                 const body = getPanelBody(buildingId);
@@ -3129,40 +3186,36 @@
                     });
                     body.innerHTML = html;
                     if (!W.loadedBuildings.includes(href)) W.loadedBuildings.push(href);
-                    applySchoolingRules();
                 }
+                applySchoolingRules();
                 return body;
             }
 
-            function countSelectedPersonnel(buildingId) {
-                return document.querySelectorAll(
-                    `.schooling_checkbox[building_id="${buildingId}"]:checked`
-                ).length;
-            }
-
             function updateSelectionCounter(buildingId, note = '') {
-                const selector = PREFIX_ID + buildingId;
-                const controls = document.getElementById(selector);
+                const controls = document.getElementById(PREFIX_ID + buildingId);
                 if (!controls) return;
 
-                let counter = document.getElementById('personnel-selection-counter-' + buildingId);
+                let counter = document.getElementById(COUNTER_PREFIX + buildingId);
                 if (!counter) {
                     counter = document.createElement('span');
-                    counter.id = 'personnel-selection-counter-' + buildingId;
+                    counter.id = COUNTER_PREFIX + buildingId;
                     controls.parentNode.insertBefore(counter, controls);
                 }
                 counter.className = note ? 'label label-warning' : 'label label-primary';
                 counter.style.marginRight = '6px';
-                counter.textContent = countSelectedPersonnel(buildingId) + ' ausgewählt' +
+                counter.textContent = countSelected(buildingId) + ' ausgewählt' +
                     (note ? ' – ' + note : '');
             }
 
-            function updateFreeCount(value) {
-                const free = document.getElementById('schooling_free');
-                if (free) free.textContent = String(Math.max(0, value));
-                if (typeof W.update_costs === 'function') W.update_costs();
+            // Klickt die Checkbox wie ein Nutzer; true, wenn sie danach gesetzt ist.
+            function clickCheckbox(checkbox, wantChecked) {
+                if (checkbox.checked !== wantChecked) checkbox.click();
+                return checkbox.checked === wantChecked;
             }
 
+            // ---------------------------------------------------------------
+            // Auswahl / Zurücksetzen
+            // ---------------------------------------------------------------
             async function selectPersonnel(buildingId, rawWanted) {
                 const mode = getMode();
                 if (mode.extra && !mode.basis) {
@@ -3184,72 +3237,75 @@
 
                 await ensurePanelLoaded(buildingId);
 
-                const freeElement = document.getElementById('schooling_free');
-                let free = freeElement ? Number.parseInt(freeElement.textContent, 10) || 0 : 0;
-                const already = countSelectedPersonnel(buildingId);
+                const already = countSelected(buildingId);
                 let remaining = Math.max(0, wanted - already);
                 let eligible = 0;
                 let added = 0;
+                let rejected = false;
+                const stats = {
+                    bereitsGewaehlt: 0, gesperrt: 0, imFahrzeug: 0,
+                    ohneAusbildungszelle: 0, nichtGeeignet: 0
+                };
 
-                document.querySelectorAll(
-                    `.schooling_checkbox[building_id="${buildingId}"]`
-                ).forEach(checkbox => {
-                    if (checkbox.checked || checkbox.disabled) return;
+                for (const checkbox of checkboxesOf(buildingId)) {
+                    if (checkbox.checked) { stats.bereitsGewaehlt++; continue; }
+                    if (checkbox.disabled) { stats.gesperrt++; continue; }
 
-                    // Personen, die bereits einem Fahrzeug zugewiesen sind, überspringen
-                    // (nur Fahrzeuglinks zählen, andere Links in der Zeile nicht).
+                    // Bereits einem Fahrzeug zugewiesene Personen überspringen.
                     const row = checkbox.closest('tr') || checkbox.parentElement?.parentElement;
-                    if (row && row.querySelector('a[href^="/vehicles/"]')) return;
+                    if (row && row.querySelector('a[href^="/vehicles/"]')) { stats.imFahrzeug++; continue; }
 
                     const parts = educationsOf(checkbox);
-                    if (parts === null) return; // unbekannter Ausbildungsstand: niemals blind auswählen
+                    if (parts === null) { stats.ohneAusbildungszelle++; continue; } // nie blind auswählen
 
-                    let eligiblePerson;
-                    if (mode.extra) {
-                        const hasBasis = parts.some(part => matchesEducation(part, mode.basis));
-                        const hasTarget = parts.some(part => matchesEducation(part, target));
-                        eligiblePerson = hasBasis && !hasTarget;
-                    } else {
-                        eligiblePerson = parts.length === 0;
-                    }
-                    if (!eligiblePerson) return;
+                    const ok = mode.extra
+                        ? parts.some(p => matchesEducation(p, mode.basis)) &&
+                          !parts.some(p => matchesEducation(p, target))
+                        : parts.length === 0;
+                    if (!ok) { stats.nichtGeeignet++; continue; }
 
                     eligible++;
-                    if (remaining > 0 && free > 0) {
-                        checkbox.checked = true;
-                        remaining--;
-                        free--;
-                        added++;
-                    }
-                });
+                    if (remaining <= 0 || rejected) continue;
 
-                updateFreeCount(free);
+                    // Freie Plätze direkt vom Spiel erfragen.
+                    if (readFree() <= 0) { rejected = true; continue; }
+
+                    if (clickCheckbox(checkbox, true)) {
+                        remaining--;
+                        added++;
+                    } else {
+                        rejected = true; // Spiel hat die Auswahl abgelehnt (Lehrgang voll)
+                    }
+                }
+
+                refreshGameCounters();
+
                 const total = already + added;
                 let note = '';
                 if (total < wanted) {
-                    note = free <= 0 && eligible > added
-                        ? 'Lehrgang voll'
-                        : 'nur ' + total + ' geeignet/verfügbar';
+                    if (rejected || readFree() <= 0) note = 'Lehrgang voll';
+                    else if (eligible === 0) note = 'niemand geeignet';
+                    else note = 'nur ' + total + ' geeignet/verfügbar';
                 }
                 updateSelectionCounter(buildingId, note);
+
+                ctx.log('Wache ' + buildingId + ':',
+                    'gewünscht=' + wanted, 'geeignet=' + eligible, 'neu=' + added,
+                    'frei=' + readFree(), JSON.stringify(stats));
             }
 
             async function resetPersonnel(buildingId) {
                 await ensurePanelLoaded(buildingId);
-                const freeElement = document.getElementById('schooling_free');
-                let free = freeElement ? Number.parseInt(freeElement.textContent, 10) || 0 : 0;
-
-                document.querySelectorAll(
-                    `.schooling_checkbox[building_id="${buildingId}"]:checked`
-                ).forEach(checkbox => {
-                    checkbox.checked = false;
-                    free++;
-                });
-
-                updateFreeCount(free);
+                checkboxesOf(buildingId)
+                    .filter(checkbox => checkbox.checked && !checkbox.disabled)
+                    .forEach(checkbox => clickCheckbox(checkbox, false));
+                refreshGameCounters();
                 updateSelectionCounter(buildingId);
             }
 
+            // ---------------------------------------------------------------
+            // Oberfläche: Steuerelemente je Wache
+            // ---------------------------------------------------------------
             function createPersonnelSelector(buildingId) {
                 const group = document.createElement('div');
                 group.id = PREFIX_ID + buildingId;
@@ -3281,6 +3337,7 @@
                 input.title = 'Gewünschte Gesamtzahl von dieser Wache';
                 input.className = 'form-control input-sm';
                 input.style.cssText = 'width:76px;display:inline-block;float:none;height:30px;padding:3px 6px';
+                // Verhindert, dass der Klick das Panel auf-/zuklappt.
                 ['click', 'mousedown', 'keyup', 'keypress', 'keydown'].forEach(type =>
                     input.addEventListener(type, event => event.stopPropagation())
                 );
@@ -3325,8 +3382,8 @@
                 headings.forEach(heading => {
                     const buildingId = heading.getAttribute('building_id');
                     if (!buildingId || document.getElementById(PREFIX_ID + buildingId)) return;
-                    const target = heading.querySelector(':scope > *') || heading;
-                    target.appendChild(createPersonnelSelector(buildingId));
+                    const host = heading.querySelector(':scope > *') || heading;
+                    host.appendChild(createPersonnelSelector(buildingId));
                 });
 
                 const firstPanel = headings[0].closest('.panel');
@@ -3344,9 +3401,7 @@
             if (!build()) {
                 let attempts = 0;
                 const timer = ctx.interval(() => {
-                    if (build() || ++attempts >= 30) {
-                        clearInterval(timer);
-                    }
+                    if (build() || ++attempts >= 30) clearInterval(timer);
                 }, 500);
             }
 
@@ -3359,14 +3414,13 @@
             ctx.onCleanup(() => {
                 observer.disconnect();
                 document.querySelectorAll(
-                    '[id^="schooling-assigner-"], [id^="personnel-selection-counter-"]'
+                    `[id^="${PREFIX_ID}"], [id^="${COUNTER_PREFIX}"]`
                 ).forEach(node => node.remove());
                 const options = document.getElementById(OPTIONS_ID);
                 if (options) options.remove();
             });
         }
     });
-
 
     // ======================================================================
     // MODUL 7: Kauf -> Zuweisungs-Tab
