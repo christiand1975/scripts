@@ -3368,42 +3368,28 @@
     });
 
 
-  // ======================================================================
-    // MODUL 7: Kauf + Zuweisung
-    // Pro Fahrzeug mit Ausbildungsanforderung kommt ein Knopf "Kaufen + Zuweisen":
-    //   1) Fahrzeug wird IMMER gekauft (Credits-Link der Seite)
-    //   2) reicht das freie Personal mit der Ausbildung, wird es dem neuen Fahrzeug zugewiesen
-    //   3) reicht es nicht (oder klappt die Zuweisung nicht), bleibt das Fahrzeug gekauft und geht auf Status 6
-    // Einfügen direkt VOR dem Block "NEUES MODUL HINZUFÜGEN".
+    // ======================================================================
+    // MODUL 7: Kauf -> Zuweisungs-Tab
+    // Der Kauf läuft unverändert über die normalen Kauf-Knöpfe des Spiels.
+    //   - Kaufseite: Klickst du bei einem Fahrzeug mit Ausbildungsbedarf auf Kaufen, öffnet sich ein neuer Tab.
+    //     Der Tab wartet auf das neue Fahrzeug und springt dann in dessen Zuweisungsmenü (/vehicles/ID/zuweisung).
+    //   - Zuweisungsseite: zeigt nur Personal mit der passenden Ausbildung (Knopf "Alle anzeigen" hebt den Filter auf).
+    // Einfügen direkt VOR dem Block "NEUES MODUL HINZUFÜGEN" (alte Version des Moduls "kaufcheck" ersetzen).
     // ======================================================================
     register({
         id: 'kaufcheck',
-        name: 'Kauf + Zuweisung',
-        description: 'Kauft das Fahrzeug immer, weist Personal mit der nötigen Ausbildung zu; reicht es nicht, wird das Fahrzeug auf Status 6 gesetzt.',
-        where: '/buildings/…/vehicles/new',
-        match: loc => /^\/buildings\/\d+\/vehicles\/new/.test(loc.pathname),
+        name: 'Kauf → Zuweisungs-Tab',
+        description: 'Öffnet nach dem Kauf eines Fahrzeugs mit Ausbildungsbedarf dessen Zuweisungsmenü in einem neuen Tab und zeigt dort nur passendes Personal.',
+        where: 'Kaufseite und /vehicles/…/zuweisung',
+        match: loc => /^\/buildings\/\d+\/vehicles\/new/.test(loc.pathname)
+            || /^\/vehicles\/\d+\/zuweisung/.test(loc.pathname)
+            || (/^\/buildings\/\d+\/?$/.test(loc.pathname) && loc.hash.indexOf('#lsskc-wait=') === 0),
 
         init(ctx) {
-            const bm = location.pathname.match(/\/buildings\/(\d+)\/vehicles\/new/);
-            if (!bm) return;
-            const buildingId = bm[1];
-            const bidNum = parseInt(buildingId, 10);
+            const path = location.pathname;
             let alive = true;
-            let busy = false;
-            let typesCache = null;
-            let typesFailedAt = 0;
-
+            ctx.onCleanup(() => { alive = false; });
             const sleep = ms => new Promise(r => setTimeout(r, ms));
-            const pause = () => sleep(500 + Math.random() * 500);          // 500–1000 ms zwischen Aktionen
-            const csrf = () => { const m = document.querySelector('meta[name="csrf-token"]'); return m ? m.content : ''; };
-            const hdr = () => ({ 'X-CSRF-Token': csrf(), 'X-Requested-With': 'XMLHttpRequest' });
-            const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-
-            async function fetchText(url) {
-                const r = await fetch(url, { credentials: 'same-origin' });
-                if (!r.ok) throw new Error('HTTP ' + r.status + ' bei ' + url);
-                return r.text();
-            }
 
             // ── Ausbildungs-Zuordnung (Kopie aus dem Ausbildungscheck, damit das Modul eigenständig läuft) ──
             // Zugfahrzeuge ohne eigenen Lehrgangseintrag in den LSSM-Daten, deren Anhänger aber einen Lehrgang verlangen
@@ -3432,8 +3418,8 @@
                 'Einsatzleiter Bergrettung': 'Einsatzleiter Bergrettung', 'Drohnenoperator': 'Drohnenoperator',
                 'Verpflegungshelfer': 'Verpflegungshelfer', 'Windenoperator': 'Windenoperator (RD)', 'Intensivpflege': 'Intensivpflege',
                 'Zugführer (leBefKw)': 'Zugführer (Pol)', 'Hundertschaftsführer (FüKw)': 'Hundertschaftsführer',
-                'Polizeihubschrauber': 'Polizeihubschrauber', 'Hundeführer (Schutzhund)': 'Hundeführer',
-                'Motorradstaffel': 'Motorradstaffel', 'Brandbekämpfung': 'Brandbekämpfung (Pol)', 'Kriminalpolizei': 'Kriminalpolizei',
+                'Polizeihubschrauber': 'Polizeihubschrauber', 'Hundeführer (Schutzhund)': 'Hundeführer (Schutzhund)',
+                'Motorradstaffel': 'Motorradstaffel', 'Brandbekämpfung': 'Brandbekämpfung (Pol)', 'Kriminalpolizei': 'Kriminalpolizist',
                 'Dienstgruppenleitung': 'Dienstgruppenleitung', 'Reiterstaffel': 'Reiterstaffel', 'SEK': 'SEK', 'MEK': 'MEK',
                 'Wasserwerfer': 'Wasserwerfer', 'Lautsprecheroperator': 'Lautsprecheroperator',
                 'Zugtrupp': 'Zugtrupp', 'Fachgruppe Räumen': 'Fachgruppe Räumen', 'Fachgruppe Wassergefahren': 'Fachgruppe Wassergefahren',
@@ -3504,7 +3490,10 @@
                 return reqs;
             }
 
-            // ── Daten ───────────────────────────────────────────────────────────
+
+            // ── gemeinsame Helfer ───────────────────────────────────────────────
+            let typesCache = null;
+            let typesFailedAt = 0;
             async function loadTypes() {
                 if (typesCache) return typesCache;
                 if (Date.now() - typesFailedAt < 30000) throw new Error('Typliste kürzlich nicht ladbar');
@@ -3516,83 +3505,29 @@
                 } catch (e) { typesFailedAt = Date.now(); throw e; }
             }
 
-            async function loadVehicles() {
-                const r = await fetch('/api/buildings/' + buildingId + '/vehicles', { credentials: 'same-origin' });
+            async function fetchText(url) {
+                const r = await fetch(url, { credentials: 'same-origin' });
+                if (!r.ok) throw new Error('HTTP ' + r.status + ' bei ' + url);
+                return r.text();
+            }
+
+            async function loadVehicles(bid) {
+                const r = await fetch('/api/buildings/' + bid + '/vehicles', { credentials: 'same-origin', cache: 'no-store' });
                 if (!r.ok) throw new Error('HTTP ' + r.status + ' (Fahrzeugliste)');
                 const list = await r.json();
-                return list.filter(v => v.building_id === bidNum);
+                if (!Array.isArray(list)) throw new Error('Unerwartetes API-Format: Fahrzeugliste ist kein Array');
+                return list.filter(v => v && String(v.building_id) === String(bid));
             }
 
-            // Frei = keine Fahrzeugverlinkung in der Zeile und Checkbox nicht gesperrt (wie im Lehrgangszuweiser)
-            async function loadPersonnel() {
-                const [html, vehicles] = await Promise.all([
-                    fetchText('/buildings/' + buildingId + '/schooling_personal_select'),
-                    loadVehicles(),
-                ]);
-                const doc = new DOMParser().parseFromString(html, 'text/html');
-                const people = [];
-                let linkCount = 0;
-                doc.querySelectorAll('[id^="school_personal_education_"]').forEach(span => {
-                    const id = span.id.replace('school_personal_education_', '');
-                    const row = span.closest('tr') || span.parentElement;
-                    const cb = row ? row.querySelector('input[type="checkbox"]') : null;
-                    const onVehicle = !!(row && row.querySelector('a[href^="/vehicles/"]'));
-                    if (onVehicle) linkCount++;
-                    people.push({
-                        id,
-                        edus: span.textContent.split(/[,;\n]+/).map(s => s.trim()).filter(Boolean),
-                        busy: onVehicle || !!(cb && cb.disabled),
-                        rowHtml: row ? row.outerHTML : '',
-                    });
-                });
-                const assignedApi = vehicles.reduce((s, v) => s + (v.assigned_personnel_count || 0), 0);
-                return { people, linkCount, assignedApi, vehicles };
+            const typeOf = v => [v.vehicle_type, v.vehicle_type_id, v.type_id].find(x => x !== undefined && x !== null);
+
+            function hashJson(prefix) {
+                try {
+                    if (location.hash.indexOf(prefix) !== 0) return null;
+                    return JSON.parse(decodeURIComponent(location.hash.slice(prefix.length)));
+                } catch (e) { return null; }
             }
 
-            // Personal je Anforderung einplanen; Personen mit wenigen Ausbildungen zuerst, Spezialisten bleiben frei
-            function plan(reqs, people) {
-                const free = people.filter(p => !p.busy);
-                const used = new Set();
-                const lines = [];
-                let ok = true;
-                const matches = (p, r) => p.edus.some(e => matchEduName(r.name, e));
-                reqs.map(r => ({ r, n: free.filter(p => matches(p, r)).length }))
-                    .sort((a, b) => a.n - b.n)
-                    .forEach(({ r }) => {
-                        const cands = free.filter(p => !used.has(p.id) && matches(p, r))
-                            .sort((a, b) => a.edus.length - b.edus.length);
-                        const take = cands.slice(0, r.need);
-                        take.forEach(p => used.add(p.id));
-                        lines.push({ name: r.name, need: r.need, have: take.length, total: cands.length });
-                        if (take.length < r.need) ok = false;
-                    });
-                return { ok, lines, ids: [...used] };
-            }
-
-            // ── Kauf ────────────────────────────────────────────────────────────
-            async function buy(link) {
-                const href = link.getAttribute('href');
-                const method = (link.getAttribute('data-method') || 'post').toUpperCase();
-                for (let i = 0; i < 3; i++) {
-                    const res = await fetch(href, { method, credentials: 'same-origin', headers: hdr() });
-                    if (res.status === 429) { await sleep(1000 * (i + 1)); continue; }   // nur bei Überlastung wiederholen
-                    if (!res.ok) throw new Error('HTTP ' + res.status + ' beim Kauf');
-                    return;
-                }
-                throw new Error('HTTP 429 (zu viele Versuche)');
-            }
-
-            async function waitForNew(beforeIds, typeId) {
-                for (let i = 0; i < 10; i++) {
-                    await sleep(1000);
-                    const now = await loadVehicles();
-                    const fresh = now.filter(v => !beforeIds.has(v.id) && String(v.vehicle_type) === String(typeId));
-                    if (fresh.length) return fresh.map(v => v.id);
-                }
-                return [];
-            }
-
-            // ── Zuweisung (liest die Zuweisungsseite des neuen Fahrzeugs) ───────
             function numbersIn(row) {
                 const out = new Set();
                 [row, ...row.querySelectorAll('*')].forEach(el => {
@@ -3601,271 +3536,246 @@
                 return [...out];
             }
 
-            function actionOf(row) {
-                const a = [...row.querySelectorAll('a[href]')].find(x => {
-                    const h = x.getAttribute('href') || '';
-                    return h && h !== '#' && !/^javascript/i.test(h) && /zuweis|assign|personal/i.test(h);
-                });
-                if (a) return { type: 'link', href: a.getAttribute('href'), method: (a.getAttribute('data-method') || 'get').toUpperCase() };
-                const f = row.querySelector('form');
-                if (f) return { type: 'form', form: f };
-                return null;
-            }
+            const barStyle = `
+                .lsskc-bar { background:#1a1a2e; border:1px solid #2d2d5e; border-radius:10px; padding:8px 14px; margin:0 0 12px;
+                    font:13px 'Segoe UI',sans-serif; color:#e8eaf6; }
+                .lsskc-bar label { font-weight:normal; margin:0 14px 0 0; cursor:pointer; }
+                .lsskc-bar .lsskc-info { font-size:11px; color:#90a4ae; margin-top:4px; }
+                .lsskc-bar pre { display:none; max-height:200px; overflow:auto; margin:8px 0 0; font-size:11px; background:#12122a; color:#cfd8dc; border:1px solid #2d2d5e; }
+            `;
+            const mountTarget = () => document.querySelector('.container') || document.body;
 
-            function parseZuweisung(html, vid, wantIds) {
-                const doc = new DOMParser().parseFromString(html, 'text/html');
-                const want = new Set(wantIds.map(String));
-                const found = new Map();
-                const rows = [...doc.querySelectorAll('tr')];
-                rows.forEach(row => {
-                    const pid = numbersIn(row).filter(n => n !== String(vid)).find(n => want.has(n));
-                    if (!pid || found.has(pid)) return;
-                    found.set(pid, actionOf(row));
-                });
-                return { found, rows };
-            }
 
-            async function runAction(act) {
-                if (act.type === 'link') {
-                    const opts = { credentials: 'same-origin', headers: hdr() };
-                    if (act.method !== 'GET') opts.method = act.method;
-                    return fetch(act.href, opts);
-                }
-                const f = act.form;
-                const url = new URL(f.getAttribute('action') || '', location.origin).href;
-                return fetch(url, { method: (f.getAttribute('method') || 'post').toUpperCase(), credentials: 'same-origin', headers: hdr(), body: new FormData(f) });
-            }
+            // ══ Kaufseite: beim Kauf einen Wartetab öffnen ═══════════════════════
+            function initBuyPage() {
+                const buildingId = path.match(/\/buildings\/(\d+)\/vehicles\/new/)[1];
+                let maxId = null;      // höchste Fahrzeug-ID der Wache vor dem Kauf (neue Fahrzeuge haben höhere IDs)
+                let idCount = 0;
 
-            async function assignPersonnel(vid, ids) {
-                const html = await fetchText('/vehicles/' + vid + '/zuweisung');
-                const { found, rows } = parseZuweisung(html, vid, ids);
-                if (!found.size) {
-                    log('Zuweisungsseite: ' + rows.length + ' Zeilen, aber keine der geplanten Personen erkannt.');
-                    if (rows[1]) log('Beispielzeile: ' + rows[1].outerHTML.replace(/\s+/g, ' ').slice(0, 600));
-                    throw new Error('Zuweisungsseite nicht erkannt');
-                }
-                let ok = 0, fail = 0, streak = 0;
-                for (const [pid, act] of found) {
-                    if (!alive) break;
-                    if (!act) { fail++; log('✖ Person ' + pid + ': keine Zuweisen-Aktion in der Zeile gefunden'); continue; }
+                async function refreshMax() {
                     try {
-                        const res = await runAction(act);
-                        if (!res.ok) throw new Error('HTTP ' + res.status);
-                        ok++; streak = 0;
-                        log('✔ Person ' + pid + ' zugewiesen');
-                    } catch (e) {
-                        fail++; streak++;
-                        log('✖ Person ' + pid + ': ' + e.message);
-                        if (streak >= 3) { log('⏹ Abbruch nach 3 Fehlern in Folge'); break; }
-                    }
-                    await pause();
+                        const list = await loadVehicles(buildingId);
+                        maxId = list.reduce((m, v) => Math.max(m, Number(v.id) || 0), 0);
+                        idCount = list.length;
+                    } catch (e) { /* nächster Versuch */ }
+                    updateInfo();
                 }
-                const missing = ids.filter(id => !found.has(String(id))).length;
-                return { ok, fail, missing };
+
+                function isBuyLink(a) {
+                    const h = a.getAttribute('href') || '';
+                    if (!h || /coins/i.test(h)) return false;
+                    return /credits/i.test(h) || /\/vehicle\/\d+\/\d+(?:\/|\?|$)/.test(h);
+                }
+                function typeIdOf(a) {
+                    const h = a.getAttribute('href') || '';
+                    const m = h.match(/\/vehicle\/\d+\/(\d+)(?:\/|\?|$)/) || h.match(/[?&](?:vehicle_)?type=(\d+)/);
+                    return m ? m[1] : null;
+                }
+
+                ctx.addStyle(barStyle);
+                const box = document.createElement('div');
+                box.id = 'lss-kaufcheck';
+                box.className = 'lsskc-bar';
+                box.innerHTML = `
+                    <b>🎓 Zuweisungs-Tab nach dem Kauf</b> <small>v0.4</small>
+                    <label style="margin-left:12px"><input type="checkbox" id="lss-kc-open"> beim Kauf eines Fahrzeugs mit Ausbildungsbedarf neuen Tab öffnen</label>
+                    <div class="lsskc-info" id="lss-kc-info">Lade …</div>`;
+                const anchor = document.getElementById('lss-ausbildungscheck');
+                if (anchor) anchor.insertAdjacentElement('afterend', box);
+                else mountTarget().prepend(box);
+                const open = box.querySelector('#lss-kc-open');
+                open.checked = ctx.get('open', true);
+                open.addEventListener('change', e => ctx.set('open', e.target.checked));
+                const info = t => { const el = box.querySelector('#lss-kc-info'); if (el) el.textContent = t; };
+                let lastEvent = '';
+                function updateInfo(ev) {
+                    if (ev) lastEvent = ev;
+                    const links = [...document.querySelectorAll('a[href]')].filter(isBuyLink).length;
+                    info('Typliste: ' + (typesCache ? Object.keys(typesCache).length + ' Typen' : 'nicht geladen') +
+                        ' · Fahrzeuge der Wache: ' + (maxId === null ? 'nicht geladen' : idCount + ' (höchste ID ' + maxId + ')') +
+                        ' · Kauf-Links erkannt: ' + links + (lastEvent ? ' · ' + lastEvent : ''));
+                }
+
+                loadTypes().then(updateInfo).catch(e => info('Typliste (api.lss-manager.de) nicht ladbar: ' + e.message));
+                refreshMax();
+                ctx.interval(refreshMax, 3000);
+                ctx.interval(() => { if (alive) updateInfo(); }, 2000);
+
+                // Klick auf einen Kauf-Link beobachten (der Kauf selbst läuft über das Spiel, nichts wird abgefangen)
+                ctx.on(document, 'click', e => {
+                    if (!open.checked) return;
+                    const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+                    if (!a || !isBuyLink(a)) return;
+                    const tid = typeIdOf(a);
+                    if (!tid || !typesCache) return;
+                    const reqs = requirements(tid, typesCache[tid]);
+                    if (!reqs.length) return;
+                    if (maxId === null) { updateInfo('Fahrzeugliste noch nicht geladen – kein Tab geöffnet'); return; }
+                    const payload = { t: tid, after: maxId, req: reqs, ts: Date.now() };
+                    const url = '/buildings/' + buildingId + '#lsskc-wait=' + encodeURIComponent(JSON.stringify(payload));
+                    const w = window.open(url, '_blank');       // synchron im Klick, damit der Popup-Blocker nicht eingreift
+                    updateInfo(w ? 'Tab geöffnet (Typ ' + tid + ': ' + reqs.map(r => r.need + '× ' + r.name).join(', ') + ')'
+                                 : 'Popup blockiert – bitte Popups für leitstellenspiel.de erlauben');
+                }, true);
+
+                ctx.onCleanup(() => box.remove());
             }
 
-            // ── Status 6 (nicht einsatzbereit) ──────────────────────────────────
-            // Erst GET, dann POST (je nachdem, was der Server für /set_fms annimmt); danach per API prüfen.
-            async function setStatus6(vid) {
-                for (const method of ['GET', 'POST']) {
+            // ══ Wartetab: wartet auf das neue Fahrzeug und springt ins Zuweisungsmenü ══
+            function initWaitPage() {
+                const bid = path.match(/\/buildings\/(\d+)/)[1];
+                const p = hashJson('#lsskc-wait=');
+                const ov = document.createElement('div');
+                ov.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#1a1a2e;color:#e8eaf6;' +
+                    'padding:14px 18px;font:15px sans-serif;border-bottom:3px solid #3d3d7a;text-align:center';
+                document.body.appendChild(ov);
+                ctx.onCleanup(() => ov.remove());
+                const say = t => { ov.textContent = t; };
+                if (!p || !Array.isArray(p.req)) { say('Ungültiger Aufruf (Wartetab ohne Daten).'); return; }
+                const names = p.req.map(r => r.need + '× ' + r.name).join(', ');
+                say('⏳ Warte auf das neue Fahrzeug … (benötigt: ' + names + ')');
+
+                const t0 = Date.now();
+                let busy = false, done = false;
+                const claims = () => {
+                    const c = ctx.get('claimed', {});
+                    Object.keys(c).forEach(k => { if (Date.now() - c[k] > 3600e3) delete c[k]; });
+                    return c;
+                };
+
+                async function poll() {
+                    if (busy || done || !alive) return;
+                    busy = true;
                     try {
-                        const opts = { credentials: 'same-origin', headers: hdr() };
-                        if (method !== 'GET') opts.method = method;
-                        const res = await fetch('/vehicles/' + vid + '/set_fms/6', opts);
-                        if (!res.ok) { log('set_fms/6 per ' + method + ': HTTP ' + res.status); continue; }
-                    } catch (e) { log('set_fms/6 per ' + method + ': ' + e.message); continue; }
-                    await sleep(800);
-                    const v = (await loadVehicles()).find(x => x.id === vid);
-                    const fms = v ? (v.fms_real !== undefined ? v.fms_real : v.fms_show) : undefined;
-                    if (fms === undefined) return 'unverified';
-                    if (Number(fms) === 6) return 'ok';
-                    log('Status nach ' + method + ' ist ' + fms + ', nicht 6');
+                        if (Date.now() - t0 > 180000) { done = true; say('Kein neues Fahrzeug gefunden (3 Minuten). Wurde der Kauf abgebrochen? Du kannst diesen Tab schließen.'); return; }
+                        const list = await loadVehicles(bid);
+                        const c = claims();
+                        const fresh = list.filter(v => Number(v.id) > Number(p.after) && !c[String(v.id)]
+                            && (typeOf(v) === undefined || String(typeOf(v)) === String(p.t)))
+                            .sort((a, b) => Number(a.id) - Number(b.id));
+                        if (!fresh.length) return;
+                        const v = fresh[0];
+                        const again = claims();
+                        if (again[String(v.id)]) return;                 // ein anderer Wartetab war schneller
+                        again[String(v.id)] = Date.now();
+                        ctx.set('claimed', again);
+                        done = true;
+                        say('✔ Fahrzeug ' + v.id + ' gefunden – öffne die Zuweisung …');
+                        location.replace('/vehicles/' + v.id + '/zuweisung#lsskc=' + encodeURIComponent(JSON.stringify(p.req)));
+                    } catch (e) { say('Fehler beim Warten: ' + e.message + ' (neuer Versuch …)'); }
+                    finally { busy = false; }
                 }
-                return 'failed';
+                ctx.interval(poll, 1500);
+                setTimeout(poll, 800);
             }
 
-            // ── Ablauf pro Fahrzeug: IMMER kaufen; Personal zuweisen; bei zu wenig Personal Status 6 ──
-            async function run(link, typeId, reqs, btn) {
-                if (busy) return;
-                busy = true;
-                btn.disabled = true;
-                try {
-                    status('Prüfe Personal …');
-                    let per = null;
-                    try { per = await loadPersonnel(); } catch (e) { log('Personal nicht ladbar: ' + e.message); }
-                    // Zuweisungen auf der Seite nicht erkennbar -> kein sicherer Stand, dann nichts zuweisen
-                    const reliable = !!per && !(per.linkCount === 0 && per.assignedApi > 0);
-                    const res = reliable ? plan(reqs, per.people) : null;
-                    const enough = !!(res && res.ok);
-                    const doAssign = ctx.get('assign', true);
-                    const partial = ctx.get('partial', false);
-                    const need = reqs.map(r => r.need + '× ' + r.name).join(', ');
-                    const lineTxt = res ? res.lines.map(l => '• ' + l.name + ': ' + l.have + ' von ' + l.need + ' frei').join('\n') : '(Personalstand nicht sicher erkennbar)';
+            // ══ Zuweisungsseite: nur Personal mit passender Ausbildung zeigen ══════
+            // Aufbau der Seite (Stand: echte Seite): <table id="personal_table"> mit Spalten Name | Ausbildung | Status | Zugewiesen an,
+            // je Zeile <tr id="personal_ID" data-filterable-by='["k9", …]'>. Das Spiel hat dort einen eigenen Lehrgangsfilter
+            // (select.education-filter, Werte = Lehrgangsschlüssel), der aber nur einen Lehrgang gleichzeitig kann.
+            async function initAssignPage() {
+                const vid = path.match(/\/vehicles\/(\d+)\/zuweisung/)[1];
+                ctx.addStyle(barStyle);
+                const bar = document.createElement('div');
+                bar.id = 'lss-kz-bar';
+                bar.className = 'lsskc-bar';
+                bar.style.cssText = 'position:sticky;top:0;z-index:1000';
+                bar.innerHTML = `<span id="lss-kz-txt">Lade Anforderung …</span>
+                    <button type="button" id="lss-kz-toggle" class="btn btn-xs btn-default" style="display:none;margin-left:10px"></button>
+                    <button type="button" id="lss-kz-diag" class="btn btn-xs btn-default" style="margin-left:6px">Diagnose</button>
+                    <pre id="lss-kz-log"></pre>`;
+                (document.querySelector('#iframe-inside-container') || mountTarget()).prepend(bar);
+                ctx.onCleanup(() => bar.remove());
+                const txt = bar.querySelector('#lss-kz-txt');
+                const toggle = bar.querySelector('#lss-kz-toggle');
+                const logEl = bar.querySelector('#lss-kz-log');
+                const log = t => { logEl.style.display = 'block'; logEl.textContent += t + '\n'; logEl.scrollTop = logEl.scrollHeight; };
 
-                    if (ctx.get('confirm', false)) {
-                        const after = !doAssign ? 'Kaufen (ohne Zuweisung).'
-                            : enough ? 'Personal reicht: kaufen und ' + res.ids.length + ' Personen zuweisen.'
-                            : 'Personal reicht NICHT: kaufen und danach auf Status 6 setzen.';
-                        if (!confirm('Benötigt: ' + need + '\n\n' + lineTxt + '\n\n' + after)) { status('Abgebrochen.'); return; }
-                    }
-
-                    const before = new Set((per ? per.vehicles : await loadVehicles()).map(v => v.id));
-                    status('Kaufe …');
-                    await buy(link);
-                    log('✔ Gekauft (Typ ' + typeId + ')');
-                    const created = await waitForNew(before, typeId);
-                    if (!created.length) {
-                        status('Gekauft, neues Fahrzeug nicht gefunden.');
-                        alert('Das Fahrzeug wurde gekauft, aber nicht in der Fahrzeugliste gefunden. Zuweisung/Status 6 bitte manuell prüfen.');
-                        return;
-                    }
-                    const vid = created[0];
-                    if (!doAssign) { status('Gekauft (ohne Zuweisung).'); return; }
-
-                    let fully = false, assignedTxt = '';
-                    const toAssign = enough ? res.ids : (partial && res ? res.ids : []);
-                    if (toAssign.length) {
-                        status('Weise Personal zu …');
-                        await pause();
-                        try {
-                            const r = await assignPersonnel(vid, toAssign);
-                            fully = enough && r.fail === 0 && r.missing === 0 && r.ok === toAssign.length;
-                            assignedTxt = r.ok + ' zugewiesen' + (r.fail ? ', ' + r.fail + ' Fehler' : '');
-                        } catch (e) {
-                            log('✖ Zuweisung: ' + e.message);
-                            assignedTxt = 'Zuweisung fehlgeschlagen';
-                        }
-                    } else {
-                        assignedTxt = 'niemand zugewiesen';
-                    }
-
-                    if (fully) {
-                        status('Fertig: ' + assignedTxt + ', Fahrzeug bleibt einsatzbereit.');
-                    } else {
-                        status('Setze Status 6 …');
-                        await pause();
-                        const st = await setStatus6(vid);
-                        const why = !reliable ? 'Personalstand unsicher' : (enough ? 'Zuweisung unvollständig' : 'zu wenig Personal mit Ausbildung');
-                        status('Gekauft, ' + assignedTxt + ' (' + why + '). Status 6: ' +
-                            (st === 'ok' ? 'gesetzt ✔' : st === 'unverified' ? 'gesendet (nicht prüfbar)' : 'FEHLGESCHLAGEN – bitte manuell setzen'));
-                        if (st === 'failed') alert('Das Fahrzeug wurde gekauft, aber Status 6 konnte nicht gesetzt werden. Bitte manuell auf 6 setzen!');
-                    }
-                    const refresh = document.getElementById('lss-ac-refresh');
-                    if (refresh) refresh.click();
-                } catch (e) {
-                    ctx.error(e);
-                    log('✖ Fehler: ' + e.message);
-                    status('Fehler: ' + e.message);
-                } finally {
-                    busy = false;
-                    btn.disabled = false;
+                let reqs = hashJson('#lsskc=');
+                if (!Array.isArray(reqs)) {
+                    // Seite direkt geöffnet (ohne Wartetab): Anforderung über Fahrzeugtyp ermitteln
+                    try {
+                        const r = await fetch('/api/vehicles/' + vid, { credentials: 'same-origin' });
+                        if (!r.ok) throw new Error('HTTP ' + r.status + ' (Fahrzeug)');
+                        const j = await r.json();
+                        const veh = j.vehicle || j;
+                        const tid = typeOf(veh);
+                        if (tid === undefined) throw new Error('Fahrzeugtyp nicht ermittelbar');
+                        const types = await loadTypes();
+                        reqs = requirements(tid, types[tid]);
+                    } catch (e) { txt.textContent = 'Anforderung nicht ermittelbar: ' + e.message; return; }
                 }
-            }
+                if (!reqs.length) { txt.textContent = 'Dieses Fahrzeug braucht keine Ausbildung – kein Filter.'; return; }
 
-            // ── Oberfläche ──────────────────────────────────────────────────────
-            ctx.addStyle(`
-                #lss-kaufcheck { background:#1a1a2e; border:1px solid #2d2d5e; border-radius:10px; padding:10px 16px;
-                    margin-bottom:16px; font:13px 'Segoe UI',sans-serif; color:#e8eaf6; }
-                #lss-kaufcheck label { font-weight:normal; margin:0 14px 0 0; cursor:pointer; }
-                #lss-kc-status { color:#90caf9; margin-left:6px; }
-                #lss-kc-log { display:none; max-height:180px; overflow:auto; margin:8px 0 0; font-size:11px; background:#12122a; color:#cfd8dc; border:1px solid #2d2d5e; }
-            `);
-            const box = document.createElement('div');
-            box.id = 'lss-kaufcheck';
-            box.innerHTML = `
-                <b>🛒 Kauf + Zuweisung</b>
-                <label style="margin-left:12px"><input type="checkbox" id="lss-kc-assign"> nach dem Kauf Personal zuweisen</label>
-                <label><input type="checkbox" id="lss-kc-partial"> bei zu wenig Personal vorhandene Ausgebildete trotzdem zuweisen</label>
-                <label><input type="checkbox" id="lss-kc-confirm"> vor dem Kauf nachfragen</label>
-                <button type="button" id="lss-kc-diag" class="btn btn-xs btn-default">Diagnose</button>
-                <span id="lss-kc-status"></span>
-                <pre id="lss-kc-log"></pre>`;
-            const anchor = document.getElementById('lss-ausbildungscheck');
-            if (anchor) anchor.insertAdjacentElement('afterend', box);
-            else (document.querySelector('h1')?.parentElement || document.querySelector('.container') || document.body).prepend(box);
+                const need = reqs.map(r => r.need + '× ' + r.name).join(', ');
+                const matchesEdus = edus => reqs.some(r => edus.some(e => matchEduName(r.name, e)));
+                const tableRows = () => [...document.querySelectorAll('#personal_table tbody tr')].filter(tr => tr.querySelector('td'));
+                const eduCol = () => [...document.querySelectorAll('#personal_table thead th')].findIndex(th => /ausbildung/i.test(th.textContent));
 
-            const $ = id => box.querySelector('#' + id);
-            $('lss-kc-assign').checked = ctx.get('assign', true);
-            $('lss-kc-confirm').checked = ctx.get('confirm', false);
-            $('lss-kc-partial').checked = ctx.get('partial', false);
-            $('lss-kc-partial').addEventListener('change', e => ctx.set('partial', e.target.checked));
-            $('lss-kc-assign').addEventListener('change', e => ctx.set('assign', e.target.checked));
-            $('lss-kc-confirm').addEventListener('change', e => ctx.set('confirm', e.target.checked));
-
-            function status(t) { $('lss-kc-status').textContent = t; }
-            function log(t) {
-                const l = $('lss-kc-log');
-                l.style.display = 'block';
-                l.textContent += t + '\n';
-                l.scrollTop = l.scrollHeight;
-                ctx.log(t);
-            }
-
-            // Zeigt, was das Script auf der Seite und auf der Zuweisungsseite wirklich sieht
-            $('lss-kc-diag').addEventListener('click', async () => {
-                try {
-                    log('--- Diagnose ---');
-                    const links = [...document.querySelectorAll('a[href*="vehicle"]')].slice(0, 5)
-                        .map(a => a.getAttribute('href') + ' | data-method=' + a.getAttribute('data-method') + ' | "' + a.textContent.trim().slice(0, 30) + '"');
-                    log('Beispiel-Links:\n' + (links.join('\n') || '(keine)'));
-                    log('Check&Kauf-Knöpfe gesetzt: ' + document.querySelectorAll('.lsskc-btn').length);
-                    const per = await loadPersonnel();
-                    log('Personal: ' + per.people.length + ' gesamt, ' + per.people.filter(p => p.busy).length + ' belegt; ' +
-                        'erkannte Fahrzeug-Links ' + per.linkCount + ', laut API zugewiesen ' + per.assignedApi);
-                    if (per.people[0]) log('Beispiel-Personalzeile: ' + per.people[0].rowHtml.replace(/\s+/g, ' ').slice(0, 500));
-                    const v = per.vehicles.find(x => (x.assigned_personnel_count || 0) > 0) || per.vehicles[0];
-                    if (!v) { log('Kein Fahrzeug in dieser Wache für den Zuweisungsseiten-Test.'); return; }
-                    const html = await fetchText('/vehicles/' + v.id + '/zuweisung');
-                    const doc = new DOMParser().parseFromString(html, 'text/html');
-                    const rows = [...doc.querySelectorAll('tr')];
-                    log('Zuweisungsseite von Fahrzeug ' + v.id + ': ' + rows.length + ' Tabellenzeilen');
-                    rows.slice(1, 3).forEach((r, i) => log('Zeile ' + (i + 1) + ': ' + r.outerHTML.replace(/\s+/g, ' ').slice(0, 700)));
-                } catch (e) { log('✖ Diagnose-Fehler: ' + e.message); }
-            });
-
-            // Kauf-Links finden (nur Credits-Käufe, nur Fahrzeuge mit Ausbildungsanforderung)
-            function typeIdOf(a) {
-                const h = a.getAttribute('href') || '';
-                const m = h.match(/\/vehicle\/\d+\/(\d+)\/credits/) || h.match(/[?&](?:vehicle_)?type=(\d+)/);
-                return m ? m[1] : null;
-            }
-
-            let scanning = false;
-            async function scan() {
-                if (!alive || scanning) return;
-                scanning = true;
-                try {
-                    const types = await loadTypes();
-                    document.querySelectorAll('a[href*="/credits"]').forEach(a => {
-                        if (a.dataset.lsskc) return;
-                        const tid = typeIdOf(a);
-                        if (!tid) return;
-                        a.dataset.lsskc = '1';
-                        const reqs = requirements(tid, types[tid]);
-                        if (!reqs.length) return;
-                        const b = document.createElement('button');
-                        b.type = 'button';
-                        b.className = 'btn btn-xs btn-primary lsskc-btn';
-                        b.style.marginLeft = '6px';
-                        b.textContent = '🛒 Kaufen + Zuweisen';
-                        b.title = 'Benötigt: ' + reqs.map(r => r.need + '× ' + r.name).join(', ');
-                        b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); run(a, tid, reqs, b); });
-                        a.insertAdjacentElement('afterend', b);
+                function cellTokens(td) {
+                    if (!td) return [];
+                    const tmp = document.createElement('div');
+                    tmp.innerHTML = td.innerHTML.replace(/<br\s*\/?>/gi, '\n');
+                    return tmp.textContent.split(/[,;\n]+/).map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+                }
+                function rowKeys(row) {
+                    try { const k = JSON.parse(row.getAttribute('data-filterable-by') || '[]'); return Array.isArray(k) ? k : []; }
+                    catch (e) { return []; }
+                }
+                // Lehrgangsschlüssel der benötigten Ausbildungen, aus dem Lehrgangsfilter des Spiels (Wert = Schlüssel, Text = Name)
+                function wantedKeys() {
+                    const out = new Set();
+                    document.querySelectorAll('select.education-filter option').forEach(o => {
+                        if (o.value === 'all' || o.value === 'no-education') return;
+                        if (matchesEdus([o.textContent.trim()])) out.add(o.value);
                     });
-                } catch (e) { /* Typliste nicht erreichbar: nächster Versuch später */ }
-                scanning = false;
-            }
-            ctx.interval(scan, 1500);
-            scan();
+                    return out;
+                }
+                function rowMatches(row, keys, col) {
+                    if (rowKeys(row).some(k => keys.has(k))) return true;
+                    const tds = row.querySelectorAll('td');
+                    if (col >= 0) return matchesEdus(cellTokens(tds[col]));
+                    return [...tds].some(td => matchesEdus(cellTokens(td)));      // Spalte nicht gefunden: alle Zellen prüfen
+                }
 
-            ctx.onCleanup(() => {
-                alive = false;
-                document.querySelectorAll('.lsskc-btn').forEach(b => b.remove());
-                document.querySelectorAll('a[data-lsskc]').forEach(a => delete a.dataset.lsskc);
-                box.remove();
-            });
+                let filterOn = true;
+                function apply() {
+                    if (!alive) return;
+                    const rows = tableRows();
+                    const keys = wantedKeys();
+                    const col = eduCol();
+                    let shown = 0;
+                    rows.forEach(row => {
+                        const m = rowMatches(row, keys, col);
+                        if (m) { shown++; row.style.boxShadow = 'inset 5px 0 0 #5cb85c'; } else row.style.boxShadow = '';
+                        row.style.display = (filterOn && !m) ? 'none' : '';
+                    });
+                    toggle.style.display = rows.length ? '' : 'none';
+                    toggle.textContent = filterOn ? 'Alle anzeigen' : 'Nur passende zeigen';
+                    if (!rows.length) txt.textContent = '🎓 Benötigt: ' + need + ' – Personenliste nicht gefunden (lädt noch?). Bei Dauerzustand: Diagnose.';
+                    else if (!shown) txt.textContent = '🎓 Benötigt: ' + need + ' – niemand mit dieser Ausbildung in der Wache (' + rows.length + ' Personen geprüft).';
+                    else txt.textContent = '🎓 Benötigt: ' + need + ' – ' + shown + ' von ' + rows.length + ' Personen passen' + (filterOn ? ' (nur diese werden angezeigt).' : '.');
+                }
+                toggle.addEventListener('click', () => { filterOn = !filterOn; apply(); });
+                bar.querySelector('#lss-kz-diag').addEventListener('click', () => {
+                    const rows = tableRows();
+                    log('--- Diagnose --- Fahrzeug ' + vid + ', Anforderung: ' + need);
+                    log('Zeilen: ' + rows.length + ', Spalte "Ausbildung": ' + eduCol() + ', passende Lehrgangsschlüssel: ' + JSON.stringify([...wantedKeys()]));
+                    log('Lehrgangsfilter des Spiels: ' + JSON.stringify([...document.querySelectorAll('select.education-filter option')].map(o => o.value + '=' + o.textContent.trim())));
+                    rows.slice(0, 3).forEach((r, i) => log('Zeile ' + (i + 1) + ': keys=' + JSON.stringify(rowKeys(r)) + ' Ausbildung=' + JSON.stringify(cellTokens(r.querySelectorAll('td')[eduCol()]))));
+                });
+                ctx.interval(apply, 1000);      // die Liste wird nach jeder Zuweisung per Ajax zeilenweise neu aufgebaut
+                apply();
+                ctx.onCleanup(() => tableRows().forEach(r => { r.style.display = ''; r.style.boxShadow = ''; }));
+            }
+
+            if (/^\/buildings\/\d+\/vehicles\/new/.test(path)) initBuyPage();
+            else if (/^\/vehicles\/\d+\/zuweisung/.test(path)) initAssignPage();
+            else initWaitPage();
         },
     });
+
+
     // ======================================================================
     // NEUES MODUL HINZUFÜGEN – Vorlage (einfach kopieren und ausfüllen):
     //
