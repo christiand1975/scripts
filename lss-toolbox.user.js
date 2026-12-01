@@ -2994,15 +2994,22 @@
                 .toLocaleLowerCase('de');
 
             // Dauer/Kosten/Klammern aus dem Label entfernen.
+            // Schneidet erst bei Klammern oder bei Dauer/Kosten ab ("3 Tage", "100 Credits"),
+            // damit Namen mit Ziffern wie "ELW 2" erhalten bleiben.
             const cleanName = value => String(value || '')
                 .replace(/\s+/g, ' ')
                 .trim()
-                .split(/\s*[\(\[]|\s+\d/)[0]
+                .split(/\s*[\(\[]|\s+\d+\s*(?:Tage?|Stunden?|Std\.?|Credits?)\b/i)[0]
+                .trim();
+
+            // Vergleichsform: klein, ohne Klammerzusatz, ohne Endung wie "Lehrgang"/"Ausbildung".
+            const core = value => norm(cleanName(value))
+                .replace(/[-\s]+(lehrgang|ausbildung|fortbildung)$/i, '')
                 .trim();
 
             function matchesEducation(part, name) {
-                const p = norm(part);
-                const n = norm(name);
+                const p = core(part);
+                const n = core(name);
                 if (!p || !n) return false;
                 return p === n ||
                     (n.length >= 4 && p.includes(n)) ||
@@ -3030,7 +3037,9 @@
 
             // Die Schule kann den Lehrgang als Dropdown ODER als Radiobuttons anbieten.
             function educationSelect() {
-                return document.querySelector('select[name="education"], select#education') ||
+                return document.querySelector(
+                    'select#education_select, select[name="education_select"], ' +
+                    'select[name="education"], select#education') ||
                     [...document.querySelectorAll('select')].find(select =>
                         [...select.options].some(o => /\(\s*\d+\s*Tage?\s*\)/i.test(o.textContent))
                     ) || null;
@@ -3046,7 +3055,11 @@
                     }
                 };
                 const select = educationSelect();
-                if (select) [...select.options].forEach(o => add(educationName(o.textContent)));
+                if (select) {
+                    [...select.options]
+                        .filter(o => o.value !== '')
+                        .forEach(o => add(educationName(o.textContent)));
+                }
                 document.querySelectorAll('input[name="education"]').forEach(radio =>
                     add(educationName(labelOf(radio)))
                 );
@@ -3058,7 +3071,7 @@
                 if (radio) return educationName(labelOf(radio));
                 const select = educationSelect();
                 const option = select && select.selectedOptions[0];
-                return option ? educationName(option.textContent) : '';
+                return option && option.value !== '' ? educationName(option.textContent) : '';
             }
 
             // education_key des gewählten Lehrgangs (Radio oder Dropdown).
@@ -3067,7 +3080,7 @@
                 if (radio) return radio.getAttribute('education_key');
                 const select = educationSelect();
                 const option = select && select.selectedOptions[0];
-                return option ? option.getAttribute('education_key') : null;
+                return option ? optionKey(option) : null;
             }
 
             // Freie Plätze laut Spiel; Infinity, wenn das Element fehlt.
@@ -3076,6 +3089,39 @@
                 if (!el) return Infinity;
                 const n = Number.parseInt(el.textContent, 10);
                 return Number.isNaN(n) ? Infinity : n;
+            }
+
+            // Schlüssel einer Lehrgangs-Option: Attribut education_key, sonst der Teil
+            // vor dem Doppelpunkt im value (z. B. "thw_bridge_construction:12").
+            function optionKey(el) {
+                const attr = el.getAttribute('education_key');
+                if (attr) return attr;
+                if (el.tagName === 'OPTION' && el.value) return el.value.split(':')[0] || null;
+                return null;
+            }
+
+            // education_key zu einem Lehrgangsnamen (aus Dropdown-Optionen oder Radiobuttons).
+            function keyForName(name) {
+                const n = core(name);
+                if (!n) return null;
+                const select = educationSelect();
+                const candidates = [
+                    ...(select ? [...select.options] : []),
+                    ...document.querySelectorAll('input[name="education"]')
+                ];
+                for (const el of candidates) {
+                    const text = el.tagName === 'OPTION' ? el.textContent : labelOf(el).toString();
+                    const key = optionKey(el);
+                    if (key && core(text) === n) return key;
+                }
+                return null;
+            }
+
+            // Hat die Person die Ausbildung? Bevorzugt über das Attribut der Checkbox
+            // (z. B. thw_bridge_construction="true"), sonst über den Text der Zelle.
+            function hasEducation(checkbox, parts, key, name) {
+                if (key && checkbox.hasAttribute(key)) return checkbox.getAttribute(key) === 'true';
+                return parts.some(part => matchesEducation(part, name));
             }
 
             function refreshGameCounters() {
@@ -3187,7 +3233,11 @@
                     body.innerHTML = html;
                     if (!W.loadedBuildings.includes(href)) W.loadedBuildings.push(href);
                 }
-                applySchoolingRules();
+                try {
+                    applySchoolingRules();
+                } catch (error) {
+                    ctx.log('Lehrgangsregeln des Spiels übersprungen:', error.message);
+                }
                 return body;
             }
 
@@ -3247,6 +3297,9 @@
                     ohneAusbildungszelle: 0, nichtGeeignet: 0
                 };
 
+                const targetKey = selectedEducationKey() || keyForName(target);
+                const basisKey = mode.extra ? keyForName(mode.basis) : null;
+
                 for (const checkbox of checkboxesOf(buildingId)) {
                     if (checkbox.checked) { stats.bereitsGewaehlt++; continue; }
                     if (checkbox.disabled) { stats.gesperrt++; continue; }
@@ -3259,8 +3312,8 @@
                     if (parts === null) { stats.ohneAusbildungszelle++; continue; } // nie blind auswählen
 
                     const ok = mode.extra
-                        ? parts.some(p => matchesEducation(p, mode.basis)) &&
-                          !parts.some(p => matchesEducation(p, target))
+                        ? hasEducation(checkbox, parts, basisKey, mode.basis) &&
+                          !hasEducation(checkbox, parts, targetKey, target)
                         : parts.length === 0;
                     if (!ok) { stats.nichtGeeignet++; continue; }
 
@@ -3291,7 +3344,9 @@
 
                 ctx.log('Wache ' + buildingId + ':',
                     'gewünscht=' + wanted, 'geeignet=' + eligible, 'neu=' + added,
-                    'frei=' + readFree(), JSON.stringify(stats));
+                    'frei=' + readFree(), JSON.stringify(stats),
+                    'ziel="' + target + '" key=' + targetKey,
+                    mode.extra ? 'basis="' + mode.basis + '" key=' + basisKey : '');
             }
 
             async function resetPersonnel(buildingId) {
@@ -3398,27 +3453,72 @@
                 return true;
             }
 
-            if (!build()) {
-                let attempts = 0;
-                const timer = ctx.interval(() => {
-                    if (build() || ++attempts >= 30) clearInterval(timer);
-                }, 500);
+            // ---------------------------------------------------------------
+            // Start: vorerst nur für EIGENE Schulen
+            // ---------------------------------------------------------------
+            let stopped = false;
+            let teardown = null;
+            ctx.onCleanup(() => {
+                stopped = true;
+                if (teardown) teardown();
+            });
+
+            // true = eigenes Gebäude, false = fremd (z. B. Verbandsschule), null = unbekannt.
+            async function isOwnBuilding(id) {
+                try {
+                    const res = await fetch('/api/buildings', { credentials: 'same-origin' });
+                    if (!res.ok) return null;
+                    const list = await res.json();
+                    return Array.isArray(list) ? list.some(b => String(b.id) === String(id)) : null;
+                } catch (error) {
+                    ctx.log('Besitzprüfung fehlgeschlagen:', error.message);
+                    return null;
+                }
             }
 
-            // Falls die Spielseite die Wachenliste nachträglich ergänzt.
-            const observer = new MutationObserver(() => {
-                if (!built) build();
-            });
-            observer.observe(document.body, { childList: true, subtree: true });
+            function startUi() {
+                let timer = null;
+                if (!build()) {
+                    let attempts = 0;
+                    timer = ctx.interval(() => {
+                        if (build() || ++attempts >= 30) clearInterval(timer);
+                    }, 500);
+                }
 
-            ctx.onCleanup(() => {
-                observer.disconnect();
-                document.querySelectorAll(
-                    `[id^="${PREFIX_ID}"], [id^="${COUNTER_PREFIX}"]`
-                ).forEach(node => node.remove());
-                const options = document.getElementById(OPTIONS_ID);
-                if (options) options.remove();
-            });
+                // Falls die Spielseite die Wachenliste nachträglich ergänzt.
+                const observer = new MutationObserver(() => {
+                    if (!built) build();
+                });
+                observer.observe(document.body, { childList: true, subtree: true });
+
+                teardown = () => {
+                    if (timer) clearInterval(timer);
+                    observer.disconnect();
+                    document.querySelectorAll(
+                        `[id^="${PREFIX_ID}"], [id^="${COUNTER_PREFIX}"]`
+                    ).forEach(node => node.remove());
+                    const options = document.getElementById(OPTIONS_ID);
+                    if (options) options.remove();
+                };
+            }
+
+            const idMatch = location.pathname.match(/^\/buildings\/(\d+)/);
+            (async () => {
+                // Die Besitzprüfung läuft nur auf echten Schulseiten (Lehrgangs-Dropdown vorhanden).
+                if (idMatch && document.getElementById('education_select')) {
+                    const own = await isOwnBuilding(idMatch[1]);
+                    if (stopped) return;
+                    if (own === false) {
+                        ctx.log('Gebäude ' + idMatch[1] + ' gehört nicht dir (Verbandsschule?) – ' +
+                            'Lehrgangszuweiser ist vorerst nur für eigene Schulen aktiv.');
+                        return;
+                    }
+                    if (own === null) {
+                        ctx.log('Besitz konnte nicht geprüft werden – Modul startet trotzdem.');
+                    }
+                }
+                if (!stopped) startUi();
+            })();
         }
     });
 
