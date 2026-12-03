@@ -1,12 +1,13 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.8.1
-// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium)
+// @version      2.3.9.0
+// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen)
 // @match        https://www.leitstellenspiel.de/*
 // @run-at       document-idle
 // @updateURL    https://raw.githubusercontent.com/christiand1975/scripts/main/lss-toolbox.user.js
 // @downloadURL  https://raw.githubusercontent.com/christiand1975/scripts/main/lss-toolbox.user.js
+// @require      https://update.greasyfork.org/scripts/516844/API-Speicher.user.js
 // @grant        none
 // ==/UserScript==
 
@@ -16,7 +17,7 @@
     // ======================================================================
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
-    const VERSION = '2.3.8.1';      // muss zur @version im Header passen
+    const VERSION = '2.3.9.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -3319,7 +3320,6 @@
 
                     eligible++;
                     if (remaining <= 0 || rejected) continue;
-
                     // Freie Plätze direkt vom Spiel erfragen.
                     if (readFree() <= 0) { rejected = true; continue; }
 
@@ -4080,6 +4080,4148 @@
         },
     });
     // ======================================================================
+    // MODUL 9: Personalzuweiser (BOS-Ernie / leeSalami, v2.6.8)
+    // Benötigt API-Speicher.user.js (wird über @require geladen).
+    // ======================================================================
+    register({
+        id: 'personalzuweiser',
+        name: 'Personalzuweiser',
+        description: 'Weist Personal passend zu Fahrzeugtyp und Ausbildung zu (Tastenkürzel K/L, Pfeiltasten).',
+        where: 'Fahrzeug-Zuweisung und Wachenansicht',
+        match: loc => /^\/vehicles\/\d+\/zuweisung$/.test(loc.pathname) || /^\/buildings\/\d+$/.test(loc.pathname),
+        init(ctx) {
+            const unsafeWindow = window;
+            const previousPersonnelInit = unsafeWindow.personnelInit;
+            let active = true;
+            ctx.onCleanup(() => {
+                active = false;
+                document.getElementById('vehicle-assigner-button-group')?.remove();
+                if (previousPersonnelInit === undefined) delete unsafeWindow.personnelInit;
+                else unsafeWindow.personnelInit = previousPersonnelInit;
+            });
+            (async function () {
+              'use strict';
+
+              // You can customize the hotkeys according to your needs. Helpful tool to find the codes: https://www.toptal.com/developers/keycode
+              const ASSIGN_PERSONNEL_HOTKEY = 'KeyK';
+              const RESET_PERSONNEL_HOTKEY = 'KeyL';
+              const PREVIOUS_HOTKEY = 'ArrowLeft';
+              const NEXT_HOTKEY = 'ArrowRight';
+
+              const CUSTOM_VEHICLE_TRAINING = {
+                150: { 'no_training': true },
+              };
+
+              let running = false;
+
+              if (document.getElementById('personal_table')) {
+                ctx.on(document, 'keydown', (e) => {
+                  if (e.code === ASSIGN_PERSONNEL_HOTKEY) {
+                    assign();
+                  } else if (e.code === RESET_PERSONNEL_HOTKEY) {
+                    reset();
+                  }
+                });
+
+                if (document.querySelector('.btn-group.pull-right:has(a[href^="/vehicles/"][href$="/zuweisung"])') !== null) {
+                  ctx.on(document, 'keydown', (e) => {
+                    if (e.code === PREVIOUS_HOTKEY) {
+                      const previousVehicleButton = getVehicleNavigationButton(1);
+
+                      if (previousVehicleButton !== null) {
+                        previousVehicleButton.click();
+                      }
+                    } else if (e.code === NEXT_HOTKEY) {
+                      const nextVehicleButton = getVehicleNavigationButton(2);
+
+                      if (nextVehicleButton !== null) {
+                        nextVehicleButton.click();
+                      }
+                    }
+                  });
+                }
+              } else if (document.getElementById('building-navigation-container') !== null) {
+                ctx.on(document, 'keydown', (e) => {
+                  if (e.code === PREVIOUS_HOTKEY) {
+                    const previousBuildingButton = getBuildingNavigationButton(1);
+
+                    if (previousBuildingButton !== null) {
+                      previousBuildingButton.click();
+                    }
+                  } else if (e.code === NEXT_HOTKEY) {
+                    const nextBuildingButton = getBuildingNavigationButton(3);
+                    if (nextBuildingButton !== null) {
+                      nextBuildingButton.click();
+                    }
+                  }
+                });
+
+                return;
+              } else {
+                return;
+              }
+
+              updatePersonalCount();
+              const csrfToken = document.querySelector('meta[name=csrf-token]')?.content;
+
+              if (!csrfToken) {
+                return;
+              }
+
+              let db;
+              const loadingText = I18n.t('common.loading');
+              addButtonGroup();
+
+              async function assign() {
+                if (running) {
+                  return;
+                }
+
+                running = true;
+                const assignedPersonsElement = getAssignedPersonsElement();
+                const numberOfAssignedPersonnel = parseInt(assignedPersonsElement.innerText, 10);
+                const vehicleCapacity = parseInt(assignedPersonsElement.parentElement.firstElementChild.innerText, 10);
+
+                let numberOfPersonnelToAssign = vehicleCapacity - numberOfAssignedPersonnel;
+                const vehicleTypeId = await getVehicleTypeId();
+
+                if (numberOfPersonnelToAssign > 0 && vehicleTypeId !== null) {
+                  db = await openDb();
+                  await updateVehicleTypes(db);
+                  const vehicleTraining = await getIdentifierByVehicleTypeId(vehicleTypeId);
+
+                  if (vehicleTraining === null) {
+                    await personnelAssigned();
+                    return;
+                  }
+
+                  const trainingCount = Object.keys(vehicleTraining).length;
+
+                  if (trainingCount === 0) {
+                    await personnelAssigned();
+                    return;
+                  }
+
+                  if (trainingCount !== 1 || !('no_training' in vehicleTraining)) {
+                    const rowsWithTraining = document.querySelectorAll('tbody tr:not([data-filterable-by="[]"]):has(a.btn-success):not(:has(span[data-education-key]))');
+                    const sortedRowsWithTraining = sortRows(rowsWithTraining);
+
+                    for (let i = 0, n = sortedRowsWithTraining.length; i < n; i++) {
+                      let hasIdentifier = true;
+                      let currentIdentifier = null;
+
+                      for (const educationIdentifier in vehicleTraining) {
+                        if (educationIdentifier === 'no_training') {
+                          continue;
+                        }
+
+                        const rowHasTraining = sortedRowsWithTraining[i].dataset.filterableBy.includes('"' + educationIdentifier + '"');
+
+                        if (vehicleTraining[educationIdentifier] === true && !rowHasTraining) {
+                          hasIdentifier = false;
+                        } else if (typeof vehicleTraining[educationIdentifier] === 'number') {
+                          if (!rowHasTraining || vehicleTraining[educationIdentifier] <= 0) {
+                            hasIdentifier = false;
+                          } else {
+                            hasIdentifier = true;
+                            currentIdentifier = educationIdentifier;
+                            break;
+                          }
+                        }
+                      }
+
+                      if (!hasIdentifier) {
+                        continue;
+                      }
+
+                      if (await changeAssignment(sortedRowsWithTraining[i].querySelector('a.btn-success'))) {
+                        numberOfPersonnelToAssign--;
+
+                        if (currentIdentifier) {
+                          vehicleTraining[currentIdentifier]--;
+                        }
+
+                        if (numberOfPersonnelToAssign === 0) {
+                          break;
+                        }
+
+                        await new Promise(r => setTimeout(r, 5));
+                      }
+                    }
+                  }
+                  if (numberOfPersonnelToAssign === 0) {
+                    await personnelAssigned();
+                    return;
+                  }
+
+                  if ('no_training' in vehicleTraining) {
+                    if (typeof vehicleTraining['no_training'] === 'number') {
+                      numberOfPersonnelToAssign = Math.min(numberOfPersonnelToAssign, vehicleTraining['no_training']);
+                    }
+
+                    await assignPersonsWithoutTraining(numberOfPersonnelToAssign);
+                  }
+                }
+
+                await personnelAssigned();
+              }
+
+              async function personnelAssigned() {
+                const counterElement = document.getElementById('count_personal');
+                const vehicleCapacity = parseInt(counterElement.parentElement.firstElementChild.innerText, 10);
+
+                if (parseInt(counterElement.innerText, 10) !== vehicleCapacity) {
+                  if (unsafeWindow.resetIncompleteVehicles) {
+                    await reset();
+                  }
+                  document.dispatchEvent(new CustomEvent('personnel-assignment-incomplete'));
+                } else {
+                  document.dispatchEvent(new CustomEvent('personnel-assignment-complete'));
+                }
+
+                document.dispatchEvent(new CustomEvent('personnel-assigned'));
+                running = false;
+              }
+
+              function personnelReset() {
+                document.dispatchEvent(new CustomEvent('personnel-reset'));
+                running = false;
+              }
+
+              async function assignPersonsWithoutTraining(amount) {
+                const rowsWithoutTraining = document.querySelectorAll('tbody tr[data-filterable-by="[]"]:has(a.btn-success):not(:has(span[data-education-key]))');
+                const sortedRowsWithoutTraining = sortRows(rowsWithoutTraining);
+
+                for (let i = 0, n = sortedRowsWithoutTraining.length; i < n; i++) {
+                  if (await changeAssignment(sortedRowsWithoutTraining[i].querySelector('a.btn-success'))) {
+                    amount--;
+
+                    if (amount === 0) {
+                      break;
+                    }
+
+                    await new Promise(r => setTimeout(r, 5));
+                  }
+                }
+              }
+
+              async function changeAssignment(button) {
+                if (button) {
+                  const personalId = button.getAttribute('personal_id');
+                  const personalElement = document.getElementById(`personal_${personalId}`);
+                  personalElement.innerHTML = `<td colspan="4">${loadingText}</td>`;
+
+                  try {
+                    const response = await fetch(button.href, {
+                      method: 'POST',
+                      headers: {
+                        'content-type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                        'x-csrf-token': csrfToken,
+                        'x-requested-with': 'XMLHttpRequest',
+                      },
+                    });
+
+                    if (!response.ok) {
+                      return false;
+                    }
+
+                    personalElement.innerHTML = await response.text();
+                    updatePersonalCount();
+
+                    return true;
+                  } catch (e) {
+                    return false;
+                  }
+                }
+
+                return false
+              }
+
+              function updatePersonalCount() {
+                const counterElement = document.getElementById('count_personal');
+
+                if (!counterElement) {
+                  return;
+                }
+
+                const counter = document.querySelectorAll('.btn-assigned').length;
+                const vehicleCapacity = parseInt(counterElement.parentElement.firstElementChild.innerText, 10);
+                counterElement.innerText = String(counter);
+
+                if (counter !== vehicleCapacity) {
+                  counterElement.classList.remove('label-success');
+                  counterElement.classList.add('label-warning');
+                } else {
+                  counterElement.classList.remove('label-warning');
+                  counterElement.classList.add('label-success');
+                }
+              }
+
+              function sortRows(rows) {
+                const vehicleId = getVehicleId();
+
+                return Array.from(rows)
+                  .sort((a, b) => {
+                    const aEducationLength = a.dataset.filterableBy.split(',').length - 1;
+                    const bEducationLength = b.dataset.filterableBy.split(',').length - 1;
+                    const aInVehicle = a.querySelector('td:nth-child(3) a')?.href?.endsWith('/' + vehicleId);
+                    const bInVehicle = b.querySelector('td:nth-child(3) a')?.href?.endsWith('/' + vehicleId);
+
+                    if (aEducationLength < bEducationLength) {
+                      return -1;
+                    } else if (aEducationLength > bEducationLength) {
+                      return 1;
+                    } else if ((aInVehicle === true && !bInVehicle) || (aInVehicle === undefined && bInVehicle === false)) {
+                      return -1;
+                    } else if (aInVehicle === bInVehicle) {
+                      return 0;
+                    } else {
+                      return 1;
+                    }
+                });
+              }
+
+              async function reset() {
+                if (running) {
+                  return;
+                }
+
+                running = true;
+                const selectButtons = document.getElementsByClassName('btn btn-default btn-assigned');
+
+                // Since the click event removes the button from the DOM, only every second item would be clicked.
+                // To prevent this, the loop is executed backwards.
+                for (let i = selectButtons.length - 1; i >= 0; i--) {
+                  await changeAssignment(selectButtons[i]);
+                  await new Promise(r => setTimeout(r, 5));
+                }
+
+                personnelReset();
+              }
+
+              function assignClickEvent(event) {
+                assign();
+                event.preventDefault();
+              }
+
+              function resetClickEvent(event) {
+                reset();
+                event.preventDefault();
+              }
+
+              function getAssignedPersonsElement() {
+                return document.getElementById("count_personal");
+              }
+
+              function addButtonGroup() {
+                const okIcon = document.createElement("span");
+                okIcon.className = "glyphicon glyphicon-ok";
+
+                const assignButton = document.createElement("button");
+                assignButton.type = "button";
+                assignButton.className = "btn btn-default";
+                assignButton.id = "assign_personnel";
+                assignButton.appendChild(okIcon);
+                assignButton.addEventListener("click", assignClickEvent);
+
+                const resetIcon = document.createElement("span");
+                resetIcon.className = "glyphicon glyphicon-trash";
+
+                const resetButton = document.createElement("button");
+                resetButton.type = "button";
+                resetButton.className = "btn btn-default";
+                resetButton.id = "reset_assigned_personnel";
+                resetButton.appendChild(resetIcon);
+                resetButton.addEventListener("click", resetClickEvent);
+
+                const buttonGroup = document.createElement("div");
+                buttonGroup.id = "vehicle-assigner-button-group";
+                buttonGroup.className = "btn-group";
+                buttonGroup.style.marginLeft = "5px";
+                buttonGroup.appendChild(assignButton);
+                buttonGroup.appendChild(resetButton);
+
+                // Append button group to element with class "vehicles-education-filter-box"
+                document.getElementsByClassName("vehicles-education-filter-box")[0].appendChild(buttonGroup);
+              }
+
+              function getVehicleId() {
+                return window.location.pathname.split("/")[2];
+              }
+
+              /**
+               * @return {number|null}
+               */
+              async function getVehicleTypeId() {
+                const vehicleTypeId = document.getElementById('back_to_vehicle')?.getAttribute('vehicle_type_id');
+
+                if (vehicleTypeId) {
+                  return parseInt(vehicleTypeId, 10);
+                }
+
+                const vehicleId = getVehicleId();
+                try {
+                  const response = await fetch(`/api/v2/vehicles/${vehicleId}`);
+
+                  if (response.ok) {
+                    return (await response.json()).result.vehicle_type;
+                  }
+                } catch (e) {
+                  return null;
+                }
+
+                return null;
+              }
+
+              function getVehicleNavigationButton(number) {
+                return document.querySelector('.btn-group.pull-right:has(a[href^="/vehicles/"][href$="/zuweisung"]) > a[href^="/vehicles/"][href$="/zuweisung"]:nth-child(' + number + ')')
+              }
+
+              function getBuildingNavigationButton(number) {
+                return document.querySelector('#building-navigation-container:has(a[href^="/buildings/"]) > a[href^="/buildings/"]:nth-child(' + number + ')')
+              }
+
+              /**
+               * @return {{}|null}
+               */
+              async function getIdentifierByVehicleTypeId(vehicleTypeId, allowTrailer = false, maxPersonnel = null) {
+                if (vehicleTypeId in CUSTOM_VEHICLE_TRAINING) {
+                  return CUSTOM_VEHICLE_TRAINING[vehicleTypeId];
+                }
+
+                const vehicle = await getData(db, 'vehicleTypes', vehicleTypeId);
+
+                if (!vehicle || (allowTrailer === false && vehicle['isTrailer'] === true)) {
+                  return null;
+                }
+
+                if (maxPersonnel === null) {
+                  maxPersonnel = vehicle['maxPersonnel'];
+                }
+
+                if (!('training' in vehicle['staff'])) {
+                  const vehicles = await getAllData(db, 'vehicleTypes');
+                  for (const vehicleId in vehicles) {
+                    if ('tractiveVehicles' in vehicles[vehicleId] && vehicles[vehicleId]['tractiveVehicles'].includes(vehicleTypeId) && 'training' in vehicles[vehicleId]['staff'] && vehicles[vehicleId]['tractiveVehicles'].length <= 5) {
+                      return getIdentifierByVehicleTypeId(parseInt(vehicleId, 10), true, maxPersonnel);
+                    }
+                  }
+
+                  return { 'no_training': true };
+                }
+
+                const trainings = vehicle['staff']['training'][Object.keys(vehicle['staff']['training'])[0]];
+                const trainingKeys = Object.keys(trainings);
+                const trainingsCount = trainingKeys.length;
+                let training = {};
+                let personnelToTrain = 0;
+                let trainingAtScene = 0;
+                let isHelicopter = trainingKeys.some(key => key.includes('helicopter'));
+
+                if ('trainingAtScene' in vehicle['staff']) {
+                  trainingAtScene = vehicle['staff']['trainingAtScene'];
+                }
+
+                for (let i = 0; i < trainingsCount; i++) {
+                  let trainingCount = trainingAtScene;
+
+                  if (trainingCount >= maxPersonnel || isHelicopter) {
+                    trainingCount = true;
+                  } else if (trainingCount === 0) {
+                    trainingCount = trainings[trainingKeys[i]][Object.keys(trainings[trainingKeys[i]])[0]];
+                  }
+
+                  if (trainingCount !== true && trainingsCount === 1 && trainingCount < maxPersonnel && trainingKeys[i] !== 'notarzt') {
+                    trainingCount = true;
+                  }
+
+                  if (trainingCount === true) {
+                    personnelToTrain = maxPersonnel;
+                  } else {
+                    personnelToTrain += trainingCount;
+                  }
+
+                  training[trainingKeys[i]] = trainingCount;
+                }
+
+                if (personnelToTrain !== maxPersonnel) {
+                  training['no_training'] = maxPersonnel - personnelToTrain;
+                }
+
+                return training;
+              }
+
+              document.dispatchEvent(new CustomEvent('personnel-init'));
+              unsafeWindow.personnelInit = true;
+            })();
+        },
+    });
+
+    // ======================================================================
+    // MODUL 10: Personalbeschaffer / Personal-Übersicht (BOS-Ernie / Grisu, v3.1.0)
+    // ======================================================================
+    register({
+        id: 'personalbeschaffer',
+        name: 'Personalbeschaffer & Personalübersicht',
+        description: 'Personalübersicht und Qualifikationsfilter auf Wachen; automatische Anwerbung auf BePo.',
+        where: 'Wachen-Personal-Seite (/buildings/…/hire)',
+        match: loc => /^\/buildings\/\d+\/hire$/.test(loc.pathname),
+        init(ctx) {
+            const initialPanelStates = [...document.querySelectorAll('.panel-body')].map(el => [el, el.classList.contains('hidden')]);
+            ctx.onCleanup(() => {
+                document.getElementById('lsstb-bepo-qualification-toolbar')?.remove();
+                document.getElementById('lsstb-bepo-footer')?.remove();
+                document.querySelectorAll('.personnel-info-button, .personnel-select-button, .personnel-reset-button, .personnel-overview').forEach(el => { const parent = el.parentElement; el.remove(); if (parent?.classList.contains('btn-group') && !parent.children.length) parent.remove(); });
+                document.querySelectorAll('.personal-select-heading').forEach(el => el.replaceWith(el.cloneNode(true)));
+                initialPanelStates.forEach(([el, wasHidden]) => { if (el.isConnected) el.classList.toggle('hidden', wasHidden); });
+            });
+            /* global $, loadedBuildings */
+
+            (function () {
+              'use strict';
+
+              const minimalRemainingPersonnelInPoliceStation = 34;
+
+              // Pseudo-Key für Personal ohne jede Ausbildung (weder fertig noch im Unterricht) – BePo-Ist-Stand
+              const NO_EDUCATION_KEY = '__no_education__';
+
+              // ── BePo-spezifisch: Soll-Werte pro Qualifikation (nur für Auto-Anwerbung auf BePo-Wachen) ──
+              // key: null = Personal ohne jede Ausbildung
+              const personnelSettingsInternal = [
+                { caption: "Ohne Ausbildung",            key: null,                     numberOfRequiredPersonnel: 83  },
+                { caption: "Hundeführer (Schutzhund)",   key: "k9",                     numberOfRequiredPersonnel: 6   },
+                { caption: "Hundertschaftsführer (FüKw)",key: "police_fukw",            numberOfRequiredPersonnel: 15  },
+                { caption: "MEK",                        key: "police_mek",             numberOfRequiredPersonnel: 42  },
+                { caption: "SEK",                        key: "police_sek",             numberOfRequiredPersonnel: 42  },
+                { caption: "Reiterstaffel",              key: "police_horse",           numberOfRequiredPersonnel: 24  },
+                { caption: "Wasserwerfer",               key: "police_wasserwerfer",    numberOfRequiredPersonnel: 15  },
+                { caption: "Zugführer (leBefKw)",        key: "police_einsatzleiter",   numberOfRequiredPersonnel: 12  },
+                { caption: "Lautsprecheroperator",       key: "police_speaker_operator",numberOfRequiredPersonnel: 5   },
+              ];
+
+              const originalRequiredByKey = {};
+              personnelSettingsInternal.forEach(s => { originalRequiredByKey[s.key] = s.numberOfRequiredPersonnel; });
+
+              // Effektiver Bedarf nach Abzug des Ist-Stands (BePo)
+              const effectiveNeeds = {};
+
+              const personnelSettingsProxy = personnelSettingsInternal.map(setting => {
+                return new Proxy({ ...setting, numberOfSelectedPersonnel: 0 }, {
+                  set(target, prop, value) {
+                    target[prop] = value;
+                    if (prop === 'numberOfSelectedPersonnel') {
+                      updateFooter(target.key, value);
+                    }
+                    return true;
+                  }
+                });
+              });
+
+              // ── Bekannte, schöne Bezeichnungen für Qualifikations-Keys (Fallback: automatisch generiert) ──
+              const KNOWN_CAPTIONS = {
+                k9: "Hundeführer (Schutzhund)",
+                police_fukw: "Hundertschaftsführer (FüKw)",
+                police_mek: "MEK",
+                police_sek: "SEK",
+                police_horse: "Reiterstaffel",
+                police_wasserwerfer: "Wasserwerfer",
+                police_einsatzleiter: "Zugführer (leBefKw)",
+                police_speaker_operator: "Lautsprecheroperator",
+              };
+
+              // ─── HTML-Fragment-Cache ───────────────────────────────────────────────────
+              const hrefHtmlCache = new Map(); // href -> Promise<string html>
+
+              function fetchHrefCached(href) {
+                if (!hrefHtmlCache.has(href)) {
+                  hrefHtmlCache.set(href, $.get(href));
+                }
+                return hrefHtmlCache.get(href);
+              }
+
+              // ─── Ist-Stand der BePo-Wache laden (nur BePo-Auto-Anwerbung) ─────────────
+
+              async function fetchIstStand(buildingId) {
+                const html = await $.get(`/buildings/${buildingId}/personals`);
+                const doc = new DOMParser().parseFromString(html, 'text/html');
+                const rows = doc.querySelectorAll('#personal_table tr[data-filterable-by]');
+                const counts = {};
+
+                rows.forEach(row => {
+                  let keys = [];
+                  try {
+                    keys = JSON.parse(row.dataset.filterableBy);
+                  } catch (e) { /* leer */ }
+                  keys.forEach(k => { counts[k] = (counts[k] || 0) + 1; });
+
+                  const eduSpan = row.querySelector('[data-education-key]');
+                  if (eduSpan) {
+                    const k = eduSpan.dataset.educationKey;
+                    counts[k] = (counts[k] || 0) + 1;
+                  }
+
+                  if (keys.length === 0 && !eduSpan) {
+                    counts[NO_EDUCATION_KEY] = (counts[NO_EDUCATION_KEY] || 0) + 1;
+                  }
+                });
+
+                return counts;
+              }
+
+              async function initEffectiveNeeds(buildingId) {
+                let istStand = {};
+                try {
+                  istStand = await fetchIstStand(buildingId);
+                  console.log('[BePo DEBUG] Ist-Stand geladen:', istStand);
+                } catch (e) {
+                  console.warn('[BePo] Fehler beim Laden des Ist-Stands:', e);
+                }
+
+                personnelSettingsInternal.forEach(setting => {
+                  const idKey = setting.key === null ? 'null' : setting.key;
+                  const ist = setting.key ? (istStand[setting.key] || 0) : (istStand[NO_EDUCATION_KEY] || 0);
+                  const noch = Math.max(0, setting.numberOfRequiredPersonnel - ist);
+                  effectiveNeeds[setting.key] = { required: noch, selected: 0 };
+                  console.log(`[BePo DEBUG] ${setting.caption}: Soll=${setting.numberOfRequiredPersonnel}, Ist=${ist}, Noch=${noch}`);
+
+                  const istEl = document.getElementById(`ist-stand-${idKey}`);
+                  if (istEl) istEl.innerHTML = ist;
+
+                  const proxySetting = personnelSettingsProxy.find(s => s.key === setting.key);
+                  if (proxySetting) proxySetting.numberOfRequiredPersonnel = noch;
+
+                  const reqEl = document.getElementById(`number-of-required-personnel-${idKey}`);
+                  if (reqEl) reqEl.innerHTML = noch;
+
+                  // Ist-Stand deckt Soll bereits ab (Rest = 0) -> Zeile im Footer komplett ausblenden
+                  const summaryLiEl = document.getElementById(`personnel-summary-${idKey}`);
+                  if (summaryLiEl) {
+                    summaryLiEl.style.display = noch <= 0 ? 'none' : '';
+                  }
+                });
+
+                console.log('[BePo DEBUG] initEffectiveNeeds abgeschlossen');
+              }
+
+              // ─── DOM-Initialisierung (generisch, für alle Wachenarten) ────────────────
+
+              function initPanelBodies() {
+                Array.from(document.getElementsByClassName('panel-body'))
+                  .forEach(el => el.classList.add('hidden'));
+              }
+
+              function removePanelHeadingClickEvent() {
+                Array.from(document.getElementsByClassName('personal-select-heading'))
+                  .forEach(el => {
+                    const clone = el.cloneNode(true);
+                    el.replaceWith(clone);
+                    clone.addEventListener('click', panelHeadingClickEvent);
+                  });
+              }
+
+              /**
+               * Fügt pro gelisteter Wache eine Button-Gruppe hinzu.
+               * includeHireControls=true (nur BePo): zusätzlich Reset- & Anwerben-Button.
+               * Der Info-Button (Personal-Übersicht) wird immer hinzugefügt.
+               */
+              function addPersonnelSelectors(includeHireControls) {
+                Array.from(document.getElementsByClassName('panel-heading personal-select-heading'))
+                  .forEach(el => {
+                    const buildingId = el.getAttribute('building_id');
+                    const group = document.createElement('div');
+                    group.classList.add('btn-group', 'btn-group-xs');
+                    group.setAttribute('role', 'group');
+
+                    if (includeHireControls) {
+                      group.appendChild(createResetButton(buildingId));
+                      group.appendChild(createSelectButton(buildingId));
+                    }
+                    group.appendChild(createInfoButton(buildingId));
+
+                    el.children[1].prepend(group);
+                  });
+              }
+
+              // ─── Footer (nur BePo) ─────────────────────────────────────────────────────
+
+              function addFooter() {
+                const wrapper = document.createElement('div');
+                wrapper.id = 'lsstb-bepo-footer';
+                wrapper.style = 'display:flex;flex-wrap:wrap;flex-direction:row;column-gap:15px';
+
+                const list = document.createElement('ul');
+                list.classList.add('list-inline');
+                list.style = 'color:#fff;padding-top:8px;';
+
+                personnelSettingsProxy.forEach(s => list.appendChild(createTotalSummaryElement(s)));
+                wrapper.appendChild(list);
+
+                const nav = document.querySelector('.navbar.navbar-default.navbar-fixed-bottom');
+                nav.children[0].children[0].insertAdjacentElement('afterend', wrapper);
+              }
+
+              function updateFooter(key, selectedPersonnel) {
+                const idKey = key === null ? 'null' : key;
+                const elSelected = document.getElementById(`number-of-selected-personnel-${idKey}`);
+                if (elSelected) elSelected.innerHTML = selectedPersonnel;
+
+                const need = effectiveNeeds[key];
+                const required = need ? need.required : (personnelSettingsProxy.find(s => s.key === key) || {}).numberOfRequiredPersonnel;
+                const labelClass = selectedPersonnel === required ? 'label-success' : 'label-warning';
+                const spanPersonnel = document.getElementById(`personnel-${idKey}`);
+                if (spanPersonnel) {
+                  spanPersonnel.classList.remove('label-success', 'label-warning');
+                  spanPersonnel.classList.add(labelClass);
+                }
+              }
+
+              function createTotalSummaryElement(setting) {
+                const idKey = setting.key === null ? 'null' : setting.key;
+                const li = document.createElement('li');
+                li.id = `personnel-summary-${idKey}`;
+
+                const spanCaption = document.createElement('span');
+                spanCaption.innerHTML = `${setting.caption} (Soll ${originalRequiredByKey[setting.key]}): `;
+
+                const spanIst = document.createElement('span');
+                spanIst.id = `ist-stand-${idKey}`;
+                spanIst.innerHTML = '…';
+                spanIst.style = 'color:#9fd6ff;font-weight:bold;';
+
+                const spanIstLabel = document.createElement('span');
+                spanIstLabel.innerHTML = ' vorhanden, ';
+
+                const spanSelected = document.createElement('span');
+                spanSelected.id = `number-of-selected-personnel-${idKey}`;
+                spanSelected.innerHTML = '0';
+
+                const spanRequired = document.createElement('span');
+                spanRequired.id = `number-of-required-personnel-${idKey}`;
+                spanRequired.innerHTML = '…';
+
+                const spanPersonnel = document.createElement('span');
+                spanPersonnel.id = `personnel-${idKey}`;
+                spanPersonnel.classList.add('label', 'label-warning');
+                spanPersonnel.appendChild(spanSelected);
+                spanPersonnel.appendChild(document.createTextNode('/'));
+                spanPersonnel.appendChild(spanRequired);
+
+                const spanAngeworbenLabel = document.createElement('span');
+                spanAngeworbenLabel.innerHTML = ' angeworben (Rest)';
+
+                li.appendChild(spanCaption);
+                li.appendChild(spanIst);
+                li.appendChild(spanIstLabel);
+                li.appendChild(spanPersonnel);
+                li.appendChild(spanAngeworbenLabel);
+                return li;
+              }
+
+              // ─── Generische Personal-Übersicht & Qualifikations-Filter (alle Wachenarten) ─
+
+              // key -> Anzeigename. Wird beim Auszählen automatisch befüllt (unbekannte
+              // Keys werden hübsch formatiert, bekannte Keys nutzen KNOWN_CAPTIONS).
+              const discoveredQualifications = new Map();
+
+              // buildingId -> { counts: { key: anzahlFrei }, noQual: anzahlOhneQualifikation }
+              const buildingPersonnelCounts = new Map();
+
+              function prettifyKey(key) {
+                return key
+                  .split('_')
+                  .filter(Boolean)
+                  .map(w => w.charAt(0).toUpperCase() + w.slice(1))
+                  .join(' ');
+              }
+
+              function getCaptionForKey(key) {
+                if (KNOWN_CAPTIONS[key]) return KNOWN_CAPTIONS[key];
+                return prettifyKey(key);
+              }
+
+              function registerQualification(key) {
+                if (!discoveredQualifications.has(key)) {
+                  discoveredQualifications.set(key, getCaptionForKey(key));
+                }
+              }
+
+              /**
+               * Zählt in einem geladenen HTML-Fragment (Personal-Auswahlliste einer Wache,
+               * beliebige Wachenart), wie viele FREIE (nicht an ein Fahrzeug gebundene)
+               * Personen welche Qualifikation haben. Qualifikationen werden automatisch
+               * anhand der Checkbox-Attribute mit Wert "true" erkannt.
+               *
+               * Annahmen (wie im übrigen Skript schon genutzt):
+               *  - Checkbox pro Person: input.schooling_checkbox mit Attributen wie
+               *    police_mek="true" usw.
+               *  - "An Fzg gebunden"-Info steht in der 4. Zelle der Zeile (children[3])
+               *  - Schulungs-Zelle hat id="school_personal_education_..."
+               *
+               * Gibt zurück: { counts: {key: N}, noQual: N }
+               */
+              function countPersonnelGeneric(html) {
+                const doc = new DOMParser().parseFromString(html, 'text/html');
+                const counts = {};
+                let noQual = 0;
+
+                const checkboxes = doc.querySelectorAll('input.schooling_checkbox');
+                checkboxes.forEach(cb => {
+                  const tr = cb.closest('tr');
+                  if (!tr) return;
+
+                  const assignedCell = tr.children[3];
+                  const isBoundToVehicle = !!assignedCell && assignedCell.innerHTML.replace(/\s/g, '').length > 0;
+                  if (isBoundToVehicle) return; // an Fzg gebundenes Personal komplett ausblenden
+
+                  let matchedAny = false;
+                  Array.from(cb.attributes).forEach(attr => {
+                    if (attr.value === 'true') {
+                      registerQualification(attr.name);
+                      counts[attr.name] = (counts[attr.name] || 0) + 1;
+                      matchedAny = true;
+                    }
+                  });
+
+                  const schoolCell = tr.querySelector("td[id^='school_personal_education_']");
+                  const inSchool = !!schoolCell && schoolCell.innerHTML.replace(/\s/g, '').length > 0;
+
+                  if (!matchedAny && !inSchool) {
+                    noQual++;
+                  }
+                });
+
+                return { counts, noQual };
+              }
+
+              function buildOverviewElement(buildingId, data) {
+                const div = document.createElement('div');
+                div.id = `personnel-overview-${buildingId}`;
+                div.classList.add('personnel-overview');
+                div.style = 'padding:6px 15px;background:#f5f5f5;border-top:1px solid #ddd;font-size:12px;color:#333;';
+
+                const entries = Object.keys(data.counts)
+                  .map(key => ({ caption: getCaptionForKey(key), count: data.counts[key] }))
+                  .sort((a, b) => a.caption.localeCompare(b.caption, 'de'));
+
+                if (data.noQual > 0) {
+                  entries.push({ caption: 'Ohne Qualifikation', count: data.noQual });
+                }
+
+                if (entries.length === 0) {
+                  div.innerHTML = '<em>Kein freies Personal gefunden.</em>';
+                } else {
+                  div.innerHTML = entries
+                    .map(e => `<span style="margin-right:14px;display:inline-block;"><strong>${e.caption}:</strong> ${e.count}</span>`)
+                    .join('');
+                }
+
+                return div;
+              }
+
+              function getHrefForBuilding(buildingId) {
+                const heading = getPanelHeading(buildingId);
+                const match = heading.outerHTML.match(/href="([^"]+)"/);
+                return match ? match[1] : null;
+              }
+
+              /**
+               * Lädt (bzw. nutzt aus dem Cache) das Personal-Fragment einer Wache,
+               * zählt die Qualifikationen aus, speichert das Ergebnis und blendet die
+               * Übersicht direkt unter deren Überschrift ein. Erneuter Aufruf blendet
+               * eine bereits vorhandene Übersicht nur ein/aus, ohne neu zu laden.
+               */
+              async function showPersonnelOverview(buildingId, triggerBtn) {
+                const existing = document.getElementById(`personnel-overview-${buildingId}`);
+                if (existing) {
+                  existing.classList.toggle('hidden');
+                  return;
+                }
+
+                if (triggerBtn) triggerBtn.disabled = true;
+
+                const href = getHrefForBuilding(buildingId);
+                if (!href) {
+                  console.warn('[BePo] Konnte href für Wache', buildingId, 'nicht ermitteln');
+                  if (triggerBtn) triggerBtn.disabled = false;
+                  return;
+                }
+
+                let html;
+                try {
+                  html = await fetchHrefCached(href);
+                } catch (e) {
+                  console.warn('[BePo] Fehler beim Laden der Personal-Übersicht für Wache', buildingId, e);
+                  if (triggerBtn) triggerBtn.disabled = false;
+                  return;
+                }
+
+                const data = countPersonnelGeneric(html);
+                buildingPersonnelCounts.set(buildingId, data);
+
+                const overviewEl = buildOverviewElement(buildingId, data);
+                const heading = getPanelHeading(buildingId);
+                heading.parentElement.insertBefore(overviewEl, heading.nextSibling);
+
+                refreshQualificationDropdown();
+
+                if (triggerBtn) triggerBtn.disabled = false;
+              }
+
+              function createInfoButton(buildingId) {
+                const icon = document.createElement('span');
+                icon.classList.add('glyphicon', 'glyphicon-info-sign');
+
+                const btn = document.createElement('button');
+                btn.classList.add('btn', 'btn-xs', 'btn-default', 'personnel-info-button');
+                btn.id = `personnel-info-button-${buildingId}`;
+                btn.setAttribute('type', 'button');
+                btn.setAttribute('data-building-id', buildingId);
+                btn.title = 'Personal-Übersicht dieser Wache anzeigen';
+                btn.appendChild(icon);
+                btn.addEventListener('click', infoButtonClick);
+                return btn;
+              }
+
+              async function infoButtonClick(event) {
+                event.preventDefault();
+                event.stopPropagation();
+                const btn = event.target.closest('button');
+                const buildingId = btn.dataset.buildingId;
+                await showPersonnelOverview(buildingId, btn);
+              }
+
+              // Referenz auf das Dropdown-Element, damit wir es später befüllen können
+              let qualificationSelectEl = null;
+
+              function addQualificationToolbar() {
+                const wrapper = document.createElement('div');
+                wrapper.id = 'lsstb-bepo-qualification-toolbar';
+                wrapper.style = 'display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:10px 15px;';
+
+                const loadAllBtn = document.createElement('button');
+                loadAllBtn.type = 'button';
+                loadAllBtn.classList.add('btn', 'btn-xs', 'btn-info');
+                loadAllBtn.innerText = 'Personal-Übersicht aller Wachen laden';
+
+                const select = document.createElement('select');
+                select.classList.add('form-control', 'input-sm');
+                select.style = 'width:auto;display:inline-block;';
+                select.disabled = true;
+
+                const placeholderOption = document.createElement('option');
+                placeholderOption.value = '';
+                placeholderOption.innerText = 'Erst "Alle laden" klicken …';
+                select.appendChild(placeholderOption);
+
+                select.addEventListener('change', () => {
+                  filterPanelsByQualification(select.value || null);
+                });
+
+                qualificationSelectEl = select;
+
+                loadAllBtn.addEventListener('click', async () => {
+                  loadAllBtn.disabled = true;
+                  const originalText = loadAllBtn.innerText;
+                  const headings = Array.from(document.getElementsByClassName('panel-heading personal-select-heading'));
+
+                  for (let i = 0; i < headings.length; i++) {
+                    const buildingId = headings[i].getAttribute('building_id');
+                    loadAllBtn.innerText = `Lade Wache ${i + 1}/${headings.length} …`;
+                    await showPersonnelOverview(buildingId, null);
+                    await new Promise(r => setTimeout(r, 150)); // kleine Pause, um den Server zu schonen
+                  }
+
+                  loadAllBtn.innerText = originalText;
+                  loadAllBtn.disabled = false;
+
+                  select.disabled = false;
+                  placeholderOption.innerText = 'Alle anzeigen';
+                  refreshQualificationDropdown();
+                });
+
+                wrapper.appendChild(loadAllBtn);
+                wrapper.appendChild(select);
+
+                const firstHeading = document.querySelector('.panel-heading.personal-select-heading');
+                const panelGroup = firstHeading ? firstHeading.closest('.panel-group') : null;
+
+                if (panelGroup && panelGroup.parentElement) {
+                  panelGroup.parentElement.insertBefore(wrapper, panelGroup);
+                } else {
+                  document.body.prepend(wrapper);
+                }
+              }
+
+              /**
+               * Baut die Optionsliste des Dropdowns neu auf Basis aller bisher
+               * entdeckten Qualifikationen (discoveredQualifications). Die aktuelle
+               * Auswahl bleibt erhalten, falls sie noch existiert.
+               */
+              function refreshQualificationDropdown() {
+                if (!qualificationSelectEl) return;
+
+                const previousValue = qualificationSelectEl.value;
+                const placeholderText = qualificationSelectEl.disabled
+                  ? 'Erst "Alle laden" klicken …'
+                  : 'Alle anzeigen';
+
+                qualificationSelectEl.innerHTML = '';
+
+                const placeholderOption = document.createElement('option');
+                placeholderOption.value = '';
+                placeholderOption.innerText = placeholderText;
+                qualificationSelectEl.appendChild(placeholderOption);
+
+                const sortedKeys = Array.from(discoveredQualifications.keys())
+                  .sort((a, b) => discoveredQualifications.get(a).localeCompare(discoveredQualifications.get(b), 'de'));
+
+                sortedKeys.forEach(key => {
+                  const option = document.createElement('option');
+                  option.value = key;
+                  option.innerText = discoveredQualifications.get(key);
+                  qualificationSelectEl.appendChild(option);
+                });
+
+                if (sortedKeys.includes(previousValue)) {
+                  qualificationSelectEl.value = previousValue;
+                }
+              }
+
+              /**
+               * Blendet Wachen-Panels ein/aus, je nachdem ob sie freies Personal mit der
+               * gewählten Qualifikation haben. key=null/'' → alle Wachen anzeigen.
+               * Wachen, deren Personal noch nicht geladen wurde, werden bei aktivem
+               * Filter sicherheitshalber ausgeblendet (kein Datenstand = nicht bestätigt).
+               */
+              function filterPanelsByQualification(key) {
+                Array.from(document.getElementsByClassName('panel-heading personal-select-heading'))
+                  .forEach(heading => {
+                    const buildingId = heading.getAttribute('building_id');
+                    const panel = heading.closest('.panel') || heading.parentElement;
+                    if (!panel) return;
+
+                    if (!key) {
+                      panel.style.display = '';
+                      return;
+                    }
+
+                    const data = buildingPersonnelCounts.get(buildingId);
+                    const count = data && data.counts[key] ? data.counts[key] : 0;
+                    panel.style.display = count > 0 ? '' : 'none';
+                  });
+              }
+
+              // ─── BePo-spezifische Buttons (Auto-Anwerbung) ────────────────────────────
+
+              function createResetButton(buildingId) {
+                const trashIcon = document.createElement('span');
+                trashIcon.classList.add('glyphicon', 'glyphicon-trash');
+
+                const resetButton = document.createElement('button');
+                resetButton.classList.add('btn', 'btn-xs', 'btn-default', 'personnel-reset-button');
+                resetButton.setAttribute('type', 'button');
+                resetButton.setAttribute('data-building-id', buildingId);
+                resetButton.addEventListener('click', resetPersonnelClick);
+                resetButton.appendChild(trashIcon);
+                return resetButton;
+              }
+
+              function createSelectButton(buildingId) {
+                const userIcon = document.createElement('span');
+                userIcon.classList.add('glyphicon', 'glyphicon-user');
+
+                const btn = document.createElement('button');
+                btn.classList.add('btn', 'btn-xs', 'btn-default', 'personnel-select-button');
+                btn.id = `personnel-select-button-${buildingId}`;
+                btn.setAttribute('type', 'button');
+                btn.setAttribute('data-building-id', buildingId);
+                btn.addEventListener('click', selectPersonnelClick);
+                btn.innerText = ' Personal auswählen';
+                btn.prepend(userIcon);
+                return btn;
+              }
+
+              // ─── Click-Handler (BePo Auto-Anwerbung) ──────────────────────────────────
+
+              async function selectPersonnelClick(event) {
+                event.preventDefault();
+                const button = event.target.closest('button');
+                button.disabled = true;
+                button.classList.replace('btn-default', 'btn-success');
+                const okIcon = document.createElement('span');
+                okIcon.classList.add('glyphicon', 'glyphicon-ok');
+                button.replaceChild(okIcon, button.children[0]);
+
+                const buildingId = button.dataset.buildingId;
+                await selectPersonnel(buildingId);
+
+                const panelBody = getPanelBody(buildingId);
+                const count = panelBody.querySelectorAll('input:checked').length;
+                button.innerHTML += ` (${count})`;
+              }
+
+              async function resetPersonnelClick(event) {
+                event.preventDefault();
+                const resetButton = event.target.closest('button');
+                const buildingId = resetButton.dataset.buildingId;
+                document.getElementById(`personnel-select-button-${buildingId}`)
+                  .replaceWith(createSelectButton(buildingId));
+                resetPersonnel(buildingId);
+              }
+
+              // ─── Kernlogik: Personal auswählen (BePo Auto-Anwerbung) ──────────────────
+
+              async function selectPersonnel(buildingId) {
+                await panelHeadingClick(buildingId);
+
+                for (let i = personnelSettingsProxy.length - 1; i >= 0; i--) {
+                  const setting = personnelSettingsProxy[i];
+                  const need    = effectiveNeeds[setting.key];
+
+                  const required = need ? need.required : setting.numberOfRequiredPersonnel;
+
+                  if (required <= 0) continue;
+
+                  const panelBody = getPanelBody(buildingId);
+                  let inputElements = [];
+
+                  if (setting.key === null) {
+                    const cells = panelBody.querySelectorAll("td[id^='school_personal_education_']");
+                    cells.forEach(cell => {
+                      if (cell.innerHTML.replace(/\s/g, '').length === 0) {
+                        inputElements.push(cell.parentElement.children[0].children[0]);
+                      }
+                    });
+                  } else {
+                    inputElements = Array.from(panelBody.querySelectorAll(`input[${setting.key}='true']`));
+                  }
+
+                  inputElements = inputElements.filter(el => {
+                    if (!el) return false;
+                    return el.parentElement.parentElement.children[3].innerHTML.replace(/\s/g, '').length === 0;
+                  });
+
+                  let j = inputElements.length - 1;
+                  while (setting.numberOfSelectedPersonnel < required && j >= 0) {
+                    inputElements[j].click();
+                    j--;
+
+                    if (
+                      setting.key === null &&
+                      inputElements.length - setting.numberOfSelectedPersonnel <= minimalRemainingPersonnelInPoliceStation
+                    ) {
+                      break;
+                    }
+                  }
+                }
+              }
+
+              function resetPersonnel(buildingId) {
+                getPanelBody(buildingId).querySelectorAll('input:checked')
+                  .forEach(el => el.click());
+              }
+
+              // ─── Panel-Logik (generisch) ───────────────────────────────────────────────
+
+              function addClickEventHandlerToCheckboxes() {
+                Array.from(document.getElementsByClassName('schooling_checkbox'))
+                  .forEach(el => el.addEventListener('change', updateNumberOfSelectedPersonnel));
+              }
+
+              function updateNumberOfSelectedPersonnel(event) {
+                const attrs = Object.keys(event.target.attributes);
+                const attrIdx = attrs.find(k => event.target.attributes[k].value === 'true');
+                const key = attrIdx !== undefined ? event.target.attributes[attrIdx].name : null;
+
+                const setting = personnelSettingsProxy.find(s => s.key === key);
+                if (!setting) return;
+
+                setting.numberOfSelectedPersonnel += event.target.checked ? 1 : -1;
+              }
+
+              async function panelHeadingClickEvent(event) {
+                if (
+                  event.target.classList.contains('personnel-select-button') ||
+                  event.target.classList.contains('personnel-info-button') ||
+                  event.target.classList.contains('glyphicon-trash') ||
+                  event.target.classList.contains('glyphicon-info-sign') ||
+                  event.target.classList.contains('glyphicon-user')
+                ) return;
+
+                let match = event.target.outerHTML.match(/building_id="(\d+)"/);
+                if (!match) {
+                  match = event.target.parentElement.parentElement
+                    .parentElement.parentElement.outerHTML.match(/building_id="(\d+)"/);
+                }
+                if (match) await panelHeadingClick(match[1], true);
+              }
+
+              async function panelHeadingClick(buildingId, toggle = false) {
+                const panelHeading = getPanelHeading(buildingId);
+                const panelBody    = getPanelBody(buildingId);
+                const href         = panelHeading.outerHTML.match(/href="([^"]+)"/)[1];
+
+                if (loadedBuildings.indexOf(href) > -1) {
+                  if (toggle) togglePanelBody(panelBody);
+                  return;
+                }
+
+                loadedBuildings.push(href);
+                const data = await fetchHrefCached(href);
+                panelBody.innerHTML = data;
+
+                Array.from(panelBody.getElementsByClassName('schooling_select_available'))
+                  .forEach(el => el.parentElement.remove());
+
+                addClickEventHandlerToCheckboxes();
+                if (toggle) showPanelBody(panelBody);
+              }
+
+              function togglePanelBody(panelBody) {
+                panelBody.classList.toggle('hidden');
+              }
+
+              function showPanelBody(panelBody) {
+                panelBody.classList.remove('hidden');
+              }
+
+              function getPanelHeading(buildingId) {
+                return document.querySelector(`.personal-select-heading[building_id='${buildingId}']`);
+              }
+
+              function getPanelBody(buildingId) {
+                return document.querySelector(`.panel-body[building_id='${buildingId}']`);
+              }
+
+              // ─── Einstieg ─────────────────────────────────────────────────────────────
+
+              async function main() {
+                if (!window.location.href.match(/\/buildings\/\d+\/hire/)) return;
+
+                const h1 = document.querySelector('h1[building_type]');
+                const buildingType = h1 ? h1.getAttribute('building_type') : null;
+                const isBePo = buildingType === '11';
+
+                // Building-ID aus URL
+                const buildingId = window.location.href.match(/\/buildings\/(\d+)\//)[1];
+
+                initPanelBodies();
+                removePanelHeadingClickEvent();
+
+                // Generisch, für ALLE Wachenarten: Info-Buttons, Übersicht, Dropdown-Filter
+                addPersonnelSelectors(isBePo);
+                addQualificationToolbar();
+
+                if (!isBePo) {
+                  // Auf Nicht-BePo-Wachen ist hier Schluss – die Auto-Anwerbung ist BePo-spezifisch
+                  return;
+                }
+
+                // Ab hier nur für BePo-Wachen: bisherige Auto-Anwerbung mit Ist-Stand-Footer
+                addFooter();
+
+                const selectButtons = document.querySelectorAll('.personnel-select-button');
+                selectButtons.forEach(b => {
+                  b.disabled = true;
+                  b.title = 'Ist-Stand wird geladen …';
+                });
+
+                await initEffectiveNeeds(buildingId);
+
+                selectButtons.forEach(b => {
+                  b.disabled = false;
+                  b.title = '';
+                });
+              }
+
+              main();
+
+              // Toolbox-Aufräumen: ergänzte UI entfernen und ursprüngliche Panel-Sichtbarkeit
+              // wiederherstellen. Die Spiel-Überschriften werden geklont, um unsere Handler
+              // zu lösen; nach dem Ausschalten ist ein Neuladen für den Original-Spielhandler nötig.
+            })();
+        },
+    });
+
+    // ======================================================================
+    // MODUL 11: Ausbildungs-Mausschoner (Jan / jxn_30, v2026.06.04+1326)
+    // ======================================================================
+    register({
+        id: 'ausbildungs-mausschoner',
+        name: 'Ausbildungs-Mausschoner',
+        description: 'Reduziert unnötige Klicks bei Massenausbildungen und verwaltet freie Klassenräume.',
+        where: 'Schulseite mit Ausbildungsformular',
+        match: loc => /^\/buildings\/\d+$/.test(loc.pathname) && !!document.querySelector('form[action$="/education"]'),
+        init(ctx) {
+            const unsafeWindow = window;
+            const GM_getValue = (key, def) => ctx.get(key, def);
+            const GM_setValue = (key, value) => ctx.set(key, value);
+            const GM_addStyle = css => ctx.addStyle(css);
+            const originalRoomsSelect = document.querySelector('#building_rooms_use');
+            const moduleObservers = [];
+            const hadAccordion = !!document.querySelector('#accordion');
+            const originalRoomsState = originalRoomsSelect ? { disabled: originalRoomsSelect.disabled, id: originalRoomsSelect.id, name: originalRoomsSelect.name } : null;
+            let active = true;
+            ctx.onCleanup(() => {
+                active = false;
+                moduleObservers.forEach(observer => observer.disconnect());
+                document.getElementById('lsstb-training-allow-empty-label')?.remove();
+                document.getElementById('lsstb-training-specific-schools-label')?.remove();
+                document.getElementById('lsstb-training-specific-school-selection')?.remove();
+                document.getElementById('lsstb-training-specific-schools-help')?.remove();
+                document.getElementById('lsstb-training-spinner')?.remove();
+                document.getElementById('lsstb-training-education-costs')?.remove();
+                document.getElementById('lsstb-training-current-state')?.remove();
+                document.getElementById('lsstb-training-progress-wrapper')?.remove();
+                document.getElementById('lsstb-training-progress-style')?.remove();
+                document.getElementById('lsstb-training-select-style')?.remove();
+                if (!hadAccordion) {
+                    const addedAccordion = document.getElementById('accordion');
+                    const heading = addedAccordion?.previousElementSibling;
+                    addedAccordion?.remove();
+                    if (heading?.tagName === 'H3' && heading.textContent.trim() === 'Personal auswählen') heading.remove();
+                }
+                document.querySelectorAll('.jxn-training_mouse_protector-rooms_use').forEach(el => el.classList.remove('jxn-training_mouse_protector-rooms_use'));
+                document.querySelectorAll('.jxn-training_mouse_protector-is-durchschloedeling').forEach(el => el.classList.remove('jxn-training_mouse_protector-is-durchschloedeling'));
+                document.querySelectorAll('form[action$="/education"] > style').forEach(el => el.remove());
+                document.querySelector('form[action$="/education"]')?.classList.remove('jxn-training_mouse_protector-is-durchschloedeling');
+                document.querySelectorAll('#schooling pre').forEach(el => { if (el.textContent.includes('MultipleSchools')) el.remove(); });
+                if (originalRoomsSelect && originalRoomsState) {
+                    originalRoomsSelect.disabled = originalRoomsState.disabled;
+                    originalRoomsSelect.id = originalRoomsState.id;
+                    originalRoomsSelect.name = originalRoomsState.name;
+                } else {
+                    document.getElementById('building_rooms_use')?.remove();
+                }
+                document.getElementById('jxn-centralSettings-modal')?.remove();
+            });
+            /* global $ */
+
+            // EINSTELLUNG: Soll ein Bestätigungsdialog vor dem Ausbilden angezeigt werden?
+            const SETTING_SHOW_CONFIRM_DIALOG = true; // true: Bestätigungsdialog vor dem Ausbilden anzeigen.
+            //                                           false: Keinen Bestätigungsdialog anzeigen, sondern direkt ausbilden.
+            // ENDE DER EINSTELLUNGEN! DA DRUNTER LIEBER NICHTS ÄNDERN!
+
+            const isAllianceSchool =
+                document.querySelector('dl > dd > a[href^="/alliances/"]') !== null;
+            const buildingType = parseInt(
+                document.querySelector('h1').getAttribute('building_type') ?? '-1'
+            );
+            const schoolBuildingId = parseInt(
+                unsafeWindow.location.pathname.split('/')[2] ?? '-1'
+            );
+            const form = document.querySelector('form[action$="/education"]');
+
+            /** @type {HTMLSelectElement} */
+            const roomsSelection =
+                document.querySelector('#building_rooms_use') ??
+                document.createElement('select');
+
+            if (!roomsSelection.id) {
+                ctx.on(roomsSelection, 'change', unsafeWindow.update_personnel_counter_navbar);
+            }
+
+            roomsSelection.id ||= 'building_rooms_use';
+            roomsSelection.name ||= 'building_rooms_use';
+
+            // disable selection and show spinner until total available rooms are calculated
+            roomsSelection.disabled = true;
+            const spinner = document.createElement('img');
+            spinner.id = 'lsstb-training-spinner';
+            spinner.src = '/images/ajax-loader.gif';
+            spinner.style.setProperty('height', '1lh');
+
+            // checkbox to (dis-)allow opening empty schools
+            const allowEmptyLabel = document.createElement('label');
+            allowEmptyLabel.id = 'lsstb-training-allow-empty-label';
+            allowEmptyLabel.textContent = '\xa0Leere Klassenzimmer öffnen?';
+            const allowEmptyCheckbox = document.createElement('input');
+            allowEmptyCheckbox.type = 'checkbox';
+            allowEmptyCheckbox.id = allowEmptyLabel.htmlFor = 'allow_empty_schools';
+            allowEmptyCheckbox.dataset.storageKey = 'allowEmptySchools';
+            allowEmptyCheckbox.checked = GM_getValue(
+                allowEmptyCheckbox.dataset.storageKey,
+                false
+            );
+            allowEmptyCheckbox.addEventListener('change', () =>
+                GM_setValue(
+                    allowEmptyCheckbox.dataset.storageKey,
+                    allowEmptyCheckbox.checked
+                )
+            );
+            allowEmptyLabel.prepend(allowEmptyCheckbox);
+
+            // checkbox to toggle whether only specific schools should be used
+            const useSpecificSchoolsLabel = document.createElement('label');
+            useSpecificSchoolsLabel.id = 'lsstb-training-specific-schools-label';
+            useSpecificSchoolsLabel.textContent = '\xa0Nur spezielle Schulen nutzen?';
+            const useSpecificSchoolsCheckbox = document.createElement('input');
+            useSpecificSchoolsCheckbox.type = 'checkbox';
+            useSpecificSchoolsCheckbox.id = useSpecificSchoolsLabel.htmlFor =
+                'use_specific_schools';
+            useSpecificSchoolsCheckbox.dataset.storageKey = 'useSpecificSchools';
+            useSpecificSchoolsCheckbox.checked = GM_getValue(
+                useSpecificSchoolsCheckbox.dataset.storageKey,
+                false
+            );
+            useSpecificSchoolsCheckbox.addEventListener('change', () =>
+                GM_setValue(
+                    useSpecificSchoolsCheckbox.dataset.storageKey,
+                    useSpecificSchoolsCheckbox.checked
+                )
+            );
+            useSpecificSchoolsLabel.prepend(useSpecificSchoolsCheckbox);
+
+            GM_addStyle(`
+             label:has(#${useSpecificSchoolsCheckbox.id}:not(:checked)) + select[multiple],
+                         label:has(#${useSpecificSchoolsCheckbox.id}:not(:checked)) + select[multiple] + .help-block {
+                             display: none;
+                         }`);
+
+            const specificSchoolSelection = document.createElement('select');
+            specificSchoolSelection.id = 'lsstb-training-specific-school-selection';
+            specificSchoolSelection.classList.add('form-control');
+            specificSchoolSelection.multiple = true;
+            specificSchoolSelection.size = 7;
+
+            const specificSchoolsHelp = document.createElement('p');
+            specificSchoolsHelp.id = 'lsstb-training-specific-schools-help';
+            specificSchoolsHelp.classList.add('help-block');
+            specificSchoolsHelp.textContent =
+                'Durch das Drücken von Strg können mehrere Schulen einzeln ausgewählt werden.';
+
+            form.querySelector(':scope > h3')?.before(roomsSelection);
+            roomsSelection.after(
+                spinner,
+                document.createElement('br'),
+                allowEmptyLabel,
+                ' | ',
+                useSpecificSchoolsLabel,
+                specificSchoolSelection,
+                specificSchoolsHelp
+            );
+
+            // create a label if none exists
+            if (roomsSelection.labels.length === 0) {
+                const label = document.createElement('label');
+                label.htmlFor = roomsSelection.id;
+                label.textContent =
+                    'Wie viele Räume sollen für diese Ausbildung genutzt werden?\xa0';
+                roomsSelection.before(label);
+            }
+
+            /** @type {Set<{select: HTMLSelectElement, input: HTMLInputElement}>} */
+            const schoolingRoomSelections = new Set();
+
+            const roomsSelectionClass = 'jxn-training_mouse_protector-rooms_use';
+            const lastShownOptionClass = 'jxn-training_mouse_protector-last_shown';
+            const isDurchschloedelingClass =
+                'jxn-training_mouse_protector-is-durchschloedeling';
+
+            const selectStyle = document.createElement('style');
+            selectStyle.id = 'lsstb-training-select-style';
+            form?.append(selectStyle);
+
+            const updateSelectStyle = () => {
+                roomsSelection.disabled = false;
+
+                const remainingRooms =
+                    parseInt(roomsSelection.lastElementChild.value) -
+                    Array.from(schoolingRoomSelections.values()).reduce(
+                        (acc, { select }) => acc + parseInt(select.value),
+                        0
+                    );
+
+                form?.querySelectorAll(
+                    `.${roomsSelectionClass} .${lastShownOptionClass}`
+                ).forEach(option => option.classList.remove(lastShownOptionClass));
+
+                schoolingRoomSelections.forEach(({ select }) => {
+                    select.disabled = !allowEmptyCheckbox.checked;
+                    const current = parseInt(select.value);
+                    select
+                        .querySelector(
+                            `option[value="${Math.max(remainingRooms + current, current)}"]`
+                        )
+                        ?.classList.add(lastShownOptionClass);
+                });
+
+                selectStyle.textContent = `
+                 .${roomsSelectionClass} .${lastShownOptionClass} ~ option {
+                     display: none;
+                     pointer-events: none;
+                 }
+
+                 body:has(#${allowEmptyCheckbox.id}:checked) #accordion > .panel,
+                 form.${isDurchschloedelingClass} #accordion > .panel {
+                     opacity: 0.5;
+                     pointer-events: none;
+                 }
+                 `.trim();
+            };
+
+            ctx.on(roomsSelection, 'change', updateSelectStyle);
+            ctx.on(allowEmptyCheckbox, 'change', updateSelectStyle);
+
+            /**
+             * @typedef {Object} Schooling
+             * @property {number} id
+             * @property {number} education_id
+             * @property {string} education
+             * @property {string} education_start_time
+             * @property {string} education_end_time
+             */
+
+            /**
+             * @typedef {Object} BuildingExtension
+             * @property {string} caption
+             * @property {boolean} available
+             * @property {boolean} enabled
+             * @property {number} type_id
+             */
+
+            /**
+             * @typedef {Object} Building
+             * @property {number} id
+             * @property {string} caption
+             * @property {number} building_type
+             * @property {number} personal_count
+             * @property {Schooling[]} [schoolings]
+             * @property {BuildingExtension[]} [extensions]
+             */
+
+            /**
+             * @typedef {Object} BuildingType
+             * @property {string} caption
+             * @property {number[]} [schools]
+             */
+
+            /**
+             * @param {Building} school
+             * @returns {number}
+             */
+            const getFreeRooms = school => {
+                const total =
+                    1 + school.extensions?.filter(e => e.available && e.enabled).length;
+                return total - (school.schoolings?.length ?? 0);
+            };
+
+            /**
+             * @param {Building[]} schools
+             */
+            const getUsableSchools = schools => {
+                if (!useSpecificSchoolsCheckbox.checked) return schools;
+                const selectedSchools = Array.from(
+                    specificSchoolSelection.selectedOptions
+                ).map(option => option.value);
+                return schools.filter(({ id }) => selectedSchools.includes(id.toString()));
+            };
+
+            /**
+             * @param {Building[]} schools
+             */
+            const setRoomSelection = schools => {
+                const filteredSchools = getUsableSchools(schools);
+
+                const totalFreeRooms = filteredSchools.reduce(
+                    (acc, school) => acc + getFreeRooms(school),
+                    0
+                );
+
+                // fill rooms selection with available rooms
+                roomsSelection.replaceChildren();
+
+                const zeroOption = document.createElement('option');
+                zeroOption.value = '0';
+                zeroOption.textContent = '0';
+                schoolingRoomSelections.forEach(({ select }) =>
+                    select.replaceChildren(zeroOption.cloneNode(true))
+                );
+
+                for (let i = 1; i <= totalFreeRooms; i++) {
+                    const option = document.createElement('option');
+                    option.value = i.toString();
+                    option.textContent = i.toString();
+                    roomsSelection.append(option);
+                    schoolingRoomSelections.forEach(({ select }) =>
+                        select.append(option.cloneNode(true))
+                    );
+                }
+
+                roomsSelection.dispatchEvent(new InputEvent('change'));
+            };
+
+            const eduField = form.elements.education_select;
+            const getTrainingDuration = () =>
+                parseInt(
+                    eduField
+                        .querySelector('option:checked')
+                        ?.textContent?.match(/(?<=\()\d+(?=\s*.*?\)$)/)?.[0] ?? '0'
+                );
+
+            const confirmDialogId = 'jxn-training_mouse-protector_confirm-dialog';
+
+            // remove modal style added by Traxx
+            GM_addStyle(`
+                 #${confirmDialogId} {
+                 position: fixed;
+                 padding-top: 0;
+                 left: 0;
+                 right: 0;
+                 top: 0;
+                 bottom: 0;
+                 overflow: hidden;
+                 z-index: 1050;
+                 }
+                 #${confirmDialogId} .modal-dialog {
+                 max-width: 500px;
+                 }
+                 #${confirmDialogId} .modal-body {
+                 height: unset;
+                 overflow-y: unset;
+                 }
+
+                 #${confirmDialogId} u {
+                 text-decoration-color: #aaa;
+                 }
+
+                 #${confirmDialogId} .buttons {
+                 text-align: center;
+                 margin: -15px;
+                 margin-top: 15px;
+                 border-top: 1px solid;
+                 }
+
+                 #${confirmDialogId} .buttons > a {
+                 width: 50%;
+                 display: inline-block;
+                 color: inherit;
+                 cursor: pointer;
+                 padding: 15px;
+                 }
+
+                 #${confirmDialogId} .buttons > a:hover {
+                 background-color: #aaa;
+                 text-decoration: none;
+                 }
+
+                 #${confirmDialogId} .buttons > a:not(:last-child) {
+                 border-right: 1px solid;
+                 }
+                 `);
+
+            /**
+             * @param {string} educationName
+             * @param {number} staffAmount
+             * @param {number} schoolsAmount
+             * @param {number} duration
+             * @param {number} emptyRooms
+             * @param {number} emptySchools
+             * @param {number} pricePerSeatPerDay
+             * @param {string} openDuration
+             * @returns {Promise<boolean>}
+             */
+            const confirmDialog = (
+                educationName,
+                staffAmount,
+                schoolsAmount,
+                duration,
+                emptyRooms,
+                emptySchools,
+                pricePerSeatPerDay,
+                openDuration
+            ) => {
+                const modal = document.createElement('div');
+                modal.classList.add('modal', 'fade');
+                modal.id = confirmDialogId;
+
+                const dialog = document.createElement('div');
+                dialog.classList.add('modal-dialog');
+                dialog.style.setProperty('width', 'fit-content');
+
+                const content = document.createElement('div');
+                content.classList.add('modal-content');
+
+                const body = document.createElement('div');
+                body.classList.add('modal-body');
+                body.style.setProperty('overflow', 'auto');
+                body.style.setProperty('box-sizing', 'content-box');
+
+                /**
+                 * @param {number} num
+                 * @returns {string}
+                 */
+                const str = num => num.toLocaleString('de');
+
+                const trainingP = document.createElement('p');
+                trainingP.innerHTML = `Ausbildung: <b>${educationName}</b>`;
+                body.append(trainingP);
+
+                if (staffAmount) {
+                    const staffAmountP = document.createElement('p');
+                    staffAmountP.innerHTML = `Es werden <b>${str(staffAmount)}&nbsp;Personen</b> in <b>${str(Math.ceil(staffAmount / 10))}&nbsp;Zimmern</b> (<b>${str(schoolsAmount)}&nbsp;Schulen</b>) ausgebildet.`; // <br/>Die Ausbildung dauert <b>${duration}&nbsp;Tage</b>.
+                    if (pricePerSeatPerDay && isAllianceSchool) {
+                        staffAmountP.innerHTML += `<br/>Die Kosten betragen <b>${str(pricePerSeatPerDay)}&nbsp;*&nbsp;${str(staffAmount)}&nbsp;*&nbsp;${duration}&nbsp;=&nbsp;<u>${str(pricePerSeatPerDay * staffAmount * duration)}&nbsp;Credits</u></b>.`;
+                    }
+                    body.append(staffAmountP);
+                }
+                if (emptyRooms) {
+                    const emptyRoomsP = document.createElement('p');
+                    emptyRoomsP.innerHTML = `Es werden <b>${str(emptyRooms)}&nbsp;leere&nbsp;Zimmer</b> in <b>${str(emptySchools)}&nbsp;Schulen</b> zum Preis von <b>${str(pricePerSeatPerDay)}&nbsp;Credits</b> pro Person pro Tag für die Dauer von <b>${openDuration}</b> im Verband freigegeben.`;
+                    body.append(emptyRoomsP);
+                }
+
+                const buttons = document.createElement('div');
+                buttons.classList.add('buttons');
+                const abortBtn = document.createElement('a');
+                abortBtn.href = '#';
+                abortBtn.textContent = 'Abbrechen';
+                const confirmBtn = document.createElement('a');
+                confirmBtn.textContent = 'Fortfahren';
+
+                buttons.append(abortBtn, confirmBtn);
+                body.append(buttons);
+                content.append(body);
+                dialog.append(content);
+                modal.append(dialog);
+                document.body.append(modal);
+
+                modal.classList.add('in');
+                modal.style.setProperty('display', 'block');
+
+                return new Promise(resolve => {
+                    abortBtn.addEventListener('click', event => {
+                        event.preventDefault();
+                        modal.remove();
+                        resolve(false);
+                    });
+                    confirmBtn.addEventListener('click', event => {
+                        event.preventDefault();
+                        modal.remove();
+                        resolve(true);
+                    });
+                });
+            };
+
+            let abortedDueToMultipleSchools = false;
+            const multipleSchoolsAlert = `
+                 ⚠️🚨 𝐀𝐜𝐡𝐭𝐮𝐧𝐠 𝐀𝐜𝐡𝐭𝐮𝐧𝐠. 𝐄𝐢𝐧𝐞 𝐰𝐢𝐜𝐡𝐭𝐢𝐠𝐞 𝐃𝐮𝐫𝐜𝐡𝐬𝐚𝐠𝐞! 🚨⚠️
+
+                 Das Script "Ausbildungs-Mausschoner" ist NICHT mit dem Script "MultipleSchools" von Allure149 kompatibel. Bitte deaktiviere das Script "MultipleSchools", um dieses Script hier verwenden zu können.
+
+                 Andernfalls kann es zu unerwartetem Verhalten kommen, für dieses übernimmt der Autor dieses Scriptes keine Haftung.
+
+                 Viele Grüße
+                 Euer Tutorial-Polizist mit dem langen Zeigefinger! 👮👆
+                 `.trim();
+
+            const checkMultipleSchools = ctx.interval(() => {
+                if (document.querySelector('#multipleClassesSelect')) {
+                    const pre = document.createElement('pre');
+                    pre.textContent = multipleSchoolsAlert;
+                    document.querySelector('#schooling')?.prepend(pre);
+                    alert(multipleSchoolsAlert);
+                    abortedDueToMultipleSchools = true;
+                    clearInterval(checkMultipleSchools);
+                }
+            }, 1000);
+
+            new Promise((resolve, reject) => {
+                // only continue if we're in a school and the school has free classrooms
+                if (form) resolve();
+                else reject();
+            })
+                .then(() =>
+                    Promise.all([
+                        // fetch building types from LSSM API
+                        fetch(`https://api.lss-manager.de/de_DE/buildings`).then(res =>
+                            res.json()
+                        ),
+                        // fetch buildings from Game API
+                        ...(isAllianceSchool ?
+                            [
+                                fetch('/api/alliance_buildings').then(res => res.json()),
+                                fetch('/api/buildings').then(res => res.json()),
+                            ]
+                        :   [fetch('/api/buildings').then(res => res.json())]),
+                    ])
+                )
+                .then(
+                    ([
+                        buildingTypes,
+                        ownOrAllianceBuildings,
+                        buildings = ownOrAllianceBuildings,
+                    ]) => ({
+                        /** @type {Building[]} */
+                        buildings,
+                        /** @type {Building[]} */
+                        schools: ownOrAllianceBuildings
+                            .filter(b => b.building_type === buildingType)
+                            .toSorted((a, b) => a.id - b.id),
+                        /** @type {Record<number, BuildingType>} */
+                        buildingTypes,
+                    })
+                )
+                .then(({ buildings, schools, buildingTypes }) => {
+                    setRoomSelection(schools);
+
+                    // fill specific school selection with available schools
+                    specificSchoolSelection.replaceChildren();
+                    schools.forEach(school => {
+                        const freeRooms = getFreeRooms(school);
+                        if (!freeRooms) return;
+                        const option = document.createElement('option');
+                        option.value = school.id.toString();
+                        option.textContent = `${school.caption} (${freeRooms} Zimmer frei)`;
+                        specificSchoolSelection.append(option);
+                    });
+
+                    useSpecificSchoolsCheckbox.addEventListener('change', () =>
+                        setRoomSelection(schools)
+                    );
+
+                    let updateTimeout;
+                    specificSchoolSelection.addEventListener('change', () => {
+                        if (updateTimeout) clearTimeout(updateTimeout);
+                        setTimeout(() => setRoomSelection(schools), 500);
+                    });
+
+                    return { buildings, buildingTypes, schools };
+                })
+                .then(({ buildings, buildingTypes, schools }) => {
+                    // building and staff selection already exists -> no need to manually add it
+                    if (document.querySelector('.personal-select-heading')) return schools;
+
+                    unsafeWindow.loadedBuildings = [];
+
+                    const validBuildingTypeIds = Object.keys(buildingTypes)
+                        .filter(type =>
+                            buildingTypes[type]?.schools?.includes(buildingType)
+                        )
+                        .map(type => parseInt(type));
+
+                    // create the field where buildings are put into
+                    const staffSelectHeading = document.createElement('h3');
+                    staffSelectHeading.textContent = 'Personal auswählen';
+                    const accordion = document.createElement('div');
+                    accordion.id = 'accordion';
+                    buildings
+                        .filter(({ building_type }) =>
+                            validBuildingTypeIds.includes(building_type)
+                        )
+                        .toSorted((a, b) => a.caption.localeCompare(b.caption))
+                        .forEach(building => {
+                            const buildingDiv = document.createElement('div');
+                            buildingDiv.classList.add('panel', 'panel-default');
+
+                            const heading = document.createElement('div');
+                            heading.classList.add(
+                                'panel-heading',
+                                'personal-select-heading'
+                            );
+                            heading.setAttribute('building_id', building.id.toString());
+                            heading.setAttribute(
+                                'href',
+                                `/buildings/${building.id}/schooling_personal_select`
+                            );
+                            heading.textContent = building.caption;
+                            const headingRight = document.createElement('div');
+                            headingRight.classList.add('pull-right');
+                            const selectSpan = document.createElement('span');
+                            selectSpan.id = `personal-select-heading-building-${building.id}`;
+                            selectSpan.classList.add('personal-select-heading-building');
+                            selectSpan.setAttribute('building_id', building.id.toString());
+                            const currentLabel = document.createElement('span');
+                            currentLabel.classList.add('label', 'label-default');
+                            currentLabel.textContent = `${building.personal_count}\xa0Angestellte`;
+
+                            const body = document.createElement('div');
+                            body.classList.add('panel-body', 'hidden');
+                            body.setAttribute('building_id', building.id.toString());
+                            const loadingImg = document.createElement('img');
+                            loadingImg.classList.add('ajaxLoader');
+                            loadingImg.src = '/images/ajax-loader.gif';
+
+                            const moduleObserver = new MutationObserver((list, observer) => {
+                                if (
+                                    list.some(records =>
+                                        Array.from(records.addedNodes).some(
+                                            el => el instanceof HTMLTableElement
+                                        )
+                                    )
+                                ) {
+                                    observer.disconnect();
+                                    unsafeWindow.schooling_disable(
+                                        unsafeWindow.getSelectedEducationKey()
+                                    );
+                                }
+                            });
+                        moduleObservers.push(moduleObserver);
+                        moduleObserver.observe(body, { childList: true });
+
+                            headingRight.append(selectSpan, currentLabel);
+                            heading.append(headingRight);
+                            body.append(loadingImg);
+                            buildingDiv.append(heading, body);
+                            accordion.append(buildingDiv);
+                        });
+
+                    document
+                        .querySelector('#alliance_cost')
+                        ?.after(staffSelectHeading, accordion);
+
+                    const educationCosts = document.createElement('span');
+                    educationCosts.id = 'lsstb-training-education-costs';
+                    educationCosts.classList.add('label', 'label-success');
+                    educationCosts.textContent = '0\xa0Credits';
+                    document
+                        .querySelector('#schooling_free')
+                        ?.after(' Gesamtkosten:\xa0', educationCosts);
+
+                    // add functions to imitate the behaviour of own schools
+                    // fetch amount of educated staff
+                    let scrollTimeout;
+                    const loadVisibleEducatedCounters = () =>
+                        document
+                            .querySelectorAll(
+                                '.personal-select-heading-building:not([data-education-loaded])'
+                            )
+                            .forEach(building => {
+                                const rect = building.getBoundingClientRect();
+                                // this building is not visible => do not load it
+                                if (
+                                    rect.top <= 0 ||
+                                    rect.bottom >=
+                                        (unsafeWindow.innerHeight ||
+                                            document.documentElement.clientHeight)
+                                ) {
+                                    return;
+                                }
+                                const buildingId = building.getAttribute('building_id');
+                                const onlyNumber = parseInt(
+                                    eduField.value.split(':')[1],
+                                    10
+                                );
+
+                                fetch(
+                                    `/buildings/${schoolBuildingId}/schoolingEducationCheck?education=${onlyNumber}&only_building_id=${buildingId}`
+                                )
+                                    .then(res =>
+                                        res.ok ? res.text() : Promise.reject(res)
+                                    )
+                                    .then(res => {
+                                        building.dataset.educationLoaded = 'true';
+                                        // the game uses eval and sends JS as response text 🥴
+                                        // eslint-disable-next-line no-eval
+                                        eval(res);
+                                    })
+                                    .catch(console.error);
+                            });
+                    const scrollEvent = () => {
+                        // if no education is selected, abort
+                        if (!eduField.value) return;
+                        if (scrollTimeout) clearTimeout(scrollTimeout);
+                        scrollTimeout = setTimeout(loadVisibleEducatedCounters, 100);
+                    };
+                    document
+                        .querySelector('#iframe-inside-container')
+                        ?.addEventListener('scroll', scrollEvent);
+                    ctx.on(unsafeWindow, 'scroll', scrollEvent);
+
+                    // create the `schooling_disable` function
+                    unsafeWindow.schooling_disable ??= educationKey => {
+                        document
+                            .querySelectorAll('.schooling_checkbox:disabled')
+                            .forEach(checkbox => (checkbox.disabled = false));
+
+                        document
+                            .querySelectorAll(`.schooling_checkbox[${educationKey}="true"]`)
+                            .forEach(checkbox => {
+                                checkbox.checked = false;
+                                checkbox.disabled = true;
+                            });
+                    };
+                    // create the `schooling_check_educated_counter` function
+                    unsafeWindow.schooling_check_educated_counter ??= () => {
+                        document
+                            .querySelectorAll('.personal-select-heading-building')
+                            .forEach(span => {
+                                span.textContent = 'Lade...';
+                                span.classList.remove('label', 'label-success');
+                                delete span.dataset.educationLoaded;
+                            });
+                        loadVisibleEducatedCounters();
+                    };
+                    // create the `free_space_for_personnel_selection` function
+                    unsafeWindow.free_space_for_personnel_selection ??= () => {
+                        return 10 * parseInt(roomsSelection.value);
+                    };
+                    // create the `is_free_place_available` function
+                    unsafeWindow.is_free_place_available ??= () =>
+                        parseInt(
+                            document.querySelector('#schooling_free')?.textContent ?? '0'
+                        ) > 0;
+                    // create the `update_personnel_counter_navbar` function
+                    unsafeWindow.update_personnel_counter_navbar ??= () => {
+                        const max = unsafeWindow.free_space_for_personnel_selection();
+                        const selected = document.querySelectorAll(
+                            '.schooling_checkbox:checked'
+                        ).length;
+                        const free = max - selected;
+                        const freeSpan = document.querySelector('#schooling_free');
+                        if (freeSpan) {
+                            freeSpan.textContent = free.toString();
+                        }
+                        const duration = getTrainingDuration();
+                        educationCosts.textContent = `${(selected * parseInt(form['alliance[cost]'].value ?? '0') * duration).toLocaleString()}\xa0Credits`;
+                    };
+                    unsafeWindow.update_personnel_counter_navbar();
+                    // create the `selectAvailable` function
+                    unsafeWindow.selectAvailable ??= (buildingId, withoutEducation) => {
+                        const free = parseInt(
+                            document.querySelector('#schooling_free')?.textContent ?? '0'
+                        );
+                        Array.from(
+                            document.querySelectorAll(
+                                `#personal_table_${buildingId} .schooling_checkbox:not(:disabled):not(:checked)`
+                            )
+                        )
+                            .filter(checkbox => {
+                                if (!withoutEducation) return true;
+                                return (
+                                    (document
+                                        .querySelector(
+                                            `#school_personal_education_${checkbox.value}`
+                                        )
+                                        ?.textContent?.trim() ?? '') === ''
+                                );
+                            })
+                            .slice(0, free)
+                            .forEach(checkbox => (checkbox.checked = true));
+                        unsafeWindow.update_personnel_counter_navbar();
+                    };
+                    unsafeWindow.update_schooling_free ??= () => {};
+                    unsafeWindow.update_costs =
+                        unsafeWindow.update_personnel_counter_navbar;
+
+                    unsafeWindow.getSelectedEducation ??= () => {
+                        const selectedOption = $('#education_select');
+                        // todo update when changed to dropdown
+                        const selectedValue = selectedOption.val();
+                        if (!selectedValue) {
+                            return [];
+                        }
+                        const valueSplit = selectedValue.split(':');
+                        if (valueSplit.length !== 2) {
+                            return [];
+                        }
+                        return valueSplit;
+                    };
+
+                    unsafeWindow.getSelectedEducationKey ??= () => {
+                        const educationKey = getSelectedEducation();
+                        if (educationKey.length !== 2) {
+                            return undefined;
+                        }
+                        return educationKey[0];
+                    };
+
+                    unsafeWindow.getSelectedEducationValue ??= () => {
+                        const educationKey = getSelectedEducation();
+                        if (educationKey.length !== 2) {
+                            return undefined;
+                        }
+                        return educationKey[1];
+                    };
+
+                    // open a building when clicking on the heading
+                    ctx.on(document, 'click', e => {
+                        const target = e.target;
+                        if (!(target instanceof HTMLElement)) return;
+                        const heading = target.closest('.personal-select-heading');
+                        if (!heading) return;
+
+                        // prevent incompatibility with Lehrgangszuweiser by BOS-Ernie
+                        if (
+                            heading.querySelector(
+                                '.schooling-personnel-select-button, .schooling-personnel-reset-button'
+                            )
+                        ) {
+                            return;
+                        }
+
+                        const body = heading.nextElementSibling;
+                        body.classList.toggle('hidden');
+
+                        // has not been loaded yet
+                        // that may not be executed if other scripts do that too
+                        if (heading.matches(':has( + .panel-body .ajaxLoader)')) {
+                            const href = heading.getAttribute('href');
+                            unsafeWindow.loadedBuildings.push(href);
+                            fetch(href)
+                                .then(res => res.text())
+                                .then(html => {
+                                    // ohhh how secure dear game devs 🎶
+                                    // we need to use jQuery html here to execute the JS inside
+                                    $(body).html(html);
+                                    unsafeWindow.schooling_disable(
+                                        unsafeWindow.getSelectedEducationKey()
+                                    );
+                                });
+                        }
+                    });
+
+                    // detect clicks on staff selectors
+                    ctx.on(document, 'click', e => {
+                        const target = e.target;
+                        if (!(target instanceof HTMLElement)) return;
+
+                        const selectAvailable = target.closest(
+                            '.schooling_select_available'
+                        );
+                        const selectAvailableWithoutEducation = target.closest(
+                            '.schooling_select_available_without_education'
+                        );
+                        const btn = selectAvailable || selectAvailableWithoutEducation;
+                        if (!btn) return;
+
+                        e.preventDefault();
+                        btn.disabled = true;
+                        unsafeWindow.selectAvailable(
+                            btn.getAttribute('building_id'),
+                            !!selectAvailableWithoutEducation
+                        );
+                        btn.disabled = false;
+                    });
+
+                    // update the total costs when price per day per staff changes
+                    const allianceCost = document.querySelector('#alliance_cost');
+                    if (allianceCost) ctx.on(allianceCost, 'change', unsafeWindow.update_costs);
+
+                    document.dispatchEvent(
+                        new CustomEvent('lehrgangszuweiser:render-personnel-selectors')
+                    );
+                    document.dispatchEvent(
+                        new CustomEvent('ausbildungs-mausschoner:buildings-appended')
+                    );
+
+                    return schools;
+                })
+                .then(schools => {
+                    const authToken =
+                        document
+                            .querySelector('meta[name="csrf-token"]')
+                            ?.getAttribute('content') ?? '';
+
+                    // replace the submit buttons
+                    // 1. find out which school will be filled with how much staff
+                    // 2. if own school: send request to create training for each school
+                    // 3. if alliance school: for each school create trainings and fill them
+                    const schoolNameMap = new Map();
+                    const getRooms = () => {
+                        /** @type {string[][]} */
+                        const allRooms = [];
+
+                        if (allowEmptyCheckbox.checked) {
+                            const roomCount = parseInt(roomsSelection.value || '0');
+                            for (let i = 0; i < roomCount; i++) {
+                                allRooms.push([]);
+                            }
+
+                            const firstSelected = Array.from(schoolingRoomSelections).find(
+                                ({ select }) => select.value !== '0'
+                            );
+                            if (firstSelected) {
+                                firstSelected.input.click();
+                                eduField.value = firstSelected.input.value;
+                            }
+
+                            return allRooms;
+                        } else {
+                            const firstNonEmpty = Array.from(schoolingRoomSelections).find(
+                                ({ select }) => select.value !== '0'
+                            );
+                            if (allowEmptyCheckbox.checked && firstNonEmpty) {
+                                for (
+                                    let i = 0;
+                                    i < parseInt(firstNonEmpty.select.value);
+                                    i++
+                                ) {
+                                    allRooms.push([]);
+                                }
+                                firstNonEmpty.input.click();
+                                eduField.value = firstNonEmpty.input.value;
+                                return allRooms;
+                            }
+
+                            /** @type {string[]} */
+                            const allStaff = Array.from(
+                                document.querySelectorAll('.schooling_checkbox:checked')
+                            ).map(checkbox => checkbox.value);
+                            // slice staff into rooms of 10 peeps each
+                            for (let i = 0; i < allStaff.length; i += 10) {
+                                allRooms.push(allStaff.slice(i, i + 10));
+                            }
+                            return allRooms;
+                        }
+                    };
+                    /**
+                     * @param {string[][]} rooms
+                     * @returns {Record<number, string[][]>}
+                     */
+                    const assignRoomsToSchools = rooms => {
+                        const roomsBySchool = {};
+                        for (const school of getUsableSchools(schools)) {
+                            schoolNameMap.set(school.id.toString(), school.caption);
+                            const freeRooms = getFreeRooms(school);
+                            if (!freeRooms) continue;
+                            roomsBySchool[school.id] = rooms.splice(0, freeRooms);
+                            if (!rooms.length) break;
+                        }
+                        return roomsBySchool;
+                    };
+
+                    /**
+                     * @param {number|string} schoolId
+                     * @param {string[]} staff
+                     * @param {number} rooms
+                     * @param {string} education
+                     * @param {string} duration
+                     * @param {string} cost
+                     * @returns {Promise<Response>}
+                     */
+                    const openSchool = (
+                        schoolId,
+                        staff,
+                        rooms,
+                        education,
+                        duration,
+                        cost
+                    ) => {
+                        const schoolUrl = new URL(
+                            `/buildings/${schoolId}`,
+                            unsafeWindow.location.href
+                        );
+                        schoolUrl.searchParams.set('utf8', '✓');
+                        schoolUrl.searchParams.set('authenticity_token', authToken);
+                        schoolUrl.searchParams.set('education_select', education);
+                        schoolUrl.searchParams.set('alliance[duration]', duration);
+                        schoolUrl.searchParams.set('alliance[cost]', cost);
+                        schoolUrl.searchParams.set('building_rooms_use', rooms.toString());
+                        staff.forEach(id =>
+                            schoolUrl.searchParams.append('personal_ids[]', id)
+                        );
+                        schoolUrl.searchParams.set('commit', 'Ausbilden');
+                        const school = schools.find(
+                            s => s.id.toString() === schoolId.toString()
+                        );
+                        for (let i = 0; i < rooms; i++) school.schoolings.push(undefined);
+                        return fetch(`/buildings/${schoolId}/education`, {
+                            credentials: 'include',
+                            headers: {
+                                'Content-Type': 'application/x-www-form-urlencoded',
+                            },
+                            referrer: schoolUrl.href.replace(/\?.*$/, ''),
+                            body: schoolUrl.search.replace(/^\?/, ''),
+                            method: 'POST',
+                            mode: 'cors',
+                        });
+                    };
+
+                    /**
+                     * @param {number|string} schoolingId
+                     * @param {string[]} staff
+                     * @returns {Promise<Response>}
+                     */
+                    const fillRoom = (schoolingId, staff) => {
+                        const schoolingUrl = new URL(
+                            `/schoolings/${schoolingId}`,
+                            unsafeWindow.location.href
+                        );
+                        schoolingUrl.searchParams.set('utf8', '✓');
+                        schoolingUrl.searchParams.set('authenticity_token', authToken);
+                        staff.forEach(id =>
+                            schoolingUrl.searchParams.append('personal_ids[]', id)
+                        );
+                        schoolingUrl.searchParams.set('commit', 'Ausbilden');
+                        return fetch(`/schoolings/${schoolingId}/education`, {
+                            credentials: 'include',
+                            headers: {
+                                'Content-Type': 'application/x-www-form-urlencoded',
+                            },
+                            referrer: schoolingUrl.href.replace(/\?.*$/, ''),
+                            body: schoolingUrl.search.replace(/^\?/, ''),
+                            method: 'POST',
+                            mode: 'cors',
+                        }).catch(e => console.error(e));
+                    };
+
+                    const reqOr100ms = req =>
+                        Promise.all([req, new Promise(r => setTimeout(r, 1000))])
+                            .then(([res]) => res)
+                            .catch(e => {
+                                console.error(e);
+                            });
+
+                    const progressStyle = document.createElement('style');
+                    progressStyle.id = 'lsstb-training-progress-style';
+                    document.head.append(progressStyle);
+                    const setProgressStyle = staff => {
+                        const staffSelector = staff.map(s => `[value="${s}"]`).join(', ');
+                        progressStyle.textContent = `
+                         .panel:has(~ .panel .panel-body .schooling_checkbox:where(${staffSelector})) .panel-heading::before {
+                             content: "✅";
+                             text-align: center;
+                             border-radius: .25em;
+                             margin-right: 1em;
+                         }
+
+                         .panel-heading:has(+ .panel-body .schooling_checkbox:where(${staffSelector}))::before {
+                             content: "⏳️";
+                             text-align: center;
+                             border-radius: .25em;
+                             margin-right: 1em;
+                         }
+                         `;
+                    };
+
+                    const doTheDurchschloedeln = async () => {
+                        if (abortedDueToMultipleSchools) return alert(multipleSchoolsAlert);
+
+                        const roomPlan = assignRoomsToSchools(getRooms());
+                        const totalSchools = Object.keys(roomPlan).length;
+                        let totalStaff = 0;
+                        let filledSchools = 0;
+                        let emptyRooms = 0;
+                        let emptySchools = 0;
+                        for (const rooms of Object.values(roomPlan)) {
+                            const staff = rooms.flat().length;
+                            totalStaff += staff;
+
+                            if (staff) filledSchools++;
+
+                            const emptyRoomsInSchool = rooms.length - Math.ceil(staff / 10);
+                            emptyRooms += emptyRoomsInSchool;
+                            if (emptyRoomsInSchool) emptySchools++;
+                        }
+
+                        const education = eduField.value;
+                        const duration = form['alliance[duration]'].value;
+                        const cost = form['alliance[cost]'].value;
+
+                        if (
+                            SETTING_SHOW_CONFIRM_DIALOG &&
+                            !(await confirmDialog(
+                                document
+                                    .querySelector(
+                                        `select[name="education_select"] option:checked`
+                                    )
+                                    ?.textContent?.trim() ?? '',
+                                totalStaff,
+                                filledSchools,
+                                getTrainingDuration(),
+                                emptyRooms,
+                                emptySchools,
+                                parseInt(cost),
+                                document
+                                    .querySelector(
+                                        `#alliance_duration option[value="${duration}"]`
+                                    )
+                                    ?.textContent?.trim() ?? ''
+                            ))
+                        ) {
+                            return;
+                        }
+
+                        // disable all form elements and submission fields to prevent edits and double submissions
+                        form.querySelectorAll('input, select').forEach(
+                            input => (input.disabled = true)
+                        );
+                        form.classList.add(isDurchschloedelingClass);
+
+                        const currentStateSpan = document.createElement('span');
+                        currentStateSpan.id = 'lsstb-training-current-state';
+                        currentStateSpan.classList.add('label', 'label-warning');
+                        currentStateSpan.style.setProperty('font-size', '14px');
+                        currentStateSpan.textContent = `0/${totalSchools.toLocaleString()} Schulen verarbeitet`;
+                        const progressWrapper = document.createElement('div');
+                        progressWrapper.id = 'lsstb-training-progress-wrapper';
+                        progressWrapper.classList.add('progress');
+                        progressWrapper.style.setProperty('margin-bottom', '0');
+                        progressWrapper.style.setProperty('width', '50%');
+                        const progressBar = document.createElement('div');
+                        progressBar.classList.add(
+                            'progress-bar',
+                            'progress-bar-striped',
+                            'active'
+                        );
+                        progressBar.style.setProperty('width', '0%');
+                        progressWrapper.append(progressBar);
+
+                        document
+                            .querySelector(
+                                '.navbar.navbar-fixed-bottom div:has(> input[type=submit])'
+                            )
+                            .after(currentStateSpan, progressWrapper);
+
+                        const start = Date.now();
+                        let progress = 0;
+
+                        const doProgress = schoolId => {
+                            progress++;
+
+                            currentStateSpan.textContent = `${progress.toLocaleString()}/${totalSchools.toLocaleString()} Schulen verarbeitet [${schoolNameMap.get(schoolId)}]`;
+                            const percentage = progress / totalSchools;
+                            progressBar.style.setProperty('width', `${percentage * 100}%`);
+                            const elapsed = Date.now() - start;
+                            const remaining =
+                                (elapsed / progress) * (totalSchools - progress);
+                            const endDate = new Date(Date.now() + remaining);
+                            progressBar.textContent = [
+                                `${percentage.toLocaleString('de', { style: 'percent' })}`,
+                                `${Math.ceil(remaining / 1000).toLocaleString('de')}\xa0s`,
+                                `ETA: ${endDate.toLocaleTimeString('de')}`,
+                            ].join(' / ');
+                        };
+
+                        if (!Object.keys(roomPlan).length) return;
+                        if (isAllianceSchool) {
+                            for (const [schoolId, staff] of Object.entries(roomPlan)) {
+                                const staffForSchool = staff.flat();
+                                /** @type {Response} */
+                                const res = await reqOr100ms(
+                                    openSchool(
+                                        schoolId,
+                                        [],
+                                        staff.length,
+                                        education,
+                                        duration,
+                                        cost
+                                    )
+                                );
+                                /** @type {number[]} */
+                                const schoolingIds = [];
+                                if (res.url.includes('/schoolings/')) {
+                                    schoolingIds.push(
+                                        parseInt(new URL(res.url).pathname.split('/')[2])
+                                    );
+                                } else {
+                                    const schoolDoc = await res
+                                        .text()
+                                        .then(html =>
+                                            new DOMParser().parseFromString(
+                                                html,
+                                                'text/html'
+                                            )
+                                        );
+                                    schoolingIds.push(
+                                        ...Array.from(
+                                            schoolDoc.querySelectorAll(
+                                                'td:has(.label-warning) + td[sortvalue="10"] + td span[id^="education_schooling_"]'
+                                            )
+                                        )
+                                            .map(span =>
+                                                parseInt(
+                                                    span.id.split('_').pop()?.toString() ??
+                                                        '-1'
+                                                )
+                                            )
+                                            .toSorted((a, b) => b - a)
+                                    );
+                                }
+                                let roomNum = 0;
+
+                                await Promise.all(
+                                    // eslint-disable-next-line no-loop-func
+                                    staff.map(async room => {
+                                        if (!room.length) return;
+                                        // setProgressStyle(room);
+                                        await reqOr100ms(
+                                            fillRoom(schoolingIds.shift(), room)
+                                        );
+                                        roomNum++;
+                                        progressBar.style.setProperty(
+                                            'width',
+                                            `${((progress + roomNum / staff.length) / totalSchools) * 100}%`
+                                        );
+                                    })
+                                );
+                                doProgress(schoolId, staffForSchool.length);
+                            }
+                        } else {
+                            // this is an own school
+                            for (const [schoolId, staff] of Object.entries(roomPlan)) {
+                                const staffForSchool = staff.flat();
+                                // setProgressStyle(staffForSchool);
+                                await reqOr100ms(
+                                    openSchool(
+                                        schoolId,
+                                        staffForSchool,
+                                        staff.length,
+                                        education,
+                                        duration,
+                                        cost
+                                    )
+                                );
+                                doProgress(schoolId, staffForSchool.length);
+                            }
+                        }
+
+                        currentStateSpan.classList.replace(
+                            'label-warning',
+                            'label-success'
+                        );
+                        currentStateSpan.textContent = `${totalSchools.toLocaleString()} Schulen erfolgreich gefüllt! 😊`;
+
+                        setTimeout(() => {
+                            const nonEmpties = Array.from(schoolingRoomSelections).filter(
+                                ({ select }) => select.value !== '0'
+                            );
+                            const firstEmpty = nonEmpties.shift();
+                            if (firstEmpty) firstEmpty.select.value = '0';
+                            if (allowEmptyCheckbox.checked && nonEmpties.length) {
+                                currentStateSpan.remove();
+                                progressWrapper.remove();
+                                doTheDurchschloedeln();
+                            } else {
+                                window.location.reload();
+                            }
+                        }, 2000);
+                    };
+
+                    ctx.on(form, 'submit', async e => {
+                        e.preventDefault();
+
+                        await doTheDurchschloedeln();
+                    });
+                })
+                .finally(() => {
+                    spinner.remove();
+                    updateSelectStyle();
+                });
+        },
+    });
+
+    // ======================================================================
+    // MODUL 12: Zentrale Einstellungen (Jan / jxn_30, v2026.08.18)
+    // GM-Speicher und Icon-Ressource werden durch Toolbox-Funktionen ersetzt.
+    // ======================================================================
+    register({
+        id: 'zentrale-einstellungen',
+        name: 'Zentrale Einstellungen',
+        description: 'Zentrale Verwaltung von Zellen-/Bettenfreigaben, Transporten, Zugfahrzeugen und Ausstattung.',
+        where: 'Spielstartseite (Profilmenü)',
+        match: loc => loc.pathname === '/' || loc.pathname === '',
+        init(ctx) {
+            const GM_getValue = (key, def) => ctx.get(key, def);
+            const GM_setValue = (key, value) => ctx.set(key, value);
+            const GM_addStyle = css => ctx.addStyle(css);
+            const GM_getResourceURL = () => 'https://www.leitstellenspiel.de/favicon.ico';
+            ctx.onCleanup(() => {
+                document.getElementById('jxn-centralSettings-modal')?.remove();
+                document.querySelector('#menu_profile + .dropdown-menu > li.lsstb-central-settings')?.remove();
+                triggerLi?.remove();
+            });
+            /* global I18n, user_id, $ */
+
+            const modalId = 'jxn-centralSettings-modal';
+
+            /**
+             * @typedef {Object} VehicleType
+             * @property {string} caption
+             * @property {true} [isTrailer]
+             * @property {number[]} [tractiveVehicles]
+             * @property {number} [equipmentCapacity]
+             */
+
+            /** @type {Record<number, VehicleType> | undefined} */
+            let vehicleTypes;
+            let vehicleTypesFallbackUsed = false;
+
+            const getVehicleTypesCacheKey = () =>
+                `vehicleTypesCache_${I18n?.locale ?? 'de'}`;
+
+            const getVehicleTypes = async () => {
+                if (vehicleTypes) return vehicleTypes;
+
+                const cacheKey = getVehicleTypesCacheKey();
+                const cachedRaw = GM_getValue(cacheKey, null);
+
+                try {
+                    const res = await fetch(
+                        `https://api.lss-manager.de/${I18n.locale}/vehicles`
+                    );
+                    if (!res.ok) {
+                        throw new Error(`HTTP ${res.status}`);
+                    }
+                    const vehicles = await res.json();
+                    vehicleTypes = vehicles;
+                    vehicleTypesFallbackUsed = false;
+                    GM_setValue(cacheKey, JSON.stringify(vehicles));
+                    return vehicleTypes;
+                } catch (err) {
+                    console.warn(
+                        '[Central Settings] LSSM vehicle types API unavailable, trying local cache:',
+                        err
+                    );
+                    vehicleTypesFallbackUsed = true;
+                    if (cachedRaw) {
+                        try {
+                            vehicleTypes =
+                                typeof cachedRaw === 'string' ?
+                                    JSON.parse(cachedRaw)
+                                :   cachedRaw;
+                            return vehicleTypes;
+                        } catch (parseErr) {
+                            console.warn(
+                                '[Central Settings] Cached vehicle types invalid:',
+                                parseErr
+                            );
+                        }
+                    }
+                    vehicleTypes = {};
+                    return vehicleTypes;
+                }
+            };
+
+            /**
+             * @typedef {Object} Vehicle
+             * @property {number} id
+             * @property {number} vehicle_type
+             * @property {number} building_id
+             * @property {string} caption
+             * @property {boolean} tractive_random
+             * @property {number} tractive_vehicle_id
+             */
+
+            /**
+             * @typedef {Object} Building
+             * @property {number} id
+             * @property {number} building_type
+             * @property {boolean} [is_alliance_shared]
+             * @property {number} [alliance_share_credits_percentage]
+             */
+
+            /**
+             * @typedef {Object} APICache
+             * @property {Vehicle[]} [vehicles]
+             * @property {Building[]} [buildings]
+             * @property {Building[]} [allianceBuildings]
+             * @property {any[]} [equipment]
+             */
+
+            /** @type {APICache} */
+            const cache = {};
+
+            const getVehicles = () =>
+                cache.vehicles ??
+                fetch('/api/vehicles')
+                    .then(res => {
+                        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                        return res.json();
+                    })
+                    .then(
+                        v =>
+                            (cache.vehicles = v.toSorted((a, b) =>
+                                a.caption.localeCompare(b.caption)
+                            ))
+                    );
+            const reGetVehicles = () => {
+                delete cache.vehicles;
+                return getVehicles();
+            };
+
+            const getBuildings = () =>
+                cache.buildings ??
+                fetch('/api/buildings')
+                    .then(res => {
+                        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                        return res.json();
+                    })
+                    .then(
+                        b =>
+                            (cache.buildings = b.toSorted((a, b) =>
+                                a.caption.localeCompare(b.caption)
+                            ))
+                    );
+            const reGetBuildings = () => {
+                delete cache.buildings;
+                return getBuildings();
+            };
+
+            const getAllianceBuildings = () =>
+                cache.allianceBuildings ??
+                fetch('/api/alliance_buildings')
+                    .then(res => {
+                        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                        return res.json();
+                    })
+                    .then(
+                        b =>
+                            (cache.allianceBuildings = b.toSorted((a, b) =>
+                                a.caption.localeCompare(b.caption)
+                            ))
+                    );
+            const reGetAllianceBuildings = () => {
+                delete cache.allianceBuildings;
+                return getAllianceBuildings();
+            };
+
+            const getEquipment = () =>
+                cache.equipment ??
+                fetch('/api/equipments')
+                    .then(res => {
+                        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                        return res.json();
+                    })
+                    .then(
+                        v =>
+                            (cache.equipment = v.toSorted((a, b) =>
+                                a.caption.localeCompare(b.caption)
+                            ))
+                    );
+            const reGetEquipment = () => {
+                delete cache.equipment;
+                return getEquipment();
+            };
+
+            let roleFlags;
+            const getRoleFlags = () =>
+                roleFlags ??
+                fetch('/api/allianceinfo')
+                    .then(res => (res.ok ? res.json() : Promise.reject()))
+                    .then(
+                        allianceInfo =>
+                            (roleFlags =
+                                allianceInfo?.users?.find(({ id }) => id === user_id)
+                                    ?.role_flags ?? {})
+                    )
+                    .catch(() => (roleFlags = {}));
+
+            const hasFinanceRights = () =>
+                roleFlags?.owner ||
+                roleFlags?.admin ||
+                roleFlags?.coadmin ||
+                roleFlags?.finance;
+
+            GM_addStyle(`
+            #${modalId} {
+                z-index: 3000;
+            }
+
+            #${modalId} .modal-dialog {
+                min-width: min(1250px, 90%);
+                max-width: min(1250px, 90%);
+            }
+
+            #${modalId} .modal-body {
+                overflow: auto;
+                box-sizing: content-box;
+                max-height: calc(100vh - 2 * 30px - 2 * 15px);
+            }
+
+            #${modalId} .close {
+                position: sticky;
+                top: 0;
+                right: 0;
+                z-index: 2;
+            }
+
+            #${modalId}:has(.list-group-item .progress-bar.active) .close {
+                display: none;
+            }
+
+            body.dark #${modalId} .list-group-item {
+                background-image: linear-gradient(to bottom, #505050 0, #000 100%);
+                border-color: black;
+                color: white;
+            }
+
+            body.dark #${modalId} .list-group-item.list-group-item-danger {
+                background-image: unset;
+                background-color: rgb(67, 26, 26);
+            }
+            `);
+
+            const createListGroupWrapper = () => {
+                const listWrapper = document.createElement('div');
+                listWrapper.classList.add('flex-row');
+                listWrapper.style.setProperty('column-gap', '1em');
+                return listWrapper;
+            };
+
+            const currentWrongList = new Map();
+
+            const createListGroup = () => {
+                const listGroup = document.createElement('ul');
+                listGroup.classList.add('list-group', 'flex-grow-1');
+                return listGroup;
+            };
+
+            const addListGroupItem = (listGroup, ...content) => {
+                const item = document.createElement('li');
+                item.classList.add('list-group-item');
+                const badge = document.createElement('span');
+                badge.classList.add('badge', 'hidden');
+                item.append(badge);
+                item.append(...content);
+                listGroup.append(item);
+
+                return { item, badge };
+            };
+
+            const createListGroupSummary = (listGroup, title) => {
+                const summary = document.createElement('li');
+                summary.classList.add('list-group-item');
+                summary.textContent = title.replace(
+                    '%s',
+                    listGroup.children.length.toLocaleString()
+                );
+                listGroup.prepend(summary);
+                return summary;
+            };
+
+            const usedTowingVehicles = new Set();
+
+            const getTowingVehicle = (trailer, towingType) => {
+                const romanNum = trailer.caption.match(/[^IVXLCDM][IVXLCDM]+$/)?.[0] ?? '';
+                const arabicNum = trailer.caption.match(/\D\d+$/)?.[0] ?? '';
+                const fitsFormal = v =>
+                    !usedTowingVehicles.has(v.id) &&
+                    v.vehicle_type === towingType &&
+                    v.building_id === trailer.building_id;
+                const vehicle =
+                    (cache.vehicles ?? []).find(
+                        v =>
+                            fitsFormal(v) &&
+                            (romanNum ? v.caption.endsWith(romanNum) : true) &&
+                            (arabicNum ? v.caption.endsWith(arabicNum) : true)
+                    ) ?? (cache.vehicles ?? []).find(fitsFormal);
+                if (vehicle) usedTowingVehicles.add(vehicle.id);
+                return vehicle;
+            };
+
+            const createLink = (href, text) => {
+                const link = document.createElement('a');
+                link.classList.add('lightbox-open');
+                link.href = href;
+                link.textContent = text;
+                return link;
+            };
+
+            const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+            const doTimedRequest = (request, delay = 350) =>
+                Promise.all([
+                    ...(Array.isArray(request) ? request : [request]),
+                    sleep(delay),
+                ]).then(([res]) => res);
+
+            const fetchWithRetry = async (url, options = {}, retries = 3) => {
+                for (let attempt = 0; attempt <= retries; attempt++) {
+                    const res = await doTimedRequest(fetch(url, options));
+                    if (res.status === 429 && attempt < retries) {
+                        await sleep(1500 * (attempt + 1));
+                        continue;
+                    }
+                    if (!res.ok) {
+                        throw new Error(`HTTP ${res.status} bei ${url}`);
+                    }
+                    return res;
+                }
+            };
+
+            const modifyForm = async (url, modifier) => {
+                const html = await fetchWithRetry(url).then(res => res.text());
+                const doc = new DOMParser().parseFromString(html, 'text/html');
+                const form = doc.querySelector('form');
+                if (!form) {
+                    throw new Error(`Kein Formular gefunden unter ${url}`);
+                }
+                const formData = new FormData(form);
+                modifier(formData);
+                return fetchWithRetry(form.action, {
+                    method: form.method || 'POST',
+                    body: formData,
+                });
+            };
+
+            const editVehicle = async (id, data) =>
+                modifyForm(`/vehicles/${id}/edit`, formData => {
+                    Object.entries(data).forEach(([key, value]) =>
+                        formData.set(key, value.toString())
+                    );
+                });
+
+            const assignEquipment = (equipment, vehicleId) =>
+                fetch(`/equipment_assign_to/${equipment.building_id}/${equipment.id}`, {
+                    credentials: 'include',
+                    method: 'POST',
+                    mode: 'cors',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                    },
+                    body: new URLSearchParams({
+                        utf8: '✓',
+                        authenticity_token: document.querySelector(
+                            'meta[name="csrf-token"]'
+                        ).content,
+                        assigned_vehicle_id: vehicleId.toString(),
+                    }).toString(),
+                });
+
+            const editBuilding = async (id, { toggleShare, tax }) => {
+                const requests = [];
+                if (toggleShare) {
+                    requests.push(
+                        fetch(`/buildings/${id}/alliance`, {
+                            credentials: 'include',
+                            method: 'GET',
+                            mode: 'cors',
+                        })
+                    );
+                }
+
+                requests.push(
+                    fetch(`/buildings/${id}/alliance_costs/${tax / 10}`, {
+                        credentials: 'include',
+                        method: 'GET',
+                        mode: 'cors',
+                    })
+                );
+
+                return doTimedRequest(requests);
+            };
+
+            /**
+             * @param {string} title
+             * @param {string|number} id
+             */
+            const createTab = (title, id) => {
+                const tab = document.createElement('li');
+                tab.setAttribute('role', 'presentation');
+                const tabA = document.createElement('a');
+                tabA.setAttribute('role', 'tab');
+                tabA.setAttribute('data-toggle', 'tab');
+                tabA.textContent = title;
+                tab.appendChild(tabA);
+
+                const tabPane = document.createElement('div');
+                tabPane.classList.add('tab-pane');
+                tabPane.setAttribute('role', 'tabpanel');
+                tabPane.id = `${modalId}-tab-${id}`;
+                tabA.href = `#${tabPane.id}`;
+                tabA.setAttribute('aria-controls', tabPane.id);
+
+                $(tabA).on('shown.bs.tab', () =>
+                    tabPane
+                        .querySelector('.form-control-static')
+                        ?.dispatchEvent(new Event('change'))
+                );
+
+                return { tab, tabPane };
+            };
+
+            const createModal = () => {
+                const modal = document.createElement('div');
+                modal.classList.add('modal', 'fade');
+                modal.id = modalId;
+
+                const dialog = document.createElement('div');
+                dialog.classList.add('modal-dialog');
+
+                const content = document.createElement('div');
+                content.classList.add('modal-content');
+
+                const body = document.createElement('div');
+                body.classList.add('modal-body');
+
+                const close = document.createElement('span');
+                close.classList.add('close');
+                close.textContent = '×';
+
+                const closeModal = () => {
+                    modal.classList.remove('in');
+                    modal.style.setProperty('display', 'none');
+                    modal.remove();
+                };
+
+                close.addEventListener('click', event => {
+                    event.preventDefault();
+                    closeModal();
+                });
+                content.append(body);
+                dialog.append(content);
+                modal.append(dialog);
+                document.body.append(modal);
+
+                body.append(close);
+
+                modal.classList.add('in');
+                modal.style.setProperty('display', 'block');
+
+                const loadingSpan = document.createElement('span');
+                loadingSpan.textContent = 'Loading...';
+                body.append(loadingSpan);
+
+                return { body, finish: () => loadingSpan.remove() };
+            };
+
+            const percent = value => value.toLocaleString('de', { style: 'percent' });
+
+            const createCheckbox = (text, id) => {
+                const label = document.createElement('label');
+                label.classList.add('flex-grow-1', 'form-check-label', 'text-right');
+                label.style.setProperty('flex-basis', '0');
+                label.textContent = `\xa0${text}`;
+                const checkbox = document.createElement('input');
+                checkbox.type = 'checkbox';
+                checkbox.checked = GM_getValue(id, false);
+                checkbox.addEventListener('change', () =>
+                    GM_setValue(id, checkbox.checked)
+                );
+                checkbox.classList.add('form-check-input');
+                label.prepend(checkbox);
+                return { label, checkbox };
+            };
+
+            const createSelect = (id, title, options = []) => {
+                const select = document.createElement('select');
+                select.classList.add('flex-grow-1', 'form-control');
+                select.style.setProperty('flex-basis', '0');
+                const savedValue = id ? GM_getValue(id, '-1') : '-1';
+                const firstTime = savedValue === '-1';
+                const titleOption = new Option(title, '-1', firstTime, firstTime);
+                titleOption.disabled = true;
+                select.append(titleOption);
+                options.forEach(option =>
+                    select.append(
+                        typeof option === 'object' ?
+                            new Option(
+                                option.text,
+                                option.value,
+                                savedValue === option.value,
+                                savedValue === option.value
+                            )
+                        :   new Option(
+                                option,
+                                option,
+                                savedValue === option.toString(),
+                                savedValue === option.toString()
+                            )
+                    )
+                );
+                select.addEventListener('change', () => GM_setValue(id, select.value));
+                return [select, titleOption];
+            };
+
+            const createTaxGroup = id => {
+                const taxGroup = document.createElement('div');
+                taxGroup.classList.add('btn-group');
+                const stored = GM_getValue(id, 0);
+                taxGroup.dataset.value = stored.toString();
+                for (let i = 0; i <= 50; i += 10) {
+                    const btn = document.createElement('button');
+                    btn.classList.add('btn', 'btn-xs');
+                    btn.dataset.tax = i.toString();
+                    if (i === stored) btn.classList.add('btn-success');
+                    else btn.classList.add('btn-default');
+                    btn.textContent = i ? percent(i / 100) : 'Kostenlos';
+                    taxGroup.append(btn);
+                }
+
+                taxGroup.addEventListener('click', event => {
+                    event.preventDefault();
+                    const newBtn = event.target.closest('.btn');
+                    if (event.target.closest('.btn.btn-success') || !newBtn) return;
+                    taxGroup
+                        .querySelector('.btn-success')
+                        ?.classList.replace('btn-success', 'btn-default');
+                    newBtn?.classList.replace('btn-default', 'btn-success');
+                    taxGroup.dataset.value = newBtn?.dataset?.tax ?? '0';
+                    GM_setValue(id, parseInt(taxGroup.dataset.value));
+                    taxGroup
+                        .closest('.form-control-static')
+                        ?.dispatchEvent(new Event('change'));
+                });
+
+                return taxGroup;
+            };
+
+            const createTabPaneContent = (
+                correctSummaryText,
+                wrongSummaryText,
+                formElements,
+                updateCallback,
+                updatesAfterFix = []
+            ) => {
+                const form = document.createElement('div');
+                form.classList.add(
+                    'flex-row',
+                    'justify-between',
+                    'align-items-center',
+                    'form-control-static',
+                    'flex-wrap'
+                );
+                form.style.setProperty('column-gap', '1em');
+                form.append(...formElements);
+
+                const listWrapper = createListGroupWrapper();
+
+                const update = () => {
+                    const correctList = createListGroup();
+                    const wrongList = createListGroup();
+                    listWrapper.replaceChildren(correctList, wrongList);
+
+                    currentWrongList.clear();
+                    updateCallback(correctList, wrongList);
+
+                    const correctSummary = createListGroupSummary(
+                        correctList,
+                        correctSummaryText
+                    );
+                    const wrongSummary = createListGroupSummary(
+                        wrongList,
+                        wrongSummaryText
+                    );
+                    const processBtn = document.createElement('button');
+                    processBtn.classList.add('btn', 'btn-success', 'btn-xs', 'pull-right');
+                    processBtn.disabled = !currentWrongList.size;
+                    processBtn.textContent = 'Einstellungen übernehmen';
+
+                    const progressWrapper = document.createElement('div');
+                    progressWrapper.classList.add('progress');
+                    progressWrapper.style.setProperty('margin-bottom', '0');
+                    const progressBar = document.createElement('div');
+                    progressBar.classList.add(
+                        'progress-bar',
+                        'progress-bar-striped',
+                        'active'
+                    );
+                    progressBar.style.setProperty('width', '0%');
+                    progressWrapper.append(progressBar);
+
+                    processBtn.addEventListener('click', async e => {
+                        e.preventDefault();
+                        let aborted = false;
+                        const abortBtn = document.createElement('button');
+                        abortBtn.classList.add('btn', 'btn-danger', 'btn-xs', 'pull-right');
+                        abortBtn.textContent = 'Abbrechen';
+                        abortBtn.addEventListener('click', e => {
+                            e.preventDefault();
+                            abortBtn.disabled = true;
+                            aborted = true;
+                        });
+                        correctSummary.append(abortBtn);
+
+                        const tablistPlaceholders = [];
+                        const tablists = Array.from(
+                            form
+                                .closest('.modal-body')
+                                ?.querySelectorAll('ul[role=tablist]') ?? []
+                        );
+                        tablists.forEach(list => {
+                            const placeholder = document.createElement('div');
+                            list.replaceWith(placeholder);
+                            tablistPlaceholders.push(placeholder);
+                        });
+                        const formPlaceholder = document.createElement('div');
+                        form.replaceWith(formPlaceholder);
+
+                        wrongSummary.textContent = '';
+                        wrongSummary.replaceChildren(progressWrapper);
+                        const startTime = Date.now();
+                        let width = 0;
+                        const step = 100 / currentWrongList.size;
+                        for (const [_, { item, badge, updateFn }] of currentWrongList) {
+                            if (aborted) break;
+                            badge.textContent = '⏳️';
+                            badge.classList.remove('hidden');
+                            try {
+                                await updateFn();
+                                badge.textContent = '✅';
+                                correctSummary.after(item);
+                            } catch {
+                                badge.textContent = '❌';
+                            }
+                            width += step;
+                            progressBar.style.setProperty('width', `${width}%`);
+                            const elapsedTime = Date.now() - startTime;
+                            const totalTime = (elapsedTime / width) * 100;
+                            const remainingTime = totalTime - elapsedTime;
+                            const endDate = new Date(Date.now() + remainingTime);
+                            progressBar.textContent = [
+                                percent(width / 100),
+                                `${Math.ceil(remainingTime / 1000).toLocaleString('de')}\xa0s`,
+                                `ETA:\xa0${endDate.toLocaleTimeString('de')}`,
+                            ].join(' / ');
+                        }
+                        setTimeout(
+                            () =>
+                                Promise.all(updatesAfterFix.map(fn => fn())).then(() => {
+                                    formPlaceholder.replaceWith(form);
+                                    tablistPlaceholders.forEach((placeholder, i) =>
+                                        placeholder.replaceWith(tablists[i])
+                                    );
+                                    update();
+                                }),
+                            1000
+                        );
+                    });
+
+                    wrongSummary.append(processBtn);
+                };
+
+                form.addEventListener('change', update);
+
+                return [form, listWrapper];
+            };
+
+            const fillModal = async body => {
+                const buildings = cache.buildings ?? [];
+                const allianceBuildings = cache.allianceBuildings ?? [];
+                const vehicles = cache.vehicles ?? [];
+                const equipmentList = cache.equipment ?? [];
+                const types = vehicleTypes ?? {};
+
+                const tabList = document.createElement('ul');
+                tabList.classList.add('nav', 'nav-tabs');
+                tabList.setAttribute('role', 'tablist');
+
+                const tabContent = document.createElement('div');
+                tabContent.classList.add('tab-content');
+
+                const selectionHint = document.createElement('div');
+                selectionHint.classList.add('w-100');
+                selectionHint.textContent =
+                    'Bitte wähle in allen Auswahlfeldern eine Option aus.';
+
+                // region Beds
+                const { tab: bedsTab, tabPane: bedsTabPane } = createTab(
+                    'Krankenhäuser',
+                    'beds'
+                );
+                bedsTab.classList.add('active');
+                bedsTabPane.classList.add('active');
+                tabList.append(bedsTab);
+                const { tab: ownBedsTab, tabPane: ownBedsPane } = createTab(
+                    'Eigene Krankenhäuser',
+                    'beds_own'
+                );
+                const { label: shareBedsLabel, checkbox: shareBedsCheckbox } =
+                    createCheckbox('Betten freigeben?', 'shareBeds');
+                shareBedsCheckbox.checked = true;
+                const ownBedsTaxGroup = createTaxGroup('ownBedsTax');
+                ownBedsTaxGroup.classList.add('flex-grow-1');
+                shareBedsCheckbox.addEventListener('change', () =>
+                    ownBedsTaxGroup
+                        .querySelectorAll('button')
+                        .forEach(btn => (btn.disabled = !shareBedsCheckbox.checked))
+                );
+
+                const createHospitalsLists = (bList, tax, correctList, wrongList) => {
+                    const hospitals = bList.filter(b => b.building_type === 4);
+                    hospitals.forEach(hospital => {
+                        const link = createLink(
+                            `/buildings/${hospital.id}`,
+                            hospital.caption
+                        );
+                        const isCorrect =
+                            shareBedsCheckbox.checked ?
+                                hospital.is_alliance_shared &&
+                                hospital.alliance_share_credits_percentage === tax
+                            :   !hospital.is_alliance_shared;
+                        const targetContent =
+                            shareBedsCheckbox.checked ?
+                                tax ? percent(tax / 100)
+                                :   'Kostenlos'
+                            :   'nicht geteilt';
+                        const currentContent =
+                            hospital.is_alliance_shared ?
+                                hospital.alliance_share_credits_percentage ?
+                                    percent(
+                                        hospital.alliance_share_credits_percentage / 100
+                                    )
+                                :   'Kostenlos'
+                            :   'nicht geteilt';
+                        const item = addListGroupItem(
+                            isCorrect ? correctList : wrongList,
+                            link,
+                            ': ',
+                            ...(isCorrect ? [] : [currentContent, ' ➡️ ']),
+                            targetContent
+                        );
+                        if (!isCorrect) {
+                            currentWrongList.set(hospital.id, {
+                                ...item,
+                                updateFn: () =>
+                                    editBuilding(hospital.id, {
+                                        toggleShare:
+                                            hospital.is_alliance_shared !==
+                                            shareBedsCheckbox.checked,
+                                        tax,
+                                    }),
+                            });
+                        }
+                    });
+                };
+
+                const [ownBedsForm, ownBedsListWrapper] = createTabPaneContent(
+                    'Passend eingestellte Krankenhäuser: %s',
+                    'Falsch eingestellte Krankenhäuser: %s',
+                    [shareBedsLabel, ownBedsTaxGroup],
+                    (correctList, wrongList) =>
+                        createHospitalsLists(
+                            buildings,
+                            parseInt(ownBedsTaxGroup.dataset.value),
+                            correctList,
+                            wrongList
+                        ),
+                    [reGetBuildings]
+                );
+
+                ownBedsPane.append(ownBedsForm, ownBedsListWrapper);
+                ownBedsForm.dispatchEvent(new Event('change'));
+
+                if (hasFinanceRights()) {
+                    ownBedsTab.classList.add('active');
+                    ownBedsPane.classList.add('active');
+                    const bedsTabList = document.createElement('ul');
+                    bedsTabList.classList.add('nav', 'nav-tabs');
+                    bedsTabList.setAttribute('role', 'tablist');
+                    const bedsContent = document.createElement('div');
+                    bedsContent.classList.add('tab-content');
+                    bedsTabPane.append(bedsTabList, bedsContent);
+
+                    const { tab: allianceBedsTab, tabPane: allianceBedsPane } = createTab(
+                        'Verbands-Krankenhäuser',
+                        'beds_alliance'
+                    );
+
+                    const allianceBedsTaxGroup = createTaxGroup('allianceBedsTax');
+                    const [allianceBedsForm, allianceBedsListWrapper] =
+                        createTabPaneContent(
+                            'Passend eingestellte Krankenhäuser: %s',
+                            'Falsch eingestellte Krankenhäuser: %s',
+                            [allianceBedsTaxGroup],
+                            (correctList, wrongList) =>
+                                createHospitalsLists(
+                                    allianceBuildings,
+                                    parseInt(allianceBedsTaxGroup.dataset.value),
+                                    correctList,
+                                    wrongList
+                                ),
+                            [reGetAllianceBuildings]
+                        );
+
+                    allianceBedsPane.append(allianceBedsForm, allianceBedsListWrapper);
+
+                    bedsTabList.append(ownBedsTab, allianceBedsTab);
+                    bedsContent.append(ownBedsPane, allianceBedsPane);
+                } else {
+                    bedsTabPane.append(ownBedsPane);
+                }
+                tabContent.append(bedsTabPane);
+                // endregion
+
+                // region Cells
+                const { tab: cellsTab, tabPane: cellsTabPane } = createTab(
+                    'Zellen',
+                    'cells'
+                );
+                tabList.append(cellsTab);
+                const { tab: ownCellsTab, tabPane: ownCellsPane } = createTab(
+                    'Eigene Zellen',
+                    'cells_own'
+                );
+                const { label: shareCellsLabel, checkbox: shareCellsCheckbox } =
+                    createCheckbox('Zellen freigeben?', 'shareCells');
+                shareCellsCheckbox.checked = true;
+                const ownCellsTaxGroup = createTaxGroup('ownCellsTax');
+                ownCellsTaxGroup.classList.add('flex-grow-1');
+                shareCellsCheckbox.addEventListener('change', () =>
+                    ownCellsTaxGroup
+                        .querySelectorAll('button')
+                        .forEach(btn => (btn.disabled = !shareCellsCheckbox.checked))
+                );
+
+                const createCellsLists = (bList, tax, correctList, wrongList) => {
+                    const cellBuildings = bList.filter(b =>
+                        [6, 16, 19, 29].includes(b.building_type)
+                    );
+                    cellBuildings.forEach(cellBuilding => {
+                        const link = createLink(
+                            `/buildings/${cellBuilding.id}`,
+                            cellBuilding.caption
+                        );
+                        const isCorrect =
+                            shareCellsCheckbox.checked ?
+                                cellBuilding.is_alliance_shared &&
+                                cellBuilding.alliance_share_credits_percentage === tax
+                            :   !cellBuilding.is_alliance_shared;
+                        const targetContent =
+                            shareCellsCheckbox.checked ?
+                                tax ? percent(tax / 100)
+                                :   'Kostenlos'
+                            :   'nicht geteilt';
+                        const currentContent =
+                            cellBuilding.is_alliance_shared ?
+                                cellBuilding.alliance_share_credits_percentage ?
+                                    percent(
+                                        cellBuilding.alliance_share_credits_percentage / 100
+                                    )
+                                :   'Kostenlos'
+                            :   'nicht geteilt';
+                        const item = addListGroupItem(
+                            isCorrect ? correctList : wrongList,
+                            link,
+                            ': ',
+                            ...(isCorrect ? [] : [currentContent, ' ➡️ ']),
+                            targetContent
+                        );
+                        if (!isCorrect) {
+                            currentWrongList.set(cellBuilding.id, {
+                                ...item,
+                                updateFn: () =>
+                                    editBuilding(cellBuilding.id, {
+                                        toggleShare:
+                                            cellBuilding.is_alliance_shared !==
+                                            shareCellsCheckbox.checked,
+                                        tax,
+                                    }),
+                            });
+                        }
+                    });
+                };
+
+                const [ownCellsForm, ownCellsListWrapper] = createTabPaneContent(
+                    'Passend eingestellte Gebäude: %s',
+                    'Falsch eingestellte Gebäude: %s',
+                    [shareCellsLabel, ownCellsTaxGroup],
+                    (correctList, wrongList) =>
+                        createCellsLists(
+                            buildings,
+                            parseInt(ownCellsTaxGroup.dataset.value),
+                            correctList,
+                            wrongList
+                        ),
+                    [reGetBuildings]
+                );
+
+                ownCellsPane.append(ownCellsForm, ownCellsListWrapper);
+
+                if (hasFinanceRights()) {
+                    ownCellsTab.classList.add('active');
+                    ownCellsPane.classList.add('active');
+                    const cellsTabList = document.createElement('ul');
+                    cellsTabList.classList.add('nav', 'nav-tabs');
+                    cellsTabList.setAttribute('role', 'tablist');
+                    const cellsContent = document.createElement('div');
+                    cellsContent.classList.add('tab-content');
+                    cellsTabPane.append(cellsTabList, cellsContent);
+
+                    const { tab: allianceCellsTab, tabPane: allianceCellsPane } = createTab(
+                        'Verbands-Zellen',
+                        'cells_alliance'
+                    );
+
+                    const allianceCellsTaxGroup = createTaxGroup('allianceCellsTax');
+                    const [allianceCellsForm, allianceCellsListWrapper] =
+                        createTabPaneContent(
+                            'Passend eingestellte Gebäude: %s',
+                            'Falsch eingestellte Gebäude: %s',
+                            [allianceCellsTaxGroup],
+                            (correctList, wrongList) =>
+                                createCellsLists(
+                                    allianceBuildings,
+                                    parseInt(allianceCellsTaxGroup.dataset.value),
+                                    correctList,
+                                    wrongList
+                                ),
+                            [reGetAllianceBuildings]
+                        );
+
+                    allianceCellsPane.append(allianceCellsForm, allianceCellsListWrapper);
+
+                    cellsTabList.append(ownCellsTab, allianceCellsTab);
+                    cellsContent.append(ownCellsPane, allianceCellsPane);
+                } else {
+                    cellsTabPane.append(ownCellsPane);
+                }
+                tabContent.append(cellsTabPane);
+                // endregion
+
+                // region ELW 1 (SEG)
+                const { tab: elw1Tab, tabPane: elw1TabPane } = createTab(
+                    'ELW 1 (SEG)',
+                    'elw1'
+                );
+                tabList.append(elw1Tab);
+
+                const { label: elw1EnabledLabel, checkbox: elw1EnabledCheckbox } =
+                    createCheckbox('Sprechwünsche automatisch bearbeiten?', 'elw1Enabled');
+                elw1EnabledCheckbox.checked = true;
+                const { label: elw1OwnLabel, checkbox: elw1OwnCheckbox } = createCheckbox(
+                    'Nur eigene Krankenhäuser?',
+                    'elw1Own'
+                );
+                const { label: elw1ExtensionLabel, checkbox: elw1ExtensionCheckbox } =
+                    createCheckbox(
+                        'Nur Krankenhäuser mit passender Erweiterung?',
+                        'elw1Extension'
+                    );
+                const { label: elw1AutomaticLabel, checkbox: elw1AutomaticCheckbox } =
+                    createCheckbox('Pendelverkehr aktivieren?', 'elw1Automatic');
+                const { label: elw1OwnSettingsLabel, checkbox: elw1OwnSettingsCheckbox } =
+                    createCheckbox('Allgemeine Einstellung?', 'elw1OwnSettings');
+                const [elw1TaxSelect] = createSelect(
+                    'elw1Tax',
+                    'Maximale Verbandsabgabe',
+                    new Array(6).fill(1).map((_, i) => ({
+                        value: (i * 10).toString(),
+                        text: i ? percent(i / 10) : 'Kostenlos',
+                    }))
+                );
+                const [elw1DistanceSelect] = createSelect(
+                    'elw1Distance',
+                    'Maximale Entfernung',
+                    [1, 5, 20, 50, 100, 200].map(i => ({
+                        value: i.toString(),
+                        text: `${i}\xa0km`,
+                    }))
+                );
+                const [elw1FreeSelect] = createSelect(
+                    'elw1Free',
+                    'Plätze freilassen',
+                    [0, 1, 2, 3, 4, 5]
+                );
+
+                elw1EnabledCheckbox.addEventListener('change', () => {
+                    [
+                        elw1OwnCheckbox,
+                        elw1ExtensionCheckbox,
+                        elw1AutomaticCheckbox,
+                        elw1OwnSettingsCheckbox,
+                        elw1TaxSelect,
+                        elw1DistanceSelect,
+                        elw1FreeSelect,
+                    ].forEach(el => (el.disabled = !elw1EnabledCheckbox.checked));
+                });
+
+                const [elw1Form, elw1ListWrapper] = createTabPaneContent(
+                    'Korrekt konfigurierte ELW 1 (SEG): %s Fahrzeuge',
+                    'Falsch konfigurierte ELW 1 (SEG): %s Fahrzeuge',
+                    [
+                        elw1EnabledLabel,
+                        elw1OwnLabel,
+                        elw1ExtensionLabel,
+                        elw1AutomaticLabel,
+                        elw1OwnSettingsLabel,
+                        elw1TaxSelect,
+                        elw1DistanceSelect,
+                        elw1FreeSelect,
+                    ],
+                    (correctList, wrongList) => {
+                        if (
+                            elw1EnabledCheckbox.checked &&
+                            (elw1TaxSelect.value === '-1' ||
+                                elw1DistanceSelect.value === '-1' ||
+                                elw1FreeSelect.value === '-1')
+                        ) {
+                            return elw1ListWrapper.after(selectionHint);
+                        }
+                        selectionHint.remove();
+
+                        const elw1Vehicles = vehicles.filter(
+                            ({ vehicle_type }) => vehicle_type === 59
+                        );
+
+                        elw1Vehicles.forEach(vehicle => {
+                            const link = createLink(
+                                `/vehicles/${vehicle.id}`,
+                                vehicle.caption
+                            );
+
+                            const item = addListGroupItem(
+                                wrongList,
+                                link,
+                                ': ➡️ ',
+                                [
+                                    elw1EnabledCheckbox,
+                                    elw1OwnCheckbox,
+                                    elw1ExtensionCheckbox,
+                                    elw1AutomaticCheckbox,
+                                    elw1OwnSettingsCheckbox,
+                                ]
+                                    .map(c => (c.checked ? '✅' : '❌'))
+                                    .join(''),
+                                ` ${elw1TaxSelect.value}\xa0%; ${elw1DistanceSelect.value}\xa0km; ${elw1FreeSelect.value}\xa0Plätze`
+                            );
+
+                            currentWrongList.set(vehicle.id, {
+                                ...item,
+                                updateFn: () =>
+                                    editVehicle(vehicle.id, {
+                                        'vehicle[use_general_transport_settings]': Number(
+                                            elw1OwnSettingsCheckbox.checked
+                                        ),
+                                        'vehicle[hospital_automatic]': Number(
+                                            elw1EnabledCheckbox.checked
+                                        ),
+                                        'vehicle[hospital_own]': Number(
+                                            elw1OwnCheckbox.checked
+                                        ),
+                                        'vehicle[hospital_right_building_extension]':
+                                            Number(elw1ExtensionCheckbox.checked),
+                                        'vehicle[hospital_automatic_return]': Number(
+                                            elw1AutomaticCheckbox.checked
+                                        ),
+                                        'vehicle[hospital_max_price]': Number(
+                                            elw1TaxSelect.value
+                                        ),
+                                        'vehicle[hospital_max_distance]': Number(
+                                            elw1DistanceSelect.value
+                                        ),
+                                        'vehicle[hospital_free_space]': Number(
+                                            elw1FreeSelect.value
+                                        ),
+                                    }),
+                            });
+                        });
+                    },
+                    [reGetVehicles]
+                );
+
+                elw1TabPane.append(
+                    elw1Form,
+                    'Leider ist aktuell nicht feststellbar, welche Fahrzeuge neu konfiguriert werden müssen, daher werden alle Fahrzeuge konfiguriert und unter falsch gelistet.',
+                    elw1ListWrapper
+                );
+                tabContent.append(elw1TabPane);
+                // endregion
+
+                // region FuStW (DGL)
+                const { tab: fustwTab, tabPane: fustwTabPane } = createTab(
+                    'FuStW (DGL)',
+                    'fustw'
+                );
+                tabList.append(fustwTab);
+
+                const { label: fustwDglEnabledLabel, checkbox: fustwDglEnabledCheckbox } =
+                    createCheckbox(
+                        'Sprechwünsche automatisch bearbeiten?',
+                        'fustwDglEnabled'
+                    );
+                fustwDglEnabledCheckbox.checked = true;
+                const { label: fustwDglOwnLabel, checkbox: fustwDglOwnCheckbox } =
+                    createCheckbox('Nur eigene Zellen?', 'fustwDglOwn');
+                const {
+                    label: fustwDglOwnSettingsLabel,
+                    checkbox: fustwDglOwnSettingsCheckbox,
+                } = createCheckbox('Allgemeine Einstellung?', 'fustwDglOwnSettings');
+                const [fustwDglTaxSelect] = createSelect(
+                    'fustwDglTax',
+                    'Maximale Verbandsabgabe',
+                    new Array(6).fill(1).map((_, i) => ({
+                        value: (i * 10).toString(),
+                        text: i ? percent(i / 10) : 'Kostenlos',
+                    }))
+                );
+                const [fustwDglDistanceSelect] = createSelect(
+                    'fustwDglDistance',
+                    'Maximale Entfernung',
+                    [1, 5, 20, 50, 100, 200].map(i => ({
+                        value: i.toString(),
+                        text: `${i}\xa0km`,
+                    }))
+                );
+                const [fustwDglFreeSelect] = createSelect(
+                    'fustwDglFree',
+                    'Plätze freilassen',
+                    [0, 1, 2, 3, 4, 5]
+                );
+                const fustwDglDelay = document.createElement('input');
+                fustwDglDelay.type = 'number';
+                fustwDglDelay.classList.add('flex-grow-1', 'form-control', 'w-100');
+                fustwDglDelay.min = '0';
+                fustwDglDelay.max = '240';
+                fustwDglDelay.placeholder = fustwDglDelay.title =
+                    'Verzögerung in Minuten (leer = globaler Standardwert)';
+
+                fustwDglEnabledCheckbox.addEventListener('change', () => {
+                    [
+                        fustwDglOwnCheckbox,
+                        fustwDglOwnSettingsCheckbox,
+                        fustwDglTaxSelect,
+                        fustwDglDistanceSelect,
+                        fustwDglFreeSelect,
+                        fustwDglDelay,
+                    ].forEach(el => (el.disabled = !fustwDglEnabledCheckbox.checked));
+                });
+
+                const [fustwDglForm, fustwDglListWrapper] = createTabPaneContent(
+                    'Korrekt konfigurierte FuStW (DGL): %s Fahrzeuge',
+                    'Falsch konfigurierte FuStW (DGL): %s Fahrzeuge',
+                    [
+                        fustwDglEnabledLabel,
+                        fustwDglOwnLabel,
+                        fustwDglOwnSettingsLabel,
+                        fustwDglTaxSelect,
+                        fustwDglDistanceSelect,
+                        fustwDglFreeSelect,
+                        fustwDglDelay,
+                    ],
+                    (correctList, wrongList) => {
+                        if (
+                            fustwDglEnabledCheckbox.checked &&
+                            (fustwDglTaxSelect.value === '-1' ||
+                                fustwDglDistanceSelect.value === '-1' ||
+                                fustwDglFreeSelect.value === '-1')
+                        ) {
+                            return fustwDglListWrapper.after(selectionHint);
+                        }
+                        selectionHint.remove();
+
+                        const fustwDglVehicles = vehicles.filter(
+                            ({ vehicle_type }) => vehicle_type === 103
+                        );
+
+                        fustwDglVehicles.forEach(vehicle => {
+                            const link = createLink(
+                                `/vehicles/${vehicle.id}`,
+                                vehicle.caption
+                            );
+
+                            const item = addListGroupItem(
+                                wrongList,
+                                link,
+                                ': ➡️ ',
+                                [
+                                    fustwDglEnabledCheckbox,
+                                    fustwDglOwnCheckbox,
+                                    fustwDglOwnSettingsCheckbox,
+                                ]
+                                    .map(c => (c.checked ? '✅' : '❌'))
+                                    .join(''),
+                                ` ${fustwDglTaxSelect.value}\xa0%; ${fustwDglDistanceSelect.value}\xa0km; ${fustwDglFreeSelect.value}\xa0Plätze; `,
+                                fustwDglDelay.value === '' ?
+                                    'Standard-Verzögerung'
+                                :   `${fustwDglDelay.value}\xa0min`
+                            );
+
+                            currentWrongList.set(vehicle.id, {
+                                ...item,
+                                updateFn: () =>
+                                    editVehicle(vehicle.id, {
+                                        'vehicle[use_general_transport_settings]': Number(
+                                            fustwDglOwnSettingsCheckbox.checked
+                                        ),
+                                        'vehicle[vehicle_extra_information_attributes][police_cell_automatic]':
+                                            Number(fustwDglEnabledCheckbox.checked),
+                                        'vehicle[vehicle_extra_information_attributes][police_cell_own]':
+                                            Number(fustwDglOwnCheckbox.checked),
+                                        'vehicle[vehicle_extra_information_attributes][police_cell_max_price]':
+                                            Number(fustwDglTaxSelect.value),
+                                        'vehicle[vehicle_extra_information_attributes][police_cell_max_distance]':
+                                            Number(fustwDglDistanceSelect.value),
+                                        'vehicle[vehicle_extra_information_attributes][police_cell_free_space]':
+                                            Number(fustwDglFreeSelect.value),
+                                        'vehicle[prisoner_transportation_delay]': Number(
+                                            fustwDglDelay.value
+                                        ),
+                                    }),
+                            });
+                        });
+                    },
+                    [reGetVehicles]
+                );
+
+                fustwTabPane.append(
+                    fustwDglForm,
+                    'Leider ist aktuell nicht feststellbar, welche Fahrzeuge neu konfiguriert werden müssen, daher werden alle Fahrzeuge konfiguriert und unter falsch gelistet.',
+                    fustwDglListWrapper
+                );
+                tabContent.append(fustwTabPane);
+                // endregion
+
+                // region GRTW
+                const { tab: grtwTab, tabPane: grtwTabPane } = createTab('GRTW', 'grtw');
+                tabList.append(grtwTab);
+
+                const grtwModes = {
+                    0: 'Max. 7 leichtverletzte Patienten',
+                    1: 'Max. 3 Patienten (auch Schwerverletzte), Notarzt als Besatzung nötig',
+                };
+
+                const [grtwModeSelect] = createSelect('grtwMode', 'Modus auswählen', [
+                    {
+                        value: 0,
+                        text: grtwModes[0],
+                    },
+                    {
+                        value: 1,
+                        text: grtwModes[1],
+                    },
+                ]);
+
+                const [grtwForm, grtwListWrapper] = createTabPaneContent(
+                    'Korrekt konfigurierte GRTW: %s Fahrzeuge',
+                    'Falsch konfigurierte GRTW: %s Fahrzeuge',
+                    [grtwModeSelect],
+                    (correctList, wrongList) => {
+                        if (grtwModeSelect.value === '-1') {
+                            return grtwModeSelect.after(selectionHint);
+                        }
+                        selectionHint.remove();
+
+                        const grtwVehicles = vehicles.filter(
+                            ({ vehicle_type }) => vehicle_type === 73
+                        );
+
+                        grtwVehicles.forEach(vehicle => {
+                            const link = createLink(
+                                `/vehicles/${vehicle.id}`,
+                                vehicle.caption
+                            );
+
+                            const item = addListGroupItem(
+                                wrongList,
+                                link,
+                                ': ➡️ ',
+                                grtwModes[grtwModeSelect.value]
+                            );
+
+                            currentWrongList.set(vehicle.id, {
+                                ...item,
+                                updateFn: () =>
+                                    editVehicle(vehicle.id, {
+                                        'vehicle[vehicle_mode]': Number(
+                                            grtwModeSelect.value
+                                        ),
+                                    }),
+                            });
+                        });
+                    },
+                    [reGetVehicles]
+                );
+
+                grtwTabPane.append(
+                    grtwForm,
+                    'Leider ist aktuell nicht feststellbar, welche Fahrzeuge neu konfiguriert werden müssen, daher werden alle Fahrzeuge konfiguriert und unter falsch gelistet.',
+                    grtwListWrapper
+                );
+                tabContent.append(grtwTabPane);
+                // endregion
+
+                // region Zugfahrzeuge
+                const { tab: towingTab, tabPane: towingTabPane } = createTab(
+                    'Zugfahrzeuge',
+                    'towing'
+                );
+                tabList.append(towingTab);
+                tabContent.append(towingTabPane);
+
+                const trailers = Object.keys(types).filter(v => types[v]?.isTrailer);
+
+                const [trailerSelect] = createSelect(
+                    '',
+                    'Anhänger auswählen',
+                    trailers.map(v => ({
+                        value: v,
+                        text: types[v].caption,
+                    }))
+                );
+
+                const { label: randomTowingLabel, checkbox: randomTowingCheckbox } =
+                    createCheckbox('Zufälliges Zugfahrzeug?', 'randomTowing');
+                randomTowingCheckbox.addEventListener('change', () => {
+                    towingSelect.disabled = randomTowingCheckbox.checked;
+                });
+
+             const [towingSelect, towingOption] = createSelect(
+                    '',
+                    'Zugfahrzeug auswählen'
+                );
+                trailerSelect.addEventListener('change', () => {
+                    towingSelect.replaceChildren(towingOption);
+                    towingOption.selected = true;
+                    if (trailerSelect.value === '-1') return;
+                    const trailer = types[trailerSelect.value];
+                    trailer?.tractiveVehicles?.forEach(v => {
+                        if (types[v]) {
+                            towingSelect.append(new Option(types[v].caption, v.toString()));
+                        }
+                    });
+                });
+
+                const [towingForm, towingListWrapper] = createTabPaneContent(
+                    'Korrektes Zugfahrzeug: %s Fahrzeuge',
+                    'Falsches Zugfahrzeug: %s Fahrzeuge',
+                    [trailerSelect, randomTowingLabel, towingSelect],
+                    (correctList, wrongList) => {
+                        if (
+                            trailerSelect.value === '-1' ||
+                            (!randomTowingCheckbox.checked && towingSelect.value === '-1')
+                        ) {
+                            return towingListWrapper.after(selectionHint);
+                        }
+                        selectionHint.remove();
+
+                        const selectedTrailers = vehicles.filter(
+                            ({ vehicle_type }) =>
+                                vehicle_type === Number(trailerSelect.value)
+                        );
+                        usedTowingVehicles.clear();
+                        selectedTrailers.forEach(vehicle => {
+                            const link = createLink(
+                                `/vehicles/${vehicle.id}`,
+                                vehicle.caption
+                            );
+                            const towingVehicle = getTowingVehicle(
+                                vehicle,
+                                Number(towingSelect.value)
+                            );
+                            const isCorrect =
+                                randomTowingCheckbox.checked ?
+                                    vehicle.tractive_random
+                                :   !vehicle.tractive_random &&
+                                    vehicle.tractive_vehicle_id === towingVehicle?.id;
+                            const targetContent =
+                                randomTowingCheckbox.checked ? '🎲' : (
+                                    createLink(
+                                        `/vehicles/${towingVehicle?.id}`,
+                                        towingVehicle?.caption
+                                    )
+                                );
+                            const currentContent =
+                                vehicle.tractive_random ? '🎲' : (
+                                    createLink(
+                                        `/vehicles/${vehicle.tractive_vehicle_id}`,
+                                        vehicles.find(
+                                            ({ id }) => id === vehicle.tractive_vehicle_id
+                                        )?.caption
+                                    )
+                                );
+
+                            const incorrectButNoTowing =
+                                !randomTowingCheckbox.checked &&
+                                !isCorrect &&
+                                !towingVehicle;
+
+                            const item = addListGroupItem(
+                                isCorrect ? correctList : wrongList,
+                                link,
+                                ': ',
+                                ...(isCorrect ? [] : [currentContent, ' ➡️ ']),
+                                incorrectButNoTowing ?
+                                    '⚠️ Kein passendes Zugfahrzeug gefunden!'
+                                :   targetContent
+                            );
+
+                            if (!isCorrect && !incorrectButNoTowing) {
+                                const data = {
+                                    'vehicle[tractive_random]': Number(
+                                        randomTowingCheckbox.checked
+                                    ),
+                                };
+                                if (towingVehicle) {
+                                    data['vehicle[tractive_vehicle_id]'] = towingVehicle.id;
+                                }
+                                currentWrongList.set(vehicle.id, {
+                                    ...item,
+                                    updateFn: () => editVehicle(vehicle.id, data),
+                                });
+                            } else if (!isCorrect && incorrectButNoTowing) {
+                                item.badge.textContent = '❌';
+                                item.badge.classList.remove('hidden');
+                                item.item.classList.add('list-group-item-danger');
+                            }
+                        });
+                    },
+                    [reGetVehicles]
+                );
+
+                const towingNotice = document.createElement('p');
+                towingNotice.textContent =
+                    'Die Zugfahrzeugerkennung arbeitet aktuell sehr primitiv und arbeitet größtenteils mit den Namen und vergleicht, ob Anhänger & Zugfahrzeug auf die gleiche (römische oder arabische) Zahl enden. Wenn nein, wird stattdessen das erste Fahrzeug des Types, welches noch nicht verwendet wurde, auf dieser Wache gewählt.';
+                if (vehicleTypesFallbackUsed && !trailers.length) {
+                    towingNotice.textContent +=
+                        ' Hinweis: api.lss-manager.de ist aktuell nicht erreichbar und es liegt noch kein lokaler Cache vor.';
+                } else if (vehicleTypesFallbackUsed) {
+                    towingNotice.textContent +=
+                        ' Hinweis: api.lss-manager.de ist aktuell nicht erreichbar – es wird der zwischengespeicherte Stand verwendet.';
+                }
+
+                towingTabPane.append(towingForm, towingNotice, towingListWrapper);
+                // endregion
+
+                // region Ausrüstung
+                const { tab: equipmentTab, tabPane: equipmentTabPane } = createTab(
+                    'Ausrüstung',
+                    'equipment'
+                );
+                tabList.append(equipmentTab);
+                tabContent.append(equipmentTabPane);
+
+                const equipmentTypes = new Map();
+                equipmentList.forEach(e => {
+                    equipmentTypes.set(e.equipment_type, {
+                        caption: e.caption,
+                        size: e.size,
+                    });
+                });
+
+                const [equipmentSelect] = createSelect(
+                    '',
+                    'Ausrüstung auswählen',
+                    Array.from(equipmentTypes, ([value, { caption }]) => ({
+                        value,
+                        text: caption,
+                    }))
+                );
+
+                const [logisticSelect, logisticOption] = createSelect(
+                    '',
+                    'Logistik-Fahrzeug auswählen'
+                );
+
+                equipmentSelect.addEventListener('change', () => {
+                    logisticSelect.replaceChildren(logisticOption);
+                    if (equipmentSelect.value === '-1') return;
+                    const size = equipmentTypes.get(equipmentSelect.value)?.size ?? 0;
+                    const possibleLogistics = Object.entries(types).filter(
+                        ([_, v]) => (v?.equipmentCapacity ?? 0) >= size
+                    );
+                    possibleLogistics.forEach(([id, vType]) =>
+                        logisticSelect.append(new Option(vType.caption, id.toString()))
+                    );
+                });
+
+                const [equipmentForm, equipmentListWrapper] = createTabPaneContent(
+                    'Korrektes Logistikfahrzeug: %s Ausrüstungen',
+                    'Falsches Logistikfahrzeug: %s Ausrüstungen',
+                    [equipmentSelect, logisticSelect],
+                    (correctList, wrongList) => {
+                        if (
+                            equipmentSelect.value === '-1' ||
+                            logisticSelect.value === '-1'
+                        ) {
+                            return equipmentListWrapper.after(selectionHint);
+                        }
+                        selectionHint.remove();
+
+                        const filteredEquipment = equipmentList.filter(
+                            e => e.equipment_type === equipmentSelect.value
+                        );
+
+                        filteredEquipment.forEach(e => {
+                            const logisticVehicle = vehicles.find(
+                                v =>
+                                    v.building_id === e.building_id &&
+                                    v.vehicle_type === Number(logisticSelect.value)
+                            );
+
+                            const isCorrect =
+                                logisticVehicle &&
+                                logisticVehicle.id === e.assigned_vehicle_id;
+
+                            const currentVehicle = vehicles.find(
+                                v => v.id === e.assigned_vehicle_id
+                            );
+                            const equipmentBuilding = buildings.find(
+                                b => b.id === e.building_id
+                            );
+
+                            const item = addListGroupItem(
+                                isCorrect ? correctList : wrongList,
+                                e.caption,
+                                ': ',
+                                ...(isCorrect ?
+                                    []
+                                :   [currentVehicle?.caption ?? '', ' ➡️ ']),
+                                ...(logisticVehicle ?
+                                    [logisticVehicle.caption]
+                                :   [
+                                        '⚠️  Kein passendes Logistik-Fahrzeug gefunden!',
+                                        ...(equipmentBuilding ?
+                                            [
+                                                createLink(
+                                                    `/buildings/${e.building_id}`,
+                                                    `(${equipmentBuilding.caption})`
+                                                ),
+                                            ]
+                                        :   []),
+                                    ])
+                            );
+
+                            if (!isCorrect && logisticVehicle) {
+                                currentWrongList.set(e.id, {
+                                    ...item,
+                                    updateFn: () => assignEquipment(e, logisticVehicle.id),
+                                });
+                            } else if (!isCorrect && !logisticVehicle) {
+                                item.badge.textContent = '❌';
+                                item.badge.classList.remove('hidden');
+                                item.item.classList.add('list-group-item-danger');
+                            }
+                        });
+                    },
+                    [reGetEquipment]
+                );
+
+                equipmentTabPane.append(
+                    equipmentForm,
+                    'Diese Funktion ist zum halbwegs funktionieren gedacht, nicht zum gut aussehen. Bitte verzeihe, wenn Dinge hässlich oder unlogisch wirken oder nicht so richtig sinnvoll funktionieren :)',
+                    equipmentListWrapper
+                );
+                // endregion
+
+                const reloadHint = document.createElement('li');
+                reloadHint.style.setProperty('padding', '10px');
+                reloadHint.textContent =
+                    'Wenn Werte offensichtlich falsch sind, kann es helfen, das Spiel einmal neu zu laden.';
+                tabList.append(reloadHint);
+                body.append(tabList, tabContent);
+            };
+
+            // create a trigger-element
+            const triggerLi = document.createElement('li');
+            const triggerA = document.createElement('a');
+            const triggerImg = document.createElement('img');
+            triggerImg.src = GM_getResourceURL('icon');
+            triggerImg.width = 24;
+            triggerImg.height = 24;
+            triggerA.href = '#';
+            triggerA.append(triggerImg, '\xa0Zentrale Einstellungen');
+            triggerLi.append(triggerA);
+
+            triggerLi.addEventListener('click', async event => {
+                event.preventDefault();
+                const { body, finish } = createModal();
+
+                await Promise.allSettled([
+                    getVehicleTypes(),
+                    getVehicles(),
+                    getBuildings(),
+                    getAllianceBuildings(),
+                    getEquipment(),
+                    getRoleFlags(),
+                ]);
+
+                await fillModal(body);
+                finish();
+            });
+
+            // insert the trigger-element to the DOM
+            /** @type {HTMLLIElement | undefined} */
+            document
+                .querySelector('#menu_profile + .dropdown-menu > li.divider')
+                ?.before(triggerLi);
+            triggerLi.classList.add('lsstb-central-settings');
+        },
+    });
+
+    // ======================================================================
     // NEUES MODUL HINZUFÜGEN – Vorlage (einfach kopieren und ausfüllen):
     //
     // register({
@@ -4163,3 +8305,5 @@
     // Für Debugging in der Konsole erreichbar
     window.LSSToolbox = { modules, running, store, startModule, stopModule, open: () => panelApi.open && panelApi.open() };
 })();
+
+
