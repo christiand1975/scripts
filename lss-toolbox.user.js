@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.8
+// @version      2.3.8.1
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium)
 // @match        https://www.leitstellenspiel.de/*
 // @run-at       document-idle
@@ -16,7 +16,7 @@
     // ======================================================================
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
-    const VERSION = '2.3.8';      // muss zur @version im Header passen
+    const VERSION = '2.3.8.1';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -3930,212 +3930,155 @@
     });
 
 
-    /* =====================================================================
- * LSS-Toolbox – Modul8: Einstellungsphase-Automat (v0.3.0-modul)
- *
- * Erneuert im Hintergrund die Einstellungsphase (Personal werben)
- * aller Gebäude. Kein eigener UserScript-Header, keine eigene IIFE –
- * wird in die Toolbox eingefügt und dort registriert.
- *
- * Voraussetzung im Toolbox-Header:
- *   // @grant GM_getValue
- *   // @grant GM_setValue
- * ===================================================================== */
+    // ======================================================================
+    // MODUL 8: Einstellungsphase-Automat
+    // Erneuert im Hintergrund die Einstellungsphase (Personal werben) aller Gebäude.
+    // Läuft nur auf der Startseite (/), damit nicht jeder Tab/iframe mitarbeitet.
+    // ======================================================================
+    register({
+        id: 'hire',
+        name: 'Einstellungsphase-Automat',
+        description: 'Erneuert automatisch die Einstellungsphase (Personal werben) aller Gebäude.',
+        where: 'Startseite',
+        defaultEnabled: true,
+        match: loc => loc.pathname === '/',
 
-const HireModule = (() => {
-  'use strict';
+        init(ctx) {
+            let alive = true;
+            ctx.onCleanup(() => { alive = false; });
 
-  const ID = 'hire';
-  const NAME = 'Einstellungsphase';
+            const DEFAULTS = {
+                days: 3,                 // 1, 2 oder 3 Tage werben
+                requestGapMs: 700,       // Pause zwischen Requests
+                runEveryH: 6,            // automatischer Durchlauf höchstens alle X Stunden
+                dryRun: false,           // true = nur prüfen, nichts auslösen
+                skipTypes: [4, 5, 7, 13, 14, 16], // Krankenhaus, Landeplätze, Leitstelle, Bereitstellungsraum, Zelle
+            };
+            const HOUR = 3600 * 1000;
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
+            const log = (...a) => console.log('[Toolbox/Einstellungsphase]', ...a);
 
-  // ---------- Standard-Einstellungen (in der Toolbox änderbar) ----------
-  const DEFAULTS = {
-    enabled: true,          // Automatischer Durchlauf an/aus
-    days: 3,                // 1, 2 oder 3 Tage werben
-    requestGapMs: 700,      // Pause zwischen Requests (Server schonen)
-    runEveryH: 6,           // Automatischer Durchlauf höchstens alle X Stunden
-    dryRun: false,          // true = nur prüfen, nichts auslösen
-    skipTypes: [4, 5, 7, 13, 14, 16], // Krankenhaus, Landeplätze, Leitstelle, Bereitstellungsraum, Zelle
-  };
+            const getCfg = () => Object.assign({}, DEFAULTS, ctx.get('cfg', {}));
+            const setCfg = c => ctx.set('cfg', c);
 
-  const HOUR = 3600 * 1000;
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const log = (...a) => console.log('[Toolbox/Einstellungsphase]', ...a);
+            async function getText(url) {
+                const res = await fetch(url, { credentials: 'same-origin' });
+                return { ok: res.ok, status: res.status, text: await res.text() };
+            }
 
-  // ---------- Speicher (Präfix, damit nichts mit anderen Modulen kollidiert) ----------
-  const K = (k) => `${ID}_${k}`;
-  const store = {
-    get: (k, d) => GM_getValue(K(k), d),
-    set: (k, v) => GM_setValue(K(k), v),
-  };
-  const getCfg = () => ({ ...DEFAULTS, ...store.get('cfg', {}) });
-  const setCfg = (c) => store.set('cfg', c);
-  const getState = () => store.get('state', {});
-  const setState = (s) => store.set('state', s);
+            async function processBuilding(b, force, state, cfg) {
+                if (!force && state[b.id] && state[b.id] > Date.now()) return 'übersprungen (noch nicht fällig)';
 
-  // ---------- HTTP ----------
-  async function getText(url) {
-    const res = await fetch(url, { credentials: 'same-origin' });
-    return { ok: res.ok, status: res.status, text: await res.text() };
-  }
+                const page = await getText('/buildings/' + b.id + '/hire');
+                if (!page.ok) { state[b.id] = Date.now() + 7 * 24 * HOUR; return 'keine Werbe-Seite (' + page.status + ')'; }
 
-  // ---------- Ein Gebäude abarbeiten ----------
-  async function processBuilding(b, force, state, cfg) {
-    if (!force && state[b.id] && state[b.id] > Date.now()) return 'übersprungen (noch nicht fällig)';
+                const run = page.text.match(/läuft noch\s+(\d+)\s+Tag/);
+                if (run) {
+                    const days = parseInt(run[1], 10);
+                    state[b.id] = Date.now() + Math.max(12 * HOUR, (days - 1) * 24 * HOUR);
+                    return 'läuft noch ' + days + ' Tag(e)';
+                }
 
-    const page = await getText(`/buildings/${b.id}/hire`);
-    if (!page.ok) {
-      state[b.id] = Date.now() + 7 * 24 * HOUR;
-      return `keine Werbe-Seite (${page.status})`;
-    }
+                const startUrl = '/buildings/' + b.id + '/hire_do/' + cfg.days;
+                if (!page.text.includes(startUrl)) { state[b.id] = Date.now() + 24 * HOUR; return 'kein Start-Link gefunden'; }
+                if (cfg.dryRun) return 'würde ' + startUrl + ' auslösen';
 
-    // Phase läuft noch?
-    const run = page.text.match(/läuft noch\s+(\d+)\s+Tag/);
-    if (run) {
-      const days = parseInt(run[1], 10);
-      state[b.id] = Date.now() + Math.max(12 * HOUR, (days - 1) * 24 * HOUR);
-      return `läuft noch ${days} Tag(e)`;
-    }
+                await getText(startUrl);
+                await sleep(300);
 
-    // Start-Link vorhanden?
-    const startUrl = `/buildings/${b.id}/hire_do/${cfg.days}`;
-    if (!page.text.includes(startUrl)) {
-      state[b.id] = Date.now() + 24 * HOUR;
-      return 'kein Start-Link gefunden';
-    }
+                const check = await getText('/buildings/' + b.id + '/hire');
+                if (/läuft noch/.test(check.text)) {
+                    state[b.id] = Date.now() + Math.max(12 * HOUR, (cfg.days - 1) * 24 * HOUR);
+                    return 'NEU GESTARTET (' + cfg.days + ' Tage)';
+                }
+                return 'Start ausgelöst, aber nicht bestätigt!';
+            }
 
-    if (cfg.dryRun) return `würde ${startUrl} auslösen`;
+            let running = false;
+            let onStatus = () => {};
 
-    await getText(startUrl);
-    await sleep(300);
+            async function runAll(force) {
+                if (running || !alive) return;
+                if (Date.now() - ctx.get('lock', 0) < 15 * 60 * 1000) return;   // anderer Tab arbeitet gerade
+                running = true;
+                ctx.set('lock', Date.now());
+                const cfg = getCfg();
+                try {
+                    onStatus('Lade Gebäudeliste …');
+                    const res = await fetch('/api/buildings', { credentials: 'same-origin' });
+                    const buildings = (await res.json()).filter(b => !cfg.skipTypes.includes(b.building_type));
+                    const state = ctx.get('state', {});
+                    let started = 0, active = 0, other = 0;
 
-    // Kontrolle
-    const check = await getText(`/buildings/${b.id}/hire`);
-    if (/läuft noch/.test(check.text)) {
-      state[b.id] = Date.now() + Math.max(12 * HOUR, (cfg.days - 1) * 24 * HOUR);
-      return `NEU GESTARTET (${cfg.days} Tage)`;
-    }
-    return 'Start ausgelöst, aber nicht bestätigt!';
-  }
+                    for (let i = 0; i < buildings.length && alive; i++) {
+                        const b = buildings[i];
+                        onStatus('Prüfe ' + (i + 1) + '/' + buildings.length + ': ' + b.caption);
+                        let result;
+                        try { result = await processBuilding(b, force, state, cfg); }
+                        catch (e) { result = 'Fehler: ' + e.message; }
+                        if (result.startsWith('NEU')) started++;
+                        else if (result.startsWith('läuft')) active++;
+                        else other++;
+                        if (!result.startsWith('übersprungen')) {
+                            log(b.caption, '→', result);
+                            ctx.set('state', state);
+                            ctx.set('lock', Date.now());
+                            await sleep(cfg.requestGapMs);
+                        }
+                    }
+                    ctx.set('state', state);
+                    ctx.set('last_run', Date.now());
+                    onStatus('Fertig: ' + started + ' neu gestartet, ' + active + ' laufen, ' + other + ' sonstige');
+                    log('Fertig', { started, active, other });
+                } catch (e) {
+                    onStatus('Fehler: ' + e.message);
+                    log(e);
+                } finally {
+                    ctx.set('lock', 0);
+                    running = false;
+                }
+            }
 
-  // ---------- Gesamtdurchlauf ----------
-  let running = false;
-  let onStatus = () => {};
+            const isDue = () => Date.now() - ctx.get('last_run', 0) > getCfg().runEveryH * HOUR;
 
-  async function runAll(force = false) {
-    if (running) return;
-    const lock = store.get('lock', 0);
-    if (Date.now() - lock < 15 * 60 * 1000) return; // anderer Tab arbeitet gerade
-    running = true;
-    store.set('lock', Date.now());
+            // ── kleines Einstellungs-Panel (Schaltfläche unten links auf der Startseite) ──
+            const box = document.createElement('div');
+            box.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:9999;font:12px "Segoe UI",sans-serif;color:#e8eaf6';
+            const cfg0 = getCfg();
+            box.innerHTML =
+                '<button type="button" class="btn btn-xs btn-default" id="tb-hire-toggle">👥 Einstellungsphase</button>' +
+                '<div id="tb-hire-panel" style="display:none;margin-top:4px;background:#1a1a2e;border:1px solid #2d2d5e;border-radius:8px;padding:8px 10px">' +
+                '<label>Tage werben: <select data-k="days">' +
+                [1, 2, 3].map(d => '<option value="' + d + '"' + (cfg0.days === d ? ' selected' : '') + '>' + d + '</option>').join('') +
+                '</select></label><br>' +
+                '<label>Intervall (Std.): <input type="number" min="1" max="48" data-k="runEveryH" value="' + cfg0.runEveryH + '" style="width:50px"></label><br>' +
+                '<label>Pause (ms): <input type="number" min="300" step="100" data-k="requestGapMs" value="' + cfg0.requestGapMs + '" style="width:70px"></label><br>' +
+                '<label><input type="checkbox" data-k="dryRun"' + (cfg0.dryRun ? ' checked' : '') + '> Testlauf (nichts auslösen)</label><br>' +
+                '<button type="button" class="btn btn-xs btn-default" id="tb-hire-run">Jetzt alle prüfen</button>' +
+                '<div id="tb-hire-status" style="margin-top:4px;font-size:11px;opacity:.8">bereit</div></div>';
+            document.body.appendChild(box);
+            ctx.onCleanup(() => box.remove());
 
-    const cfg = getCfg();
-    try {
-      onStatus('Lade Gebäudeliste …');
-      const res = await fetch('/api/buildings', { credentials: 'same-origin' });
-      const buildings = (await res.json()).filter((b) => !cfg.skipTypes.includes(b.building_type));
-      const state = getState();
-      let started = 0, active = 0, other = 0;
+            const panel = box.querySelector('#tb-hire-panel');
+            const statusEl = box.querySelector('#tb-hire-status');
+            onStatus = t => { statusEl.textContent = t; };
+            box.querySelector('#tb-hire-toggle').addEventListener('click', () => {
+                panel.style.display = panel.style.display === 'none' ? '' : 'none';
+            });
+            panel.addEventListener('change', e => {
+                const k = e.target.dataset && e.target.dataset.k;
+                if (!k) return;
+                const c = getCfg();
+                c[k] = e.target.type === 'checkbox' ? e.target.checked : Number(e.target.value);
+                setCfg(c);
+            });
+            box.querySelector('#tb-hire-run').addEventListener('click', () => runAll(true));
 
-      for (let i = 0; i < buildings.length; i++) {
-        const b = buildings[i];
-        onStatus(`Prüfe ${i + 1}/${buildings.length}: ${b.caption}`);
-        let result;
-        try {
-          result = await processBuilding(b, force, state, cfg);
-        } catch (e) {
-          result = 'Fehler: ' + e.message;
-        }
-        if (result.startsWith('NEU')) started++;
-        else if (result.startsWith('läuft')) active++;
-        else other++;
-        if (!result.startsWith('übersprungen')) {
-          log(b.caption, '→', result);
-          setState(state);
-          store.set('lock', Date.now());
-          await sleep(cfg.requestGapMs);
-        }
-      }
-
-      setState(state);
-      store.set('last_run', Date.now());
-      const msg = `Fertig: ${started} neu gestartet, ${active} laufen, ${other} sonstige`;
-      onStatus(msg);
-      log('Fertig', { started, active, other });
-    } catch (e) {
-      onStatus('Fehler: ' + e.message);
-      log(e);
-    } finally {
-      store.set('lock', 0);
-      running = false;
-    }
-  }
-
-  const isDue = () => Date.now() - store.get('last_run', 0) > getCfg().runEveryH * HOUR;
-
-  // ---------- Einstellungs-Panel (für das Toolbox-Menü) ----------
-  // Liefert ein DOM-Element, das die Toolbox in ihren Einstellungsdialog hängen kann.
-  function buildPanel() {
-    const cfg = getCfg();
-    const wrap = document.createElement('div');
-    wrap.className = 'tb-hire-panel';
-    wrap.innerHTML = `
-      <label><input type="checkbox" data-k="enabled" ${cfg.enabled ? 'checked' : ''}> Automatisch erneuern</label><br>
-      <label>Tage werben:
-        <select data-k="days">
-          ${[1, 2, 3].map((d) => `<option value="${d}" ${cfg.days === d ? 'selected' : ''}>${d}</option>`).join('')}
-        </select>
-      </label><br>
-      <label>Intervall (Std.): <input type="number" min="1" max="48" data-k="runEveryH" value="${cfg.runEveryH}" style="width:50px"></label><br>
-      <label>Pause zw. Requests (ms): <input type="number" min="300" step="100" data-k="requestGapMs" value="${cfg.requestGapMs}" style="width:70px"></label><br>
-      <label><input type="checkbox" data-k="dryRun" ${cfg.dryRun ? 'checked' : ''}> Testlauf (nichts auslösen)</label><br>
-      <button type="button" class="btn btn-xs btn-default" data-act="run">Jetzt alle prüfen</button>
-      <div class="tb-hire-status" style="margin-top:4px;font-size:11px;opacity:.8">bereit</div>
-    `;
-    const statusEl = wrap.querySelector('.tb-hire-status');
-    onStatus = (t) => { statusEl.textContent = t; };
-
-    wrap.addEventListener('change', (e) => {
-      const k = e.target.dataset.k;
-      if (!k) return;
-      const c = getCfg();
-      c[k] = e.target.type === 'checkbox' ? e.target.checked
-           : e.target.type === 'number' || k === 'days' ? Number(e.target.value)
-           : e.target.value;
-      setCfg(c);
+            // ── automatischer Durchlauf ──
+            setTimeout(() => { if (alive && isDue()) runAll(false); }, 8000);
+            ctx.interval(() => { if (isDue()) runAll(false); }, 30 * 60 * 1000);
+        },
     });
-    wrap.querySelector('[data-act="run"]').addEventListener('click', () => runAll(true));
-    return wrap;
-  }
-
-  // ---------- Modul-Schnittstelle ----------
-  let timers = [];
-
-  function init() {
-    if (!getCfg().enabled) return;
-    timers.push(setTimeout(() => { if (getCfg().enabled && isDue()) runAll(false); }, 8000));
-    timers.push(setInterval(() => { if (getCfg().enabled && isDue()) runAll(false); }, 30 * 60 * 1000));
-  }
-
-  function destroy() {
-    timers.forEach((t) => { clearTimeout(t); clearInterval(t); });
-    timers = [];
-  }
-
-  return { id: ID, name: NAME, init, destroy, buildPanel, runNow: () => runAll(true) };
-})();
-
-/* ---------------------------------------------------------------------
- * Registrierung – an das Modulsystem der Toolbox anpassen, z. B.:
- *
- *   modules.push(HireModule);            // wenn die Toolbox ein Modul-Array hat
- *   // oder
- *   Toolbox.register(HireModule);
- *
- * Aufruf nach dem Laden:   HireModule.init();
- * Im Einstellungsdialog:   container.appendChild(HireModule.buildPanel());
- * --------------------------------------------------------------------- */
-
     // ======================================================================
     // NEUES MODUL HINZUFÜGEN – Vorlage (einfach kopieren und ausfüllen):
     //
