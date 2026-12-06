@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.9.0
+// @version      2.3.10.0
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen)
 // @match        https://www.leitstellenspiel.de/*
 // @run-at       document-idle
@@ -17,7 +17,7 @@
     // ======================================================================
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
-    const VERSION = '2.3.9.0';      // muss zur @version im Header passen
+    const VERSION = '2.3.10.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -6603,1624 +6603,811 @@
     });
 
     // ======================================================================
-    // MODUL 12: Zentrale Einstellungen (Jan / jxn_30, v2026.08.18)
-    // GM-Speicher und Icon-Ressource werden durch Toolbox-Funktionen ersetzt.
+    // MODUL 12: Zentrale Einstellungen (Neuschrieb, Idee: Jan / jxn_30)
+    // - Alle Daten laden einzeln; Ladefehler werden im Fenster angezeigt
+    //   (nicht mehr verschluckt).
+    // - Fahrzeuge werden je Wache geladen, und zwar nur in den Wachen, in denen der
+    //   gew\u00e4hlte Typ stehen kann (bei sehr vielen Fahrzeugen ist die Gesamtliste unbrauchbar).
+    // - Eigene Tabs, eigenes Overlay: keine Abh\u00e4ngigkeit von Bootstrap-JS.
     // ======================================================================
     register({
         id: 'zentrale-einstellungen',
         name: 'Zentrale Einstellungen',
         description: 'Zentrale Verwaltung von Zellen-/Bettenfreigaben, Transporten, Zugfahrzeugen und Ausstattung.',
-        where: 'Spielstartseite (Profilmenü)',
+        where: 'Spielstartseite (Profilmen\u00fc)',
         match: loc => loc.pathname === '/' || loc.pathname === '',
+
         init(ctx) {
-            const GM_getValue = (key, def) => ctx.get(key, def);
-            const GM_setValue = (key, value) => ctx.set(key, value);
-            const GM_addStyle = css => ctx.addStyle(css);
-            const GM_getResourceURL = () => 'https://www.leitstellenspiel.de/favicon.ico';
-            ctx.onCleanup(() => {
-                document.getElementById('jxn-centralSettings-modal')?.remove();
-                document.querySelector('#menu_profile + .dropdown-menu > li.lsstb-central-settings')?.remove();
-                triggerLi?.remove();
-            });
-            /* global I18n, user_id, $ */
+            const MODAL_ID = 'lsstb-cs-modal';
+            const LANG = 'de_DE';                    // Sprache der LSSM-Typliste
+            const HINT = 'Bitte w\u00e4hle in allen Auswahlfeldern eine Option aus.';
+            const NOTE_ALL = 'Leider ist aktuell nicht feststellbar, welche Fahrzeuge neu konfiguriert werden m\u00fcssen, ' +
+                'daher werden alle Fahrzeuge konfiguriert und unter falsch gelistet.';
 
-            const modalId = 'jxn-centralSettings-modal';
-
-            /**
-             * @typedef {Object} VehicleType
-             * @property {string} caption
-             * @property {true} [isTrailer]
-             * @property {number[]} [tractiveVehicles]
-             * @property {number} [equipmentCapacity]
-             */
-
-            /** @type {Record<number, VehicleType> | undefined} */
-            let vehicleTypes;
-            let vehicleTypesFallbackUsed = false;
-
-            const getVehicleTypesCacheKey = () =>
-                `vehicleTypesCache_${I18n?.locale ?? 'de'}`;
-
-            const getVehicleTypes = async () => {
-                if (vehicleTypes) return vehicleTypes;
-
-                const cacheKey = getVehicleTypesCacheKey();
-                const cachedRaw = GM_getValue(cacheKey, null);
-
-                try {
-                    const res = await fetch(
-                        `https://api.lss-manager.de/${I18n.locale}/vehicles`
-                    );
-                    if (!res.ok) {
-                        throw new Error(`HTTP ${res.status}`);
-                    }
-                    const vehicles = await res.json();
-                    vehicleTypes = vehicles;
-                    vehicleTypesFallbackUsed = false;
-                    GM_setValue(cacheKey, JSON.stringify(vehicles));
-                    return vehicleTypes;
-                } catch (err) {
-                    console.warn(
-                        '[Central Settings] LSSM vehicle types API unavailable, trying local cache:',
-                        err
-                    );
-                    vehicleTypesFallbackUsed = true;
-                    if (cachedRaw) {
-                        try {
-                            vehicleTypes =
-                                typeof cachedRaw === 'string' ?
-                                    JSON.parse(cachedRaw)
-                                :   cachedRaw;
-                            return vehicleTypes;
-                        } catch (parseErr) {
-                            console.warn(
-                                '[Central Settings] Cached vehicle types invalid:',
-                                parseErr
-                            );
-                        }
-                    }
-                    vehicleTypes = {};
-                    return vehicleTypes;
-                }
+            // ---------- Helfer ----------
+            const h = (tag, props = {}, ...kids) => {
+                const el = document.createElement(tag);
+                Object.entries(props).forEach(([k, v]) => {
+                    if (v === null || v === undefined || v === false) return;
+                    if (k === 'class') el.className = v;
+                    else if (k === 'style') el.style.cssText = v;
+                    else el.setAttribute(k, v);
+                });
+                el.append(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
+                return el;
             };
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
+            const pct = v => v.toLocaleString('de', { style: 'percent' });
+            const link = (href, text) => h('a', { href, class: 'lightbox-open' }, text);
+            const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content || '';
 
-            /**
-             * @typedef {Object} Vehicle
-             * @property {number} id
-             * @property {number} vehicle_type
-             * @property {number} building_id
-             * @property {string} caption
-             * @property {boolean} tractive_random
-             * @property {number} tractive_vehicle_id
-             */
-
-            /**
-             * @typedef {Object} Building
-             * @property {number} id
-             * @property {number} building_type
-             * @property {boolean} [is_alliance_shared]
-             * @property {number} [alliance_share_credits_percentage]
-             */
-
-            /**
-             * @typedef {Object} APICache
-             * @property {Vehicle[]} [vehicles]
-             * @property {Building[]} [buildings]
-             * @property {Building[]} [allianceBuildings]
-             * @property {any[]} [equipment]
-             */
-
-            /** @type {APICache} */
+            // ---------- Daten ----------
             const cache = {};
-
-            const getVehicles = () =>
-                cache.vehicles ??
-                fetch('/api/vehicles')
-                    .then(res => {
-                        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                        return res.json();
-                    })
-                    .then(
-                        v =>
-                            (cache.vehicles = v.toSorted((a, b) =>
-                                a.caption.localeCompare(b.caption)
-                            ))
-                    );
-            const reGetVehicles = () => {
-                delete cache.vehicles;
-                return getVehicles();
+            const errors = {};
+            let statusEl = null;   // Statuszeile im Ladefenster
+            const list = key => cache[key] ?? [];
+            const LABELS = {
+                vehicles: 'Fahrzeuge', vehiclesPartial: 'Fahrzeuge (teilweise)', buildings: 'Geb\u00e4ude', allianceBuildings: 'Verbandsgeb\u00e4ude',
+                equipment: 'Ausr\u00fcstung', types: 'Fahrzeugtypen (api.lss-manager.de)', roles: 'Verbandsrechte',
             };
+            const byCaption = (a, b) => String(a.caption || '').localeCompare(String(b.caption || ''), 'de');
 
-            const getBuildings = () =>
-                cache.buildings ??
-                fetch('/api/buildings')
-                    .then(res => {
-                        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                        return res.json();
-                    })
-                    .then(
-                        b =>
-                            (cache.buildings = b.toSorted((a, b) =>
-                                a.caption.localeCompare(b.caption)
-                            ))
-                    );
-            const reGetBuildings = () => {
-                delete cache.buildings;
-                return getBuildings();
-            };
-
-            const getAllianceBuildings = () =>
-                cache.allianceBuildings ??
-                fetch('/api/alliance_buildings')
-                    .then(res => {
-                        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                        return res.json();
-                    })
-                    .then(
-                        b =>
-                            (cache.allianceBuildings = b.toSorted((a, b) =>
-                                a.caption.localeCompare(b.caption)
-                            ))
-                    );
-            const reGetAllianceBuildings = () => {
-                delete cache.allianceBuildings;
-                return getAllianceBuildings();
-            };
-
-            const getEquipment = () =>
-                cache.equipment ??
-                fetch('/api/equipments')
-                    .then(res => {
-                        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                        return res.json();
-                    })
-                    .then(
-                        v =>
-                            (cache.equipment = v.toSorted((a, b) =>
-                                a.caption.localeCompare(b.caption)
-                            ))
-                    );
-            const reGetEquipment = () => {
-                delete cache.equipment;
-                return getEquipment();
-            };
-
-            let roleFlags;
-            const getRoleFlags = () =>
-                roleFlags ??
-                fetch('/api/allianceinfo')
-                    .then(res => (res.ok ? res.json() : Promise.reject()))
-                    .then(
-                        allianceInfo =>
-                            (roleFlags =
-                                allianceInfo?.users?.find(({ id }) => id === user_id)
-                                    ?.role_flags ?? {})
-                    )
-                    .catch(() => (roleFlags = {}));
-
-            const hasFinanceRights = () =>
-                roleFlags?.owner ||
-                roleFlags?.admin ||
-                roleFlags?.coadmin ||
-                roleFlags?.finance;
-
-            GM_addStyle(`
-            #${modalId} {
-                z-index: 3000;
-            }
-
-            #${modalId} .modal-dialog {
-                min-width: min(1250px, 90%);
-                max-width: min(1250px, 90%);
-            }
-
-            #${modalId} .modal-body {
-                overflow: auto;
-                box-sizing: content-box;
-                max-height: calc(100vh - 2 * 30px - 2 * 15px);
-            }
-
-            #${modalId} .close {
-                position: sticky;
-                top: 0;
-                right: 0;
-                z-index: 2;
-            }
-
-            #${modalId}:has(.list-group-item .progress-bar.active) .close {
-                display: none;
-            }
-
-            body.dark #${modalId} .list-group-item {
-                background-image: linear-gradient(to bottom, #505050 0, #000 100%);
-                border-color: black;
-                color: white;
-            }
-
-            body.dark #${modalId} .list-group-item.list-group-item-danger {
-                background-image: unset;
-                background-color: rgb(67, 26, 26);
-            }
-            `);
-
-            const createListGroupWrapper = () => {
-                const listWrapper = document.createElement('div');
-                listWrapper.classList.add('flex-row');
-                listWrapper.style.setProperty('column-gap', '1em');
-                return listWrapper;
-            };
-
-            const currentWrongList = new Map();
-
-            const createListGroup = () => {
-                const listGroup = document.createElement('ul');
-                listGroup.classList.add('list-group', 'flex-grow-1');
-                return listGroup;
-            };
-
-            const addListGroupItem = (listGroup, ...content) => {
-                const item = document.createElement('li');
-                item.classList.add('list-group-item');
-                const badge = document.createElement('span');
-                badge.classList.add('badge', 'hidden');
-                item.append(badge);
-                item.append(...content);
-                listGroup.append(item);
-
-                return { item, badge };
-            };
-
-            const createListGroupSummary = (listGroup, title) => {
-                const summary = document.createElement('li');
-                summary.classList.add('list-group-item');
-                summary.textContent = title.replace(
-                    '%s',
-                    listGroup.children.length.toLocaleString()
-                );
-                listGroup.prepend(summary);
-                return summary;
-            };
-
-            const usedTowingVehicles = new Set();
-
-            const getTowingVehicle = (trailer, towingType) => {
-                const romanNum = trailer.caption.match(/[^IVXLCDM][IVXLCDM]+$/)?.[0] ?? '';
-                const arabicNum = trailer.caption.match(/\D\d+$/)?.[0] ?? '';
-                const fitsFormal = v =>
-                    !usedTowingVehicles.has(v.id) &&
-                    v.vehicle_type === towingType &&
-                    v.building_id === trailer.building_id;
-                const vehicle =
-                    (cache.vehicles ?? []).find(
-                        v =>
-                            fitsFormal(v) &&
-                            (romanNum ? v.caption.endsWith(romanNum) : true) &&
-                            (arabicNum ? v.caption.endsWith(arabicNum) : true)
-                    ) ?? (cache.vehicles ?? []).find(fitsFormal);
-                if (vehicle) usedTowingVehicles.add(vehicle.id);
-                return vehicle;
-            };
-
-            const createLink = (href, text) => {
-                const link = document.createElement('a');
-                link.classList.add('lightbox-open');
-                link.href = href;
-                link.textContent = text;
-                return link;
-            };
-
-            const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-
-            const doTimedRequest = (request, delay = 350) =>
-                Promise.all([
-                    ...(Array.isArray(request) ? request : [request]),
-                    sleep(delay),
-                ]).then(([res]) => res);
-
-            const fetchWithRetry = async (url, options = {}, retries = 3) => {
-                for (let attempt = 0; attempt <= retries; attempt++) {
-                    const res = await doTimedRequest(fetch(url, options));
-                    if (res.status === 429 && attempt < retries) {
-                        await sleep(1500 * (attempt + 1));
+            async function fetchJson(url, tries = 4) {
+                for (let i = 0; ; i++) {
+                    const res = await fetch(url, { credentials: 'same-origin' });
+                    if ((res.status === 503 || res.status === 429) && i < tries - 1) {
+                        await sleep(1500 * (i + 1));
                         continue;
                     }
-                    if (!res.ok) {
-                        throw new Error(`HTTP ${res.status} bei ${url}`);
+                    if (!res.ok) throw new Error(`HTTP ${res.status} bei ${url}`);
+                    return res.json();
+                }
+            }
+
+            async function fetchArray(url, tries) {
+                const data = await fetchJson(url, tries);
+                if (!Array.isArray(data)) throw new Error('Unerwartetes Format bei ' + url);
+                return data;
+            }
+
+            // ---------- Fahrzeuge: nur Wachen laden, in denen der gesuchte Typ stehen kann ----------
+            const vehCache = new Map();      // building_id -> [Fahrzeug]
+            const vehInflight = new Map();   // building_id -> Promise (gegen Doppelabfragen)
+            const cachedVehicles = () => [...vehCache.values()].flat();
+            const forgetVehicles = bids => { if (bids) [...bids].forEach(id => vehCache.delete(id)); else vehCache.clear(); };
+
+            function buildingVehicles(b) {
+                if (vehCache.has(b.id)) return Promise.resolve();
+                if (!vehInflight.has(b.id)) {
+                    vehInflight.set(b.id, fetchArray(`/api/buildings/${b.id}/vehicles`, 2)
+                        .then(arr => { vehCache.set(b.id, arr.map(normVehicle)); })
+                        .finally(() => vehInflight.delete(b.id)));
+                }
+                return vehInflight.get(b.id);
+            }
+
+            // L\u00e4dt die Fahrzeuge aller Wachen, in denen einer der Typen vorkommen kann (laut LSSM-Typliste).
+            async function ensureVehicles(typeIds) {
+                const types = cache.types || {};
+                const btypes = new Set();
+                let unknown = false;
+                typeIds.forEach(id => {
+                    const pb = types[id]?.possibleBuildings;
+                    if (Array.isArray(pb) && pb.length) pb.forEach(t => btypes.add(Number(t)));
+                    else unknown = true;
+                });
+                const todo = list('buildings').filter(b => (unknown || btypes.has(Number(b.building_type))) && !vehCache.has(b.id));
+                let idx = 0, done = 0, failed = 0;
+                const worker = async () => {
+                    while (idx < todo.length) {
+                        const b = todo[idx++];
+                        try { await buildingVehicles(b); }
+                        catch (e) { failed++; console.warn('[Zentrale Einstellungen] Wache', b.id, e.message); }
+                        done++;
+                        if (statusEl) statusEl.textContent = `Lade Fahrzeuge \u2026 Wache ${done}/${todo.length}`;
                     }
-                    return res;
-                }
-            };
-
-            const modifyForm = async (url, modifier) => {
-                const html = await fetchWithRetry(url).then(res => res.text());
-                const doc = new DOMParser().parseFromString(html, 'text/html');
-                const form = doc.querySelector('form');
-                if (!form) {
-                    throw new Error(`Kein Formular gefunden unter ${url}`);
-                }
-                const formData = new FormData(form);
-                modifier(formData);
-                return fetchWithRetry(form.action, {
-                    method: form.method || 'POST',
-                    body: formData,
-                });
-            };
-
-            const editVehicle = async (id, data) =>
-                modifyForm(`/vehicles/${id}/edit`, formData => {
-                    Object.entries(data).forEach(([key, value]) =>
-                        formData.set(key, value.toString())
-                    );
-                });
-
-            const assignEquipment = (equipment, vehicleId) =>
-                fetch(`/equipment_assign_to/${equipment.building_id}/${equipment.id}`, {
-                    credentials: 'include',
-                    method: 'POST',
-                    mode: 'cors',
-                    headers: {
-                        'Content-Type': 'application/x-www-form-urlencoded',
-                    },
-                    body: new URLSearchParams({
-                        utf8: '✓',
-                        authenticity_token: document.querySelector(
-                            'meta[name="csrf-token"]'
-                        ).content,
-                        assigned_vehicle_id: vehicleId.toString(),
-                    }).toString(),
-                });
-
-            const editBuilding = async (id, { toggleShare, tax }) => {
-                const requests = [];
-                if (toggleShare) {
-                    requests.push(
-                        fetch(`/buildings/${id}/alliance`, {
-                            credentials: 'include',
-                            method: 'GET',
-                            mode: 'cors',
-                        })
-                    );
-                }
-
-                requests.push(
-                    fetch(`/buildings/${id}/alliance_costs/${tax / 10}`, {
-                        credentials: 'include',
-                        method: 'GET',
-                        mode: 'cors',
-                    })
-                );
-
-                return doTimedRequest(requests);
-            };
-
-            /**
-             * @param {string} title
-             * @param {string|number} id
-             */
-            const createTab = (title, id) => {
-                const tab = document.createElement('li');
-                tab.setAttribute('role', 'presentation');
-                const tabA = document.createElement('a');
-                tabA.setAttribute('role', 'tab');
-                tabA.setAttribute('data-toggle', 'tab');
-                tabA.textContent = title;
-                tab.appendChild(tabA);
-
-                const tabPane = document.createElement('div');
-                tabPane.classList.add('tab-pane');
-                tabPane.setAttribute('role', 'tabpanel');
-                tabPane.id = `${modalId}-tab-${id}`;
-                tabA.href = `#${tabPane.id}`;
-                tabA.setAttribute('aria-controls', tabPane.id);
-
-                $(tabA).on('shown.bs.tab', () =>
-                    tabPane
-                        .querySelector('.form-control-static')
-                        ?.dispatchEvent(new Event('change'))
-                );
-
-                return { tab, tabPane };
-            };
-
-            const createModal = () => {
-                const modal = document.createElement('div');
-                modal.classList.add('modal', 'fade');
-                modal.id = modalId;
-
-                const dialog = document.createElement('div');
-                dialog.classList.add('modal-dialog');
-
-                const content = document.createElement('div');
-                content.classList.add('modal-content');
-
-                const body = document.createElement('div');
-                body.classList.add('modal-body');
-
-                const close = document.createElement('span');
-                close.classList.add('close');
-                close.textContent = '×';
-
-                const closeModal = () => {
-                    modal.classList.remove('in');
-                    modal.style.setProperty('display', 'none');
-                    modal.remove();
                 };
-
-                close.addEventListener('click', event => {
-                    event.preventDefault();
-                    closeModal();
-                });
-                content.append(body);
-                dialog.append(content);
-                modal.append(dialog);
-                document.body.append(modal);
-
-                body.append(close);
-
-                modal.classList.add('in');
-                modal.style.setProperty('display', 'block');
-
-                const loadingSpan = document.createElement('span');
-                loadingSpan.textContent = 'Loading...';
-                body.append(loadingSpan);
-
-                return { body, finish: () => loadingSpan.remove() };
-            };
-
-            const percent = value => value.toLocaleString('de', { style: 'percent' });
-
-            const createCheckbox = (text, id) => {
-                const label = document.createElement('label');
-                label.classList.add('flex-grow-1', 'form-check-label', 'text-right');
-                label.style.setProperty('flex-basis', '0');
-                label.textContent = `\xa0${text}`;
-                const checkbox = document.createElement('input');
-                checkbox.type = 'checkbox';
-                checkbox.checked = GM_getValue(id, false);
-                checkbox.addEventListener('change', () =>
-                    GM_setValue(id, checkbox.checked)
-                );
-                checkbox.classList.add('form-check-input');
-                label.prepend(checkbox);
-                return { label, checkbox };
-            };
-
-            const createSelect = (id, title, options = []) => {
-                const select = document.createElement('select');
-                select.classList.add('flex-grow-1', 'form-control');
-                select.style.setProperty('flex-basis', '0');
-                const savedValue = id ? GM_getValue(id, '-1') : '-1';
-                const firstTime = savedValue === '-1';
-                const titleOption = new Option(title, '-1', firstTime, firstTime);
-                titleOption.disabled = true;
-                select.append(titleOption);
-                options.forEach(option =>
-                    select.append(
-                        typeof option === 'object' ?
-                            new Option(
-                                option.text,
-                                option.value,
-                                savedValue === option.value,
-                                savedValue === option.value
-                            )
-                        :   new Option(
-                                option,
-                                option,
-                                savedValue === option.toString(),
-                                savedValue === option.toString()
-                            )
-                    )
-                );
-                select.addEventListener('change', () => GM_setValue(id, select.value));
-                return [select, titleOption];
-            };
-
-            const createTaxGroup = id => {
-                const taxGroup = document.createElement('div');
-                taxGroup.classList.add('btn-group');
-                const stored = GM_getValue(id, 0);
-                taxGroup.dataset.value = stored.toString();
-                for (let i = 0; i <= 50; i += 10) {
-                    const btn = document.createElement('button');
-                    btn.classList.add('btn', 'btn-xs');
-                    btn.dataset.tax = i.toString();
-                    if (i === stored) btn.classList.add('btn-success');
-                    else btn.classList.add('btn-default');
-                    btn.textContent = i ? percent(i / 100) : 'Kostenlos';
-                    taxGroup.append(btn);
-                }
-
-                taxGroup.addEventListener('click', event => {
-                    event.preventDefault();
-                    const newBtn = event.target.closest('.btn');
-                    if (event.target.closest('.btn.btn-success') || !newBtn) return;
-                    taxGroup
-                        .querySelector('.btn-success')
-                        ?.classList.replace('btn-success', 'btn-default');
-                    newBtn?.classList.replace('btn-default', 'btn-success');
-                    taxGroup.dataset.value = newBtn?.dataset?.tax ?? '0';
-                    GM_setValue(id, parseInt(taxGroup.dataset.value));
-                    taxGroup
-                        .closest('.form-control-static')
-                        ?.dispatchEvent(new Event('change'));
-                });
-
-                return taxGroup;
-            };
-
-            const createTabPaneContent = (
-                correctSummaryText,
-                wrongSummaryText,
-                formElements,
-                updateCallback,
-                updatesAfterFix = []
-            ) => {
-                const form = document.createElement('div');
-                form.classList.add(
-                    'flex-row',
-                    'justify-between',
-                    'align-items-center',
-                    'form-control-static',
-                    'flex-wrap'
-                );
-                form.style.setProperty('column-gap', '1em');
-                form.append(...formElements);
-
-                const listWrapper = createListGroupWrapper();
-
-                const update = () => {
-                    const correctList = createListGroup();
-                    const wrongList = createListGroup();
-                    listWrapper.replaceChildren(correctList, wrongList);
-
-                    currentWrongList.clear();
-                    updateCallback(correctList, wrongList);
-
-                    const correctSummary = createListGroupSummary(
-                        correctList,
-                        correctSummaryText
-                    );
-                    const wrongSummary = createListGroupSummary(
-                        wrongList,
-                        wrongSummaryText
-                    );
-                    const processBtn = document.createElement('button');
-                    processBtn.classList.add('btn', 'btn-success', 'btn-xs', 'pull-right');
-                    processBtn.disabled = !currentWrongList.size;
-                    processBtn.textContent = 'Einstellungen übernehmen';
-
-                    const progressWrapper = document.createElement('div');
-                    progressWrapper.classList.add('progress');
-                    progressWrapper.style.setProperty('margin-bottom', '0');
-                    const progressBar = document.createElement('div');
-                    progressBar.classList.add(
-                        'progress-bar',
-                        'progress-bar-striped',
-                        'active'
-                    );
-                    progressBar.style.setProperty('width', '0%');
-                    progressWrapper.append(progressBar);
-
-                    processBtn.addEventListener('click', async e => {
-                        e.preventDefault();
-                        let aborted = false;
-                        const abortBtn = document.createElement('button');
-                        abortBtn.classList.add('btn', 'btn-danger', 'btn-xs', 'pull-right');
-                        abortBtn.textContent = 'Abbrechen';
-                        abortBtn.addEventListener('click', e => {
-                            e.preventDefault();
-                            abortBtn.disabled = true;
-                            aborted = true;
-                        });
-                        correctSummary.append(abortBtn);
-
-                        const tablistPlaceholders = [];
-                        const tablists = Array.from(
-                            form
-                                .closest('.modal-body')
-                                ?.querySelectorAll('ul[role=tablist]') ?? []
-                        );
-                        tablists.forEach(list => {
-                            const placeholder = document.createElement('div');
-                            list.replaceWith(placeholder);
-                            tablistPlaceholders.push(placeholder);
-                        });
-                        const formPlaceholder = document.createElement('div');
-                        form.replaceWith(formPlaceholder);
-
-                        wrongSummary.textContent = '';
-                        wrongSummary.replaceChildren(progressWrapper);
-                        const startTime = Date.now();
-                        let width = 0;
-                        const step = 100 / currentWrongList.size;
-                        for (const [_, { item, badge, updateFn }] of currentWrongList) {
-                            if (aborted) break;
-                            badge.textContent = '⏳️';
-                            badge.classList.remove('hidden');
-                            try {
-                                await updateFn();
-                                badge.textContent = '✅';
-                                correctSummary.after(item);
-                            } catch {
-                                badge.textContent = '❌';
-                            }
-                            width += step;
-                            progressBar.style.setProperty('width', `${width}%`);
-                            const elapsedTime = Date.now() - startTime;
-                            const totalTime = (elapsedTime / width) * 100;
-                            const remainingTime = totalTime - elapsedTime;
-                            const endDate = new Date(Date.now() + remainingTime);
-                            progressBar.textContent = [
-                                percent(width / 100),
-                                `${Math.ceil(remainingTime / 1000).toLocaleString('de')}\xa0s`,
-                                `ETA:\xa0${endDate.toLocaleTimeString('de')}`,
-                            ].join(' / ');
-                        }
-                        setTimeout(
-                            () =>
-                                Promise.all(updatesAfterFix.map(fn => fn())).then(() => {
-                                    formPlaceholder.replaceWith(form);
-                                    tablistPlaceholders.forEach((placeholder, i) =>
-                                        placeholder.replaceWith(tablists[i])
-                                    );
-                                    update();
-                                }),
-                            1000
-                        );
-                    });
-
-                    wrongSummary.append(processBtn);
-                };
-
-                form.addEventListener('change', update);
-
-                return [form, listWrapper];
-            };
-
-            const fillModal = async body => {
-                const buildings = cache.buildings ?? [];
-                const allianceBuildings = cache.allianceBuildings ?? [];
-                const vehicles = cache.vehicles ?? [];
-                const equipmentList = cache.equipment ?? [];
-                const types = vehicleTypes ?? {};
-
-                const tabList = document.createElement('ul');
-                tabList.classList.add('nav', 'nav-tabs');
-                tabList.setAttribute('role', 'tablist');
-
-                const tabContent = document.createElement('div');
-                tabContent.classList.add('tab-content');
-
-                const selectionHint = document.createElement('div');
-                selectionHint.classList.add('w-100');
-                selectionHint.textContent =
-                    'Bitte wähle in allen Auswahlfeldern eine Option aus.';
-
-                // region Beds
-                const { tab: bedsTab, tabPane: bedsTabPane } = createTab(
-                    'Krankenhäuser',
-                    'beds'
-                );
-                bedsTab.classList.add('active');
-                bedsTabPane.classList.add('active');
-                tabList.append(bedsTab);
-                const { tab: ownBedsTab, tabPane: ownBedsPane } = createTab(
-                    'Eigene Krankenhäuser',
-                    'beds_own'
-                );
-                const { label: shareBedsLabel, checkbox: shareBedsCheckbox } =
-                    createCheckbox('Betten freigeben?', 'shareBeds');
-                shareBedsCheckbox.checked = true;
-                const ownBedsTaxGroup = createTaxGroup('ownBedsTax');
-                ownBedsTaxGroup.classList.add('flex-grow-1');
-                shareBedsCheckbox.addEventListener('change', () =>
-                    ownBedsTaxGroup
-                        .querySelectorAll('button')
-                        .forEach(btn => (btn.disabled = !shareBedsCheckbox.checked))
-                );
-
-                const createHospitalsLists = (bList, tax, correctList, wrongList) => {
-                    const hospitals = bList.filter(b => b.building_type === 4);
-                    hospitals.forEach(hospital => {
-                        const link = createLink(
-                            `/buildings/${hospital.id}`,
-                            hospital.caption
-                        );
-                        const isCorrect =
-                            shareBedsCheckbox.checked ?
-                                hospital.is_alliance_shared &&
-                                hospital.alliance_share_credits_percentage === tax
-                            :   !hospital.is_alliance_shared;
-                        const targetContent =
-                            shareBedsCheckbox.checked ?
-                                tax ? percent(tax / 100)
-                                :   'Kostenlos'
-                            :   'nicht geteilt';
-                        const currentContent =
-                            hospital.is_alliance_shared ?
-                                hospital.alliance_share_credits_percentage ?
-                                    percent(
-                                        hospital.alliance_share_credits_percentage / 100
-                                    )
-                                :   'Kostenlos'
-                            :   'nicht geteilt';
-                        const item = addListGroupItem(
-                            isCorrect ? correctList : wrongList,
-                            link,
-                            ': ',
-                            ...(isCorrect ? [] : [currentContent, ' ➡️ ']),
-                            targetContent
-                        );
-                        if (!isCorrect) {
-                            currentWrongList.set(hospital.id, {
-                                ...item,
-                                updateFn: () =>
-                                    editBuilding(hospital.id, {
-                                        toggleShare:
-                                            hospital.is_alliance_shared !==
-                                            shareBedsCheckbox.checked,
-                                        tax,
-                                    }),
-                            });
-                        }
-                    });
-                };
-
-                const [ownBedsForm, ownBedsListWrapper] = createTabPaneContent(
-                    'Passend eingestellte Krankenhäuser: %s',
-                    'Falsch eingestellte Krankenhäuser: %s',
-                    [shareBedsLabel, ownBedsTaxGroup],
-                    (correctList, wrongList) =>
-                        createHospitalsLists(
-                            buildings,
-                            parseInt(ownBedsTaxGroup.dataset.value),
-                            correctList,
-                            wrongList
-                        ),
-                    [reGetBuildings]
-                );
-
-                ownBedsPane.append(ownBedsForm, ownBedsListWrapper);
-                ownBedsForm.dispatchEvent(new Event('change'));
-
-                if (hasFinanceRights()) {
-                    ownBedsTab.classList.add('active');
-                    ownBedsPane.classList.add('active');
-                    const bedsTabList = document.createElement('ul');
-                    bedsTabList.classList.add('nav', 'nav-tabs');
-                    bedsTabList.setAttribute('role', 'tablist');
-                    const bedsContent = document.createElement('div');
-                    bedsContent.classList.add('tab-content');
-                    bedsTabPane.append(bedsTabList, bedsContent);
-
-                    const { tab: allianceBedsTab, tabPane: allianceBedsPane } = createTab(
-                        'Verbands-Krankenhäuser',
-                        'beds_alliance'
-                    );
-
-                    const allianceBedsTaxGroup = createTaxGroup('allianceBedsTax');
-                    const [allianceBedsForm, allianceBedsListWrapper] =
-                        createTabPaneContent(
-                            'Passend eingestellte Krankenhäuser: %s',
-                            'Falsch eingestellte Krankenhäuser: %s',
-                            [allianceBedsTaxGroup],
-                            (correctList, wrongList) =>
-                                createHospitalsLists(
-                                    allianceBuildings,
-                                    parseInt(allianceBedsTaxGroup.dataset.value),
-                                    correctList,
-                                    wrongList
-                                ),
-                            [reGetAllianceBuildings]
-                        );
-
-                    allianceBedsPane.append(allianceBedsForm, allianceBedsListWrapper);
-
-                    bedsTabList.append(ownBedsTab, allianceBedsTab);
-                    bedsContent.append(ownBedsPane, allianceBedsPane);
-                } else {
-                    bedsTabPane.append(ownBedsPane);
-                }
-                tabContent.append(bedsTabPane);
-                // endregion
-
-                // region Cells
-                const { tab: cellsTab, tabPane: cellsTabPane } = createTab(
-                    'Zellen',
-                    'cells'
-                );
-                tabList.append(cellsTab);
-                const { tab: ownCellsTab, tabPane: ownCellsPane } = createTab(
-                    'Eigene Zellen',
-                    'cells_own'
-                );
-                const { label: shareCellsLabel, checkbox: shareCellsCheckbox } =
-                    createCheckbox('Zellen freigeben?', 'shareCells');
-                shareCellsCheckbox.checked = true;
-                const ownCellsTaxGroup = createTaxGroup('ownCellsTax');
-                ownCellsTaxGroup.classList.add('flex-grow-1');
-                shareCellsCheckbox.addEventListener('change', () =>
-                    ownCellsTaxGroup
-                        .querySelectorAll('button')
-                        .forEach(btn => (btn.disabled = !shareCellsCheckbox.checked))
-                );
-
-                const createCellsLists = (bList, tax, correctList, wrongList) => {
-                    const cellBuildings = bList.filter(b =>
-                        [6, 16, 19, 29].includes(b.building_type)
-                    );
-                    cellBuildings.forEach(cellBuilding => {
-                        const link = createLink(
-                            `/buildings/${cellBuilding.id}`,
-                            cellBuilding.caption
-                        );
-                        const isCorrect =
-                            shareCellsCheckbox.checked ?
-                                cellBuilding.is_alliance_shared &&
-                                cellBuilding.alliance_share_credits_percentage === tax
-                            :   !cellBuilding.is_alliance_shared;
-                        const targetContent =
-                            shareCellsCheckbox.checked ?
-                                tax ? percent(tax / 100)
-                                :   'Kostenlos'
-                            :   'nicht geteilt';
-                        const currentContent =
-                            cellBuilding.is_alliance_shared ?
-                                cellBuilding.alliance_share_credits_percentage ?
-                                    percent(
-                                        cellBuilding.alliance_share_credits_percentage / 100
-                                    )
-                                :   'Kostenlos'
-                            :   'nicht geteilt';
-                        const item = addListGroupItem(
-                            isCorrect ? correctList : wrongList,
-                            link,
-                            ': ',
-                            ...(isCorrect ? [] : [currentContent, ' ➡️ ']),
-                            targetContent
-                        );
-                        if (!isCorrect) {
-                            currentWrongList.set(cellBuilding.id, {
-                                ...item,
-                                updateFn: () =>
-                                    editBuilding(cellBuilding.id, {
-                                        toggleShare:
-                                            cellBuilding.is_alliance_shared !==
-                                            shareCellsCheckbox.checked,
-                                        tax,
-                                    }),
-                            });
-                        }
-                    });
-                };
-
-                const [ownCellsForm, ownCellsListWrapper] = createTabPaneContent(
-                    'Passend eingestellte Gebäude: %s',
-                    'Falsch eingestellte Gebäude: %s',
-                    [shareCellsLabel, ownCellsTaxGroup],
-                    (correctList, wrongList) =>
-                        createCellsLists(
-                            buildings,
-                            parseInt(ownCellsTaxGroup.dataset.value),
-                            correctList,
-                            wrongList
-                        ),
-                    [reGetBuildings]
-                );
-
-                ownCellsPane.append(ownCellsForm, ownCellsListWrapper);
-
-                if (hasFinanceRights()) {
-                    ownCellsTab.classList.add('active');
-                    ownCellsPane.classList.add('active');
-                    const cellsTabList = document.createElement('ul');
-                    cellsTabList.classList.add('nav', 'nav-tabs');
-                    cellsTabList.setAttribute('role', 'tablist');
-                    const cellsContent = document.createElement('div');
-                    cellsContent.classList.add('tab-content');
-                    cellsTabPane.append(cellsTabList, cellsContent);
-
-                    const { tab: allianceCellsTab, tabPane: allianceCellsPane } = createTab(
-                        'Verbands-Zellen',
-                        'cells_alliance'
-                    );
-
-                    const allianceCellsTaxGroup = createTaxGroup('allianceCellsTax');
-                    const [allianceCellsForm, allianceCellsListWrapper] =
-                        createTabPaneContent(
-                            'Passend eingestellte Gebäude: %s',
-                            'Falsch eingestellte Gebäude: %s',
-                            [allianceCellsTaxGroup],
-                            (correctList, wrongList) =>
-                                createCellsLists(
-                                    allianceBuildings,
-                                    parseInt(allianceCellsTaxGroup.dataset.value),
-                                    correctList,
-                                    wrongList
-                                ),
-                            [reGetAllianceBuildings]
-                        );
-
-                    allianceCellsPane.append(allianceCellsForm, allianceCellsListWrapper);
-
-                    cellsTabList.append(ownCellsTab, allianceCellsTab);
-                    cellsContent.append(ownCellsPane, allianceCellsPane);
-                } else {
-                    cellsTabPane.append(ownCellsPane);
-                }
-                tabContent.append(cellsTabPane);
-                // endregion
-
-                // region ELW 1 (SEG)
-                const { tab: elw1Tab, tabPane: elw1TabPane } = createTab(
-                    'ELW 1 (SEG)',
-                    'elw1'
-                );
-                tabList.append(elw1Tab);
-
-                const { label: elw1EnabledLabel, checkbox: elw1EnabledCheckbox } =
-                    createCheckbox('Sprechwünsche automatisch bearbeiten?', 'elw1Enabled');
-                elw1EnabledCheckbox.checked = true;
-                const { label: elw1OwnLabel, checkbox: elw1OwnCheckbox } = createCheckbox(
-                    'Nur eigene Krankenhäuser?',
-                    'elw1Own'
-                );
-                const { label: elw1ExtensionLabel, checkbox: elw1ExtensionCheckbox } =
-                    createCheckbox(
-                        'Nur Krankenhäuser mit passender Erweiterung?',
-                        'elw1Extension'
-                    );
-                const { label: elw1AutomaticLabel, checkbox: elw1AutomaticCheckbox } =
-                    createCheckbox('Pendelverkehr aktivieren?', 'elw1Automatic');
-                const { label: elw1OwnSettingsLabel, checkbox: elw1OwnSettingsCheckbox } =
-                    createCheckbox('Allgemeine Einstellung?', 'elw1OwnSettings');
-                const [elw1TaxSelect] = createSelect(
-                    'elw1Tax',
-                    'Maximale Verbandsabgabe',
-                    new Array(6).fill(1).map((_, i) => ({
-                        value: (i * 10).toString(),
-                        text: i ? percent(i / 10) : 'Kostenlos',
-                    }))
-                );
-                const [elw1DistanceSelect] = createSelect(
-                    'elw1Distance',
-                    'Maximale Entfernung',
-                    [1, 5, 20, 50, 100, 200].map(i => ({
-                        value: i.toString(),
-                        text: `${i}\xa0km`,
-                    }))
-                );
-                const [elw1FreeSelect] = createSelect(
-                    'elw1Free',
-                    'Plätze freilassen',
-                    [0, 1, 2, 3, 4, 5]
-                );
-
-                elw1EnabledCheckbox.addEventListener('change', () => {
-                    [
-                        elw1OwnCheckbox,
-                        elw1ExtensionCheckbox,
-                        elw1AutomaticCheckbox,
-                        elw1OwnSettingsCheckbox,
-                        elw1TaxSelect,
-                        elw1DistanceSelect,
-                        elw1FreeSelect,
-                    ].forEach(el => (el.disabled = !elw1EnabledCheckbox.checked));
-                });
-
-                const [elw1Form, elw1ListWrapper] = createTabPaneContent(
-                    'Korrekt konfigurierte ELW 1 (SEG): %s Fahrzeuge',
-                    'Falsch konfigurierte ELW 1 (SEG): %s Fahrzeuge',
-                    [
-                        elw1EnabledLabel,
-                        elw1OwnLabel,
-                        elw1ExtensionLabel,
-                        elw1AutomaticLabel,
-                        elw1OwnSettingsLabel,
-                        elw1TaxSelect,
-                        elw1DistanceSelect,
-                        elw1FreeSelect,
-                    ],
-                    (correctList, wrongList) => {
-                        if (
-                            elw1EnabledCheckbox.checked &&
-                            (elw1TaxSelect.value === '-1' ||
-                                elw1DistanceSelect.value === '-1' ||
-                                elw1FreeSelect.value === '-1')
-                        ) {
-                            return elw1ListWrapper.after(selectionHint);
-                        }
-                        selectionHint.remove();
-
-                        const elw1Vehicles = vehicles.filter(
-                            ({ vehicle_type }) => vehicle_type === 59
-                        );
-
-                        elw1Vehicles.forEach(vehicle => {
-                            const link = createLink(
-                                `/vehicles/${vehicle.id}`,
-                                vehicle.caption
-                            );
-
-                            const item = addListGroupItem(
-                                wrongList,
-                                link,
-                                ': ➡️ ',
-                                [
-                                    elw1EnabledCheckbox,
-                                    elw1OwnCheckbox,
-                                    elw1ExtensionCheckbox,
-                                    elw1AutomaticCheckbox,
-                                    elw1OwnSettingsCheckbox,
-                                ]
-                                    .map(c => (c.checked ? '✅' : '❌'))
-                                    .join(''),
-                                ` ${elw1TaxSelect.value}\xa0%; ${elw1DistanceSelect.value}\xa0km; ${elw1FreeSelect.value}\xa0Plätze`
-                            );
-
-                            currentWrongList.set(vehicle.id, {
-                                ...item,
-                                updateFn: () =>
-                                    editVehicle(vehicle.id, {
-                                        'vehicle[use_general_transport_settings]': Number(
-                                            elw1OwnSettingsCheckbox.checked
-                                        ),
-                                        'vehicle[hospital_automatic]': Number(
-                                            elw1EnabledCheckbox.checked
-                                        ),
-                                        'vehicle[hospital_own]': Number(
-                                            elw1OwnCheckbox.checked
-                                        ),
-                                        'vehicle[hospital_right_building_extension]':
-                                            Number(elw1ExtensionCheckbox.checked),
-                                        'vehicle[hospital_automatic_return]': Number(
-                                            elw1AutomaticCheckbox.checked
-                                        ),
-                                        'vehicle[hospital_max_price]': Number(
-                                            elw1TaxSelect.value
-                                        ),
-                                        'vehicle[hospital_max_distance]': Number(
-                                            elw1DistanceSelect.value
-                                        ),
-                                        'vehicle[hospital_free_space]': Number(
-                                            elw1FreeSelect.value
-                                        ),
-                                    }),
-                            });
-                        });
-                    },
-                    [reGetVehicles]
-                );
-
-                elw1TabPane.append(
-                    elw1Form,
-                    'Leider ist aktuell nicht feststellbar, welche Fahrzeuge neu konfiguriert werden müssen, daher werden alle Fahrzeuge konfiguriert und unter falsch gelistet.',
-                    elw1ListWrapper
-                );
-                tabContent.append(elw1TabPane);
-                // endregion
-
-                // region FuStW (DGL)
-                const { tab: fustwTab, tabPane: fustwTabPane } = createTab(
-                    'FuStW (DGL)',
-                    'fustw'
-                );
-                tabList.append(fustwTab);
-
-                const { label: fustwDglEnabledLabel, checkbox: fustwDglEnabledCheckbox } =
-                    createCheckbox(
-                        'Sprechwünsche automatisch bearbeiten?',
-                        'fustwDglEnabled'
-                    );
-                fustwDglEnabledCheckbox.checked = true;
-                const { label: fustwDglOwnLabel, checkbox: fustwDglOwnCheckbox } =
-                    createCheckbox('Nur eigene Zellen?', 'fustwDglOwn');
-                const {
-                    label: fustwDglOwnSettingsLabel,
-                    checkbox: fustwDglOwnSettingsCheckbox,
-                } = createCheckbox('Allgemeine Einstellung?', 'fustwDglOwnSettings');
-                const [fustwDglTaxSelect] = createSelect(
-                    'fustwDglTax',
-                    'Maximale Verbandsabgabe',
-                    new Array(6).fill(1).map((_, i) => ({
-                        value: (i * 10).toString(),
-                        text: i ? percent(i / 10) : 'Kostenlos',
-                    }))
-                );
-                const [fustwDglDistanceSelect] = createSelect(
-                    'fustwDglDistance',
-                    'Maximale Entfernung',
-                    [1, 5, 20, 50, 100, 200].map(i => ({
-                        value: i.toString(),
-                        text: `${i}\xa0km`,
-                    }))
-                );
-                const [fustwDglFreeSelect] = createSelect(
-                    'fustwDglFree',
-                    'Plätze freilassen',
-                    [0, 1, 2, 3, 4, 5]
-                );
-                const fustwDglDelay = document.createElement('input');
-                fustwDglDelay.type = 'number';
-                fustwDglDelay.classList.add('flex-grow-1', 'form-control', 'w-100');
-                fustwDglDelay.min = '0';
-                fustwDglDelay.max = '240';
-                fustwDglDelay.placeholder = fustwDglDelay.title =
-                    'Verzögerung in Minuten (leer = globaler Standardwert)';
-
-                fustwDglEnabledCheckbox.addEventListener('change', () => {
-                    [
-                        fustwDglOwnCheckbox,
-                        fustwDglOwnSettingsCheckbox,
-                        fustwDglTaxSelect,
-                        fustwDglDistanceSelect,
-                        fustwDglFreeSelect,
-                        fustwDglDelay,
-                    ].forEach(el => (el.disabled = !fustwDglEnabledCheckbox.checked));
-                });
-
-                const [fustwDglForm, fustwDglListWrapper] = createTabPaneContent(
-                    'Korrekt konfigurierte FuStW (DGL): %s Fahrzeuge',
-                    'Falsch konfigurierte FuStW (DGL): %s Fahrzeuge',
-                    [
-                        fustwDglEnabledLabel,
-                        fustwDglOwnLabel,
-                        fustwDglOwnSettingsLabel,
-                        fustwDglTaxSelect,
-                        fustwDglDistanceSelect,
-                        fustwDglFreeSelect,
-                        fustwDglDelay,
-                    ],
-                    (correctList, wrongList) => {
-                        if (
-                            fustwDglEnabledCheckbox.checked &&
-                            (fustwDglTaxSelect.value === '-1' ||
-                                fustwDglDistanceSelect.value === '-1' ||
-                                fustwDglFreeSelect.value === '-1')
-                        ) {
-                            return fustwDglListWrapper.after(selectionHint);
-                        }
-                        selectionHint.remove();
-
-                        const fustwDglVehicles = vehicles.filter(
-                            ({ vehicle_type }) => vehicle_type === 103
-                        );
-
-                        fustwDglVehicles.forEach(vehicle => {
-                            const link = createLink(
-                                `/vehicles/${vehicle.id}`,
-                                vehicle.caption
-                            );
-
-                            const item = addListGroupItem(
-                                wrongList,
-                                link,
-                                ': ➡️ ',
-                                [
-                                    fustwDglEnabledCheckbox,
-                                    fustwDglOwnCheckbox,
-                                    fustwDglOwnSettingsCheckbox,
-                                ]
-                                    .map(c => (c.checked ? '✅' : '❌'))
-                                    .join(''),
-                                ` ${fustwDglTaxSelect.value}\xa0%; ${fustwDglDistanceSelect.value}\xa0km; ${fustwDglFreeSelect.value}\xa0Plätze; `,
-                                fustwDglDelay.value === '' ?
-                                    'Standard-Verzögerung'
-                                :   `${fustwDglDelay.value}\xa0min`
-                            );
-
-                            currentWrongList.set(vehicle.id, {
-                                ...item,
-                                updateFn: () =>
-                                    editVehicle(vehicle.id, {
-                                        'vehicle[use_general_transport_settings]': Number(
-                                            fustwDglOwnSettingsCheckbox.checked
-                                        ),
-                                        'vehicle[vehicle_extra_information_attributes][police_cell_automatic]':
-                                            Number(fustwDglEnabledCheckbox.checked),
-                                        'vehicle[vehicle_extra_information_attributes][police_cell_own]':
-                                            Number(fustwDglOwnCheckbox.checked),
-                                        'vehicle[vehicle_extra_information_attributes][police_cell_max_price]':
-                                            Number(fustwDglTaxSelect.value),
-                                        'vehicle[vehicle_extra_information_attributes][police_cell_max_distance]':
-                                            Number(fustwDglDistanceSelect.value),
-                                        'vehicle[vehicle_extra_information_attributes][police_cell_free_space]':
-                                            Number(fustwDglFreeSelect.value),
-                                        'vehicle[prisoner_transportation_delay]': Number(
-                                            fustwDglDelay.value
-                                        ),
-                                    }),
-                            });
-                        });
-                    },
-                    [reGetVehicles]
-                );
-
-                fustwTabPane.append(
-                    fustwDglForm,
-                    'Leider ist aktuell nicht feststellbar, welche Fahrzeuge neu konfiguriert werden müssen, daher werden alle Fahrzeuge konfiguriert und unter falsch gelistet.',
-                    fustwDglListWrapper
-                );
-                tabContent.append(fustwTabPane);
-                // endregion
-
-                // region GRTW
-                const { tab: grtwTab, tabPane: grtwTabPane } = createTab('GRTW', 'grtw');
-                tabList.append(grtwTab);
-
-                const grtwModes = {
-                    0: 'Max. 7 leichtverletzte Patienten',
-                    1: 'Max. 3 Patienten (auch Schwerverletzte), Notarzt als Besatzung nötig',
-                };
-
-                const [grtwModeSelect] = createSelect('grtwMode', 'Modus auswählen', [
-                    {
-                        value: 0,
-                        text: grtwModes[0],
-                    },
-                    {
-                        value: 1,
-                        text: grtwModes[1],
-                    },
-                ]);
-
-                const [grtwForm, grtwListWrapper] = createTabPaneContent(
-                    'Korrekt konfigurierte GRTW: %s Fahrzeuge',
-                    'Falsch konfigurierte GRTW: %s Fahrzeuge',
-                    [grtwModeSelect],
-                    (correctList, wrongList) => {
-                        if (grtwModeSelect.value === '-1') {
-                            return grtwModeSelect.after(selectionHint);
-                        }
-                        selectionHint.remove();
-
-                        const grtwVehicles = vehicles.filter(
-                            ({ vehicle_type }) => vehicle_type === 73
-                        );
-
-                        grtwVehicles.forEach(vehicle => {
-                            const link = createLink(
-                                `/vehicles/${vehicle.id}`,
-                                vehicle.caption
-                            );
-
-                            const item = addListGroupItem(
-                                wrongList,
-                                link,
-                                ': ➡️ ',
-                                grtwModes[grtwModeSelect.value]
-                            );
-
-                            currentWrongList.set(vehicle.id, {
-                                ...item,
-                                updateFn: () =>
-                                    editVehicle(vehicle.id, {
-                                        'vehicle[vehicle_mode]': Number(
-                                            grtwModeSelect.value
-                                        ),
-                                    }),
-                            });
-                        });
-                    },
-                    [reGetVehicles]
-                );
-
-                grtwTabPane.append(
-                    grtwForm,
-                    'Leider ist aktuell nicht feststellbar, welche Fahrzeuge neu konfiguriert werden müssen, daher werden alle Fahrzeuge konfiguriert und unter falsch gelistet.',
-                    grtwListWrapper
-                );
-                tabContent.append(grtwTabPane);
-                // endregion
-
-                // region Zugfahrzeuge
-                const { tab: towingTab, tabPane: towingTabPane } = createTab(
-                    'Zugfahrzeuge',
-                    'towing'
-                );
-                tabList.append(towingTab);
-                tabContent.append(towingTabPane);
-
-                const trailers = Object.keys(types).filter(v => types[v]?.isTrailer);
-
-                const [trailerSelect] = createSelect(
-                    '',
-                    'Anhänger auswählen',
-                    trailers.map(v => ({
-                        value: v,
-                        text: types[v].caption,
-                    }))
-                );
-
-                const { label: randomTowingLabel, checkbox: randomTowingCheckbox } =
-                    createCheckbox('Zufälliges Zugfahrzeug?', 'randomTowing');
-                randomTowingCheckbox.addEventListener('change', () => {
-                    towingSelect.disabled = randomTowingCheckbox.checked;
-                });
-
-             const [towingSelect, towingOption] = createSelect(
-                    '',
-                    'Zugfahrzeug auswählen'
-                );
-                trailerSelect.addEventListener('change', () => {
-                    towingSelect.replaceChildren(towingOption);
-                    towingOption.selected = true;
-                    if (trailerSelect.value === '-1') return;
-                    const trailer = types[trailerSelect.value];
-                    trailer?.tractiveVehicles?.forEach(v => {
-                        if (types[v]) {
-                            towingSelect.append(new Option(types[v].caption, v.toString()));
-                        }
-                    });
-                });
-
-                const [towingForm, towingListWrapper] = createTabPaneContent(
-                    'Korrektes Zugfahrzeug: %s Fahrzeuge',
-                    'Falsches Zugfahrzeug: %s Fahrzeuge',
-                    [trailerSelect, randomTowingLabel, towingSelect],
-                    (correctList, wrongList) => {
-                        if (
-                            trailerSelect.value === '-1' ||
-                            (!randomTowingCheckbox.checked && towingSelect.value === '-1')
-                        ) {
-                            return towingListWrapper.after(selectionHint);
-                        }
-                        selectionHint.remove();
-
-                        const selectedTrailers = vehicles.filter(
-                            ({ vehicle_type }) =>
-                                vehicle_type === Number(trailerSelect.value)
-                        );
-                        usedTowingVehicles.clear();
-                        selectedTrailers.forEach(vehicle => {
-                            const link = createLink(
-                                `/vehicles/${vehicle.id}`,
-                                vehicle.caption
-                            );
-                            const towingVehicle = getTowingVehicle(
-                                vehicle,
-                                Number(towingSelect.value)
-                            );
-                            const isCorrect =
-                                randomTowingCheckbox.checked ?
-                                    vehicle.tractive_random
-                                :   !vehicle.tractive_random &&
-                                    vehicle.tractive_vehicle_id === towingVehicle?.id;
-                            const targetContent =
-                                randomTowingCheckbox.checked ? '🎲' : (
-                                    createLink(
-                                        `/vehicles/${towingVehicle?.id}`,
-                                        towingVehicle?.caption
-                                    )
-                                );
-                            const currentContent =
-                                vehicle.tractive_random ? '🎲' : (
-                                    createLink(
-                                        `/vehicles/${vehicle.tractive_vehicle_id}`,
-                                        vehicles.find(
-                                            ({ id }) => id === vehicle.tractive_vehicle_id
-                                        )?.caption
-                                    )
-                                );
-
-                            const incorrectButNoTowing =
-                                !randomTowingCheckbox.checked &&
-                                !isCorrect &&
-                                !towingVehicle;
-
-                            const item = addListGroupItem(
-                                isCorrect ? correctList : wrongList,
-                                link,
-                                ': ',
-                                ...(isCorrect ? [] : [currentContent, ' ➡️ ']),
-                                incorrectButNoTowing ?
-                                    '⚠️ Kein passendes Zugfahrzeug gefunden!'
-                                :   targetContent
-                            );
-
-                            if (!isCorrect && !incorrectButNoTowing) {
-                                const data = {
-                                    'vehicle[tractive_random]': Number(
-                                        randomTowingCheckbox.checked
-                                    ),
-                                };
-                                if (towingVehicle) {
-                                    data['vehicle[tractive_vehicle_id]'] = towingVehicle.id;
-                                }
-                                currentWrongList.set(vehicle.id, {
-                                    ...item,
-                                    updateFn: () => editVehicle(vehicle.id, data),
-                                });
-                            } else if (!isCorrect && incorrectButNoTowing) {
-                                item.badge.textContent = '❌';
-                                item.badge.classList.remove('hidden');
-                                item.item.classList.add('list-group-item-danger');
-                            }
-                        });
-                    },
-                    [reGetVehicles]
-                );
-
-                const towingNotice = document.createElement('p');
-                towingNotice.textContent =
-                    'Die Zugfahrzeugerkennung arbeitet aktuell sehr primitiv und arbeitet größtenteils mit den Namen und vergleicht, ob Anhänger & Zugfahrzeug auf die gleiche (römische oder arabische) Zahl enden. Wenn nein, wird stattdessen das erste Fahrzeug des Types, welches noch nicht verwendet wurde, auf dieser Wache gewählt.';
-                if (vehicleTypesFallbackUsed && !trailers.length) {
-                    towingNotice.textContent +=
-                        ' Hinweis: api.lss-manager.de ist aktuell nicht erreichbar und es liegt noch kein lokaler Cache vor.';
-                } else if (vehicleTypesFallbackUsed) {
-                    towingNotice.textContent +=
-                        ' Hinweis: api.lss-manager.de ist aktuell nicht erreichbar – es wird der zwischengespeicherte Stand verwendet.';
-                }
-
-                towingTabPane.append(towingForm, towingNotice, towingListWrapper);
-                // endregion
-
-                // region Ausrüstung
-                const { tab: equipmentTab, tabPane: equipmentTabPane } = createTab(
-                    'Ausrüstung',
-                    'equipment'
-                );
-                tabList.append(equipmentTab);
-                tabContent.append(equipmentTabPane);
-
-                const equipmentTypes = new Map();
-                equipmentList.forEach(e => {
-                    equipmentTypes.set(e.equipment_type, {
-                        caption: e.caption,
-                        size: e.size,
-                    });
-                });
-
-                const [equipmentSelect] = createSelect(
-                    '',
-                    'Ausrüstung auswählen',
-                    Array.from(equipmentTypes, ([value, { caption }]) => ({
-                        value,
-                        text: caption,
-                    }))
-                );
-
-                const [logisticSelect, logisticOption] = createSelect(
-                    '',
-                    'Logistik-Fahrzeug auswählen'
-                );
-
-                equipmentSelect.addEventListener('change', () => {
-                    logisticSelect.replaceChildren(logisticOption);
-                    if (equipmentSelect.value === '-1') return;
-                    const size = equipmentTypes.get(equipmentSelect.value)?.size ?? 0;
-                    const possibleLogistics = Object.entries(types).filter(
-                        ([_, v]) => (v?.equipmentCapacity ?? 0) >= size
-                    );
-                    possibleLogistics.forEach(([id, vType]) =>
-                        logisticSelect.append(new Option(vType.caption, id.toString()))
-                    );
-                });
-
-                const [equipmentForm, equipmentListWrapper] = createTabPaneContent(
-                    'Korrektes Logistikfahrzeug: %s Ausrüstungen',
-                    'Falsches Logistikfahrzeug: %s Ausrüstungen',
-                    [equipmentSelect, logisticSelect],
-                    (correctList, wrongList) => {
-                        if (
-                            equipmentSelect.value === '-1' ||
-                            logisticSelect.value === '-1'
-                        ) {
-                            return equipmentListWrapper.after(selectionHint);
-                        }
-                        selectionHint.remove();
-
-                        const filteredEquipment = equipmentList.filter(
-                            e => e.equipment_type === equipmentSelect.value
-                        );
-
-                        filteredEquipment.forEach(e => {
-                            const logisticVehicle = vehicles.find(
-                                v =>
-                                    v.building_id === e.building_id &&
-                                    v.vehicle_type === Number(logisticSelect.value)
-                            );
-
-                            const isCorrect =
-                                logisticVehicle &&
-                                logisticVehicle.id === e.assigned_vehicle_id;
-
-                            const currentVehicle = vehicles.find(
-                                v => v.id === e.assigned_vehicle_id
-                            );
-                            const equipmentBuilding = buildings.find(
-                                b => b.id === e.building_id
-                            );
-
-                            const item = addListGroupItem(
-                                isCorrect ? correctList : wrongList,
-                                e.caption,
-                                ': ',
-                                ...(isCorrect ?
-                                    []
-                                :   [currentVehicle?.caption ?? '', ' ➡️ ']),
-                                ...(logisticVehicle ?
-                                    [logisticVehicle.caption]
-                                :   [
-                                        '⚠️  Kein passendes Logistik-Fahrzeug gefunden!',
-                                        ...(equipmentBuilding ?
-                                            [
-                                                createLink(
-                                                    `/buildings/${e.building_id}`,
-                                                    `(${equipmentBuilding.caption})`
-                                                ),
-                                            ]
-                                        :   []),
-                                    ])
-                            );
-
-                            if (!isCorrect && logisticVehicle) {
-                                currentWrongList.set(e.id, {
-                                    ...item,
-                                    updateFn: () => assignEquipment(e, logisticVehicle.id),
-                                });
-                            } else if (!isCorrect && !logisticVehicle) {
-                                item.badge.textContent = '❌';
-                                item.badge.classList.remove('hidden');
-                                item.item.classList.add('list-group-item-danger');
-                            }
-                        });
-                    },
-                    [reGetEquipment]
-                );
-
-                equipmentTabPane.append(
-                    equipmentForm,
-                    'Diese Funktion ist zum halbwegs funktionieren gedacht, nicht zum gut aussehen. Bitte verzeihe, wenn Dinge hässlich oder unlogisch wirken oder nicht so richtig sinnvoll funktionieren :)',
-                    equipmentListWrapper
-                );
-                // endregion
-
-                const reloadHint = document.createElement('li');
-                reloadHint.style.setProperty('padding', '10px');
-                reloadHint.textContent =
-                    'Wenn Werte offensichtlich falsch sind, kann es helfen, das Spiel einmal neu zu laden.';
-                tabList.append(reloadHint);
-                body.append(tabList, tabContent);
-            };
-
-            // create a trigger-element
-            const triggerLi = document.createElement('li');
-            const triggerA = document.createElement('a');
-            const triggerImg = document.createElement('img');
-            triggerImg.src = GM_getResourceURL('icon');
-            triggerImg.width = 24;
-            triggerImg.height = 24;
-            triggerA.href = '#';
-            triggerA.append(triggerImg, '\xa0Zentrale Einstellungen');
-            triggerLi.append(triggerA);
-
-            triggerLi.addEventListener('click', async event => {
-                event.preventDefault();
-                const { body, finish } = createModal();
-
-                await Promise.allSettled([
-                    getVehicleTypes(),
-                    getVehicles(),
-                    getBuildings(),
-                    getAllianceBuildings(),
-                    getEquipment(),
-                    getRoleFlags(),
-                ]);
-
-                await fillModal(body);
-                finish();
+                await Promise.all(Array.from({ length: Math.min(6, todo.length) }, worker));
+                return { failed, total: todo.length };
+            }
+
+            const normVehicle = v => ({
+                ...v,
+                id: Number(v.id),
+                building_id: Number(v.building_id),
+                vehicle_type: Number(v.vehicle_type ?? v.vehicle_type_id ?? v.type_id),
+                tractive_vehicle_id: v.tractive_vehicle_id == null ? null : Number(v.tractive_vehicle_id),
             });
 
-            // insert the trigger-element to the DOM
-            /** @type {HTMLLIElement | undefined} */
-            document
-                .querySelector('#menu_profile + .dropdown-menu > li.divider')
-                ?.before(triggerLi);
-            triggerLi.classList.add('lsstb-central-settings');
+            const sources = {
+                buildings: async () => (await fetchArray('/api/buildings')).sort(byCaption),
+                allianceBuildings: async () => (await fetchArray('/api/alliance_buildings')).sort(byCaption),
+                equipment: async () => (await fetchArray('/api/equipments')).sort(byCaption),
+            };
+
+            // L\u00e4dt eine Quelle; Fehler werden gemerkt, nicht geworfen. Ergebnis nur bei Erfolg im Cache.
+            async function load(key) {
+                if (cache[key]) return cache[key];
+                try {
+                    cache[key] = await sources[key]();
+                    delete errors[key];
+                } catch (e) {
+                    errors[key] = e;
+                    console.error('[Zentrale Einstellungen]', LABELS[key], 'nicht ladbar:', e);
+                }
+                return cache[key] ?? [];
+            }
+            const reload = key => { delete cache[key]; return load(key); };
+
+            const TYPES_CACHE_KEY = 'vehicleTypesCache';
+            async function loadTypes() {
+                if (cache.types) return cache.types;
+                try {
+                    const res = await fetch(`https://api.lss-manager.de/${LANG}/vehicles`);
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    cache.types = await res.json();
+                    ctx.set(TYPES_CACHE_KEY, cache.types);
+                    delete errors.types;
+                } catch (e) {
+                    const saved = ctx.get(TYPES_CACHE_KEY, null);
+                    try { cache.types = typeof saved === 'string' ? JSON.parse(saved) : (saved || {}); }
+                    catch (e2) { cache.types = {}; }
+                    errors.types = new Error(e.message + (Object.keys(cache.types).length ? ' \u2013 zwischengespeicherter Stand wird verwendet' : ' \u2013 kein Cache vorhanden'));
+                    console.warn('[Zentrale Einstellungen] Typliste nicht ladbar:', e);
+                }
+                return cache.types;
+            }
+
+            let roleFlags = {};
+            async function loadRoles() {
+                try {
+                    const info = await fetchJson('/api/allianceinfo');
+                    const me = (info?.users || []).find(u => Number(u.id) === Number(window.user_id));
+                    roleFlags = me?.role_flags || {};
+                } catch (e) { roleFlags = {}; }
+            }
+            const hasFinanceRights = () => !!(roleFlags.owner || roleFlags.admin || roleFlags.coadmin || roleFlags.finance);
+
+            // ---------- Anfragen an das Spiel ----------
+            async function request(url, opts = {}, retries = 3) {
+                for (let attempt = 0; ; attempt++) {
+                    const res = await fetch(url, { credentials: 'same-origin', ...opts });
+                    if (res.status === 429 && attempt < retries) { await sleep(1500 * (attempt + 1)); continue; }
+                    if (!res.ok) throw new Error(`HTTP ${res.status} bei ${url}`);
+                    await sleep(350);
+                    return res;
+                }
+            }
+
+            async function editVehicle(id, data) {
+                const html = await (await request(`/vehicles/${id}/edit`)).text();
+                const doc = new DOMParser().parseFromString(html, 'text/html');
+                const form = doc.querySelector('form.edit_vehicle, form[action^="/vehicles/"]') || doc.querySelector('form');
+                if (!form) throw new Error(`Kein Formular gefunden unter /vehicles/${id}/edit`);
+                const fd = new FormData(form);
+                Object.entries(data).forEach(([k, v]) => fd.set(k, String(v)));
+                const action = new URL(form.getAttribute('action') || `/vehicles/${id}`, location.origin).href;
+                return request(action, { method: (form.getAttribute('method') || 'post').toUpperCase(), body: fd });
+            }
+
+            const assignEquipment = (eq, vehicleId) => request(`/equipment_assign_to/${eq.building_id}/${eq.id}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: new URLSearchParams({
+                    utf8: '\u2713', authenticity_token: csrf(), assigned_vehicle_id: String(vehicleId),
+                }).toString(),
+            });
+
+            // ---------- Formular-Bausteine ----------
+            function checkbox(text, key, def = false) {
+                const input = h('input', { type: 'checkbox' });
+                input.checked = !!ctx.get(key, def);
+                input.addEventListener('change', () => ctx.set(key, input.checked));
+                return { input, label: h('label', { class: 'cs-check' }, input, '\u00a0' + text) };
+            }
+
+            function select(key, title, options = []) {
+                const sel = h('select', { class: 'form-control' });
+                const saved = key ? String(ctx.get(key, '-1')) : '-1';
+                const titleOpt = new Option(title, '-1', saved === '-1', saved === '-1');
+                titleOpt.disabled = true;
+                sel.append(titleOpt);
+                sel.titleOption = titleOpt;
+                options.forEach(o => {
+                    const { value, text } = typeof o === 'object' ? o : { value: o, text: o };
+                    const on = String(value) === saved;
+                    sel.append(new Option(text, String(value), on, on));
+                });
+                if (key) sel.addEventListener('change', () => ctx.set(key, sel.value));
+                return sel;
+            }
+
+            function taxGroup(key) {
+                const group = h('div', { class: 'btn-group' });
+                let value = Number(ctx.get(key, 0)) || 0;
+                for (let i = 0; i <= 50; i += 10) {
+                    const b = h('button', { type: 'button', class: 'btn btn-xs ' + (i === value ? 'btn-success' : 'btn-default') },
+                        i ? pct(i / 100) : 'Kostenlos');
+                    b.dataset.tax = String(i);
+                    group.append(b);
+                }
+                group.addEventListener('click', e => {
+                    const b = e.target.closest('button');
+                    if (!b || b.disabled) return;
+                    e.preventDefault();
+                    group.querySelectorAll('button').forEach(x => { x.className = 'btn btn-xs btn-default'; });
+                    b.className = 'btn btn-xs btn-success';
+                    value = Number(b.dataset.tax);
+                    ctx.set(key, value);
+                    group.dispatchEvent(new Event('change', { bubbles: true }));
+                });
+                group.get = () => value;
+                return group;
+            }
+
+            const taxOptions = () => [0, 1, 2, 3, 4, 5].map(i => ({ value: i * 10, text: i ? pct(i / 10) : 'Kostenlos' }));
+            const distanceOptions = () => [1, 5, 20, 50, 100, 200].map(i => ({ value: i, text: `${i}\u00a0km` }));
+
+            // ---------- Tabs ----------
+            function makeTabs(items) {
+                const nav = h('ul', { class: 'nav nav-tabs', role: 'tablist' });
+                const content = h('div', { class: 'tab-content' });
+                let current = null;
+                const activate = i => {
+                    current = items[i];
+                    items.forEach((it, j) => {
+                        it.li.classList.toggle('active', j === i);
+                        it.holder.classList.toggle('active', j === i);
+                    });
+                    current.pane.render?.();
+                };
+                items.forEach((it, i) => {
+                    const a = h('a', { href: '#', role: 'tab' }, it.title);
+                    a.addEventListener('click', e => { e.preventDefault(); activate(i); });
+                    it.li = h('li', { role: 'presentation' }, a);
+                    it.holder = h('div', { class: 'tab-pane', role: 'tabpanel' }, it.pane.el);
+                    nav.append(it.li);
+                    content.append(it.holder);
+                });
+                return {
+                    el: h('div', {}, nav, content),
+                    render: () => current?.pane.render?.(),
+                    start: () => activate(0),
+                };
+            }
+
+            // ---------- Pane: Formular + Liste richtig/falsch + "\u00dcbernehmen" ----------
+            // compute() liefert { message } oder { correct: [item], wrong: [item] },
+            // item = { nodes: [...], apply?: async fn }. Ohne apply = nicht behebbar.
+            function makePane({ controls, correct, wrong, note, refresh = [], prepare, compute }) {
+                const form = h('div', { class: 'cs-form' }, ...controls);
+                const lists = h('div', { class: 'cs-lists' });
+                const warn = h('div', {});
+                const el = h('div', {}, form, note ? h('p', { class: 'cs-note' }, note) : null, warn, lists);
+                let token = 0;
+                const title = (t, n) => t.replace('%s', n.toLocaleString('de'));
+                const makeItem = it => {
+                    const badge = h('span', { class: 'cs-badge' });
+                    const li = h('li', {}, badge, ...it.nodes);
+                    li.badge = badge;
+                    return li;
+                };
+
+                async function render() {
+                    const my = ++token;
+                    let info = null;
+                    const need = prepare ? prepare() : null;
+                    if (need) {
+                        const hint = h('div', { class: 'cs-hint' }, 'Lade Fahrzeuge \u2026');
+                        lists.replaceChildren(hint);
+                        statusEl = hint;
+                        try { info = await need; }
+                        catch (e) { info = { failed: 1, total: 1 }; console.warn('[Zentrale Einstellungen]', e); }
+                        if (my !== token) return;   // eine neuere Anzeige hat \u00fcbernommen
+                    }
+                    warn.className = info?.failed ? 'cs-error' : '';
+                    warn.textContent = info?.failed
+                        ? `${info.failed} von ${info.total} Wachen nicht ladbar \u2013 die Fahrzeugliste ist unvollst\u00e4ndig. \u201eFahrzeugdaten neu laden\u201c versucht es erneut.`
+                        : '';
+                    const res = compute();
+                    lists.replaceChildren();
+                    if (res.message) { lists.append(h('div', { class: 'cs-hint' }, res.message)); return; }
+
+                    const okUl = h('ul', { class: 'cs-list' });
+                    const badUl = h('ul', { class: 'cs-list' });
+                    const okHead = h('li', { class: 'cs-head' }, title(correct, res.correct.length));
+                    const badHead = h('li', { class: 'cs-head' }, title(wrong, res.wrong.length));
+                    okUl.append(okHead);
+                    badUl.append(badHead);
+
+                    res.correct.forEach(it => okUl.append(makeItem(it)));
+                    const fixable = [];
+                    res.wrong.forEach(it => {
+                        const li = makeItem(it);
+                        badUl.append(li);
+                        if (it.apply) fixable.push({ li, apply: it.apply, bid: it.bid });
+                        else { li.classList.add('cs-danger'); li.badge.textContent = '\u274c'; }
+                    });
+
+                    const btn = h('button', { type: 'button', class: 'btn btn-success btn-xs cs-right' }, 'Einstellungen \u00fcbernehmen');
+                    btn.disabled = !fixable.length;
+                    badHead.append(btn);
+                    lists.append(okUl, badUl);
+
+                    btn.addEventListener('click', async e => {
+                        e.preventDefault();
+                        const dialog = el.closest('.cs-dialog');
+                        dialog?.classList.add('cs-busy');
+                        let aborted = false;
+                        const abort = h('button', { type: 'button', class: 'btn btn-danger btn-xs cs-right' }, 'Abbrechen');
+                        abort.addEventListener('click', ev => { ev.preventDefault(); aborted = true; abort.disabled = true; });
+                        okHead.append(abort);
+
+                        const bar = h('div', { class: 'progress-bar progress-bar-striped active', style: 'width:0%' });
+                        badHead.replaceChildren(h('div', { class: 'progress', style: 'margin:0' }, bar));
+
+                        const t0 = Date.now();
+                        let done = 0;
+                        const okBids = new Set();
+                        for (const it of fixable) {
+                            if (aborted) break;
+                            it.li.badge.textContent = '\u23f3\ufe0f';
+                            try {
+                                await it.apply();
+                                if (it.bid !== undefined) okBids.add(it.bid);
+                                it.li.badge.textContent = '\u2705';
+                                okHead.after(it.li);
+                            } catch (err) {
+                                console.warn('[Zentrale Einstellungen]', err);
+                                it.li.badge.textContent = '\u274c';
+                                it.li.title = String(err.message || err);
+                            }
+                            done++;
+                            const elapsed = Date.now() - t0;
+                            const remaining = (elapsed / done) * (fixable.length - done);
+                            bar.style.width = (done / fixable.length * 100) + '%';
+                            bar.textContent = [
+                                pct(done / fixable.length),
+                                `${Math.ceil(remaining / 1000).toLocaleString('de')}\u00a0s`,
+                                `ETA:\u00a0${new Date(Date.now() + remaining).toLocaleTimeString('de')}`,
+                            ].join(' / ');
+                        }
+                        await sleep(1000);
+                        for (const key of refresh) {
+                            if (typeof key === 'function') key(okBids);
+                            else await reload(key);
+                        }
+                        dialog?.classList.remove('cs-busy');
+                        render();
+                    });
+                }
+
+                form.addEventListener('change', render);
+                return { el, render };
+            }
+
+            // ---------- Pane: Freigaben (Krankenh\u00e4user / Zellen) ----------
+            function sharePane({ noun, filter, listKey, shareInput, taxEl, controls }) {
+                return makePane({
+                    controls,
+                    correct: `Passend eingestellte ${noun}: %s`,
+                    wrong: `Falsch eingestellte ${noun}: %s`,
+                    refresh: [listKey],
+                    compute() {
+                        const share = shareInput.checked;
+                        const tax = taxEl.get();
+                        const target = share ? (tax ? pct(tax / 100) : 'Kostenlos') : 'nicht geteilt';
+                        const correct = [];
+                        const wrong = [];
+                        list(listKey).filter(filter).forEach(b => {
+                            const shared = !!b.is_alliance_shared;
+                            const curTax = Number(b.alliance_share_credits_percentage || 0);
+                            const ok = share ? (shared && curTax === tax) : !shared;
+                            const current = shared ? (curTax ? pct(curTax / 100) : 'Kostenlos') : 'nicht geteilt';
+                            const nodes = [link(`/buildings/${b.id}`, b.caption), ': ', ...(ok ? [] : [current, ' \u27a1\ufe0f ']), target];
+                            if (ok) correct.push({ nodes });
+                            else wrong.push({
+                                nodes,
+                                apply: async () => {
+                                    if (shared !== share) await request(`/buildings/${b.id}/alliance`);
+                                    if (share) await request(`/buildings/${b.id}/alliance_costs/${tax / 10}`);
+                                },
+                            });
+                        });
+                        return { correct, wrong };
+                    },
+                });
+            }
+
+            // ---------- Pane: Fahrzeug-Konfiguration (alle gelten als "falsch") ----------
+            function configPane({ typeId, name, controls, ready, summary, fields }) {
+                return makePane({
+                    controls,
+                    correct: `Korrekt konfigurierte ${name}: %s Fahrzeuge`,
+                    wrong: `Falsch konfigurierte ${name}: %s Fahrzeuge`,
+                    note: NOTE_ALL,
+                    refresh: [forgetVehicles],
+                    prepare: () => (ready() ? null : ensureVehicles([typeId])),
+                    compute() {
+                        const msg = ready();
+                        if (msg) return { message: msg };
+                        const wrong = cachedVehicles().filter(v => v.vehicle_type === typeId).map(v => ({
+                            nodes: [link(`/vehicles/${v.id}`, v.caption), ': \u27a1\ufe0f ', summary()],
+                            apply: () => editVehicle(v.id, fields()),
+                            bid: v.building_id,
+                        }));
+                        return { correct: [], wrong };
+                    },
+                });
+            }
+
+            // ---------- Fenster ----------
+            function fillModal(body) {
+                const types = cache.types || {};
+                const finance = hasFinanceRights();
+                const tabs = [];
+
+                // Krankenh\u00e4user
+                const shareBeds = checkbox('Betten freigeben?', 'shareBeds', true);
+                const ownBedsTax = taxGroup('ownBedsTax');
+                ownBedsTax.classList.add('cs-grow');
+                const bedsToggle = () => ownBedsTax.querySelectorAll('button').forEach(b => { b.disabled = !shareBeds.input.checked; });
+                shareBeds.input.addEventListener('change', bedsToggle);
+                bedsToggle();
+                const isHospital = b => b.building_type === 4;
+                const ownBeds = sharePane({
+                    noun: 'Krankenh\u00e4user', filter: isHospital, listKey: 'buildings',
+                    shareInput: shareBeds.input, taxEl: ownBedsTax, controls: [shareBeds.label, ownBedsTax],
+                });
+                let bedsPane = ownBeds;
+                if (finance) {
+                    const allianceBedsTax = taxGroup('allianceBedsTax');
+                    const allianceBeds = sharePane({
+                        noun: 'Krankenh\u00e4user', filter: isHospital, listKey: 'allianceBuildings',
+                        shareInput: shareBeds.input, taxEl: allianceBedsTax, controls: [allianceBedsTax],
+                    });
+                    const t = makeTabs([{ title: 'Eigene Krankenh\u00e4user', pane: ownBeds }, { title: 'Verbands-Krankenh\u00e4user', pane: allianceBeds }]);
+                    t.start();
+                    bedsPane = t;
+                }
+                tabs.push({ title: 'Krankenh\u00e4user', pane: bedsPane });
+
+                // Zellen
+                const shareCells = checkbox('Zellen freigeben?', 'shareCells', true);
+                const ownCellsTax = taxGroup('ownCellsTax');
+                ownCellsTax.classList.add('cs-grow');
+                const cellsToggle = () => ownCellsTax.querySelectorAll('button').forEach(b => { b.disabled = !shareCells.input.checked; });
+                shareCells.input.addEventListener('change', cellsToggle);
+                cellsToggle();
+                const isCell = b => [6, 16, 19, 29].includes(b.building_type);
+                const ownCells = sharePane({
+                    noun: 'Geb\u00e4ude', filter: isCell, listKey: 'buildings',
+                    shareInput: shareCells.input, taxEl: ownCellsTax, controls: [shareCells.label, ownCellsTax],
+                });
+                let cellsPane = ownCells;
+                if (finance) {
+                    const allianceCellsTax = taxGroup('allianceCellsTax');
+                    const allianceCells = sharePane({
+                        noun: 'Geb\u00e4ude', filter: isCell, listKey: 'allianceBuildings',
+                        shareInput: shareCells.input, taxEl: allianceCellsTax, controls: [allianceCellsTax],
+                    });
+                    const t = makeTabs([{ title: 'Eigene Zellen', pane: ownCells }, { title: 'Verbands-Zellen', pane: allianceCells }]);
+                    t.start();
+                    cellsPane = t;
+                }
+                tabs.push({ title: 'Zellen', pane: cellsPane });
+
+                // ELW 1 (SEG)
+                {
+                    const enabled = checkbox('Sprechw\u00fcnsche automatisch bearbeiten?', 'elw1Enabled', true);
+                    const own = checkbox('Nur eigene Krankenh\u00e4user?', 'elw1Own');
+                    const ext = checkbox('Nur Krankenh\u00e4user mit passender Erweiterung?', 'elw1Extension');
+                    const auto = checkbox('Pendelverkehr aktivieren?', 'elw1Automatic');
+                    const general = checkbox('Allgemeine Einstellung?', 'elw1OwnSettings');
+                    const tax = select('elw1Tax', 'Maximale Verbandsabgabe', taxOptions());
+                    const dist = select('elw1Distance', 'Maximale Entfernung', distanceOptions());
+                    const free = select('elw1Free', 'Pl\u00e4tze freilassen', [0, 1, 2, 3, 4, 5]);
+                    const dependents = [own.input, ext.input, auto.input, general.input, tax, dist, free];
+                    const toggle = () => dependents.forEach(el => { el.disabled = !enabled.input.checked; });
+                    enabled.input.addEventListener('change', toggle);
+                    toggle();
+                    const flags = () => [enabled, own, ext, auto, general].map(c => (c.input.checked ? '\u2705' : '\u274c')).join('');
+                    tabs.push({
+                        title: 'ELW 1 (SEG)',
+                        pane: configPane({
+                            typeId: 59, name: 'ELW 1 (SEG)',
+                            controls: [enabled.label, own.label, ext.label, auto.label, general.label, tax, dist, free],
+                            ready: () => (enabled.input.checked && [tax, dist, free].some(s => s.value === '-1') ? HINT : null),
+                            summary: () => `${flags()} ${tax.value}\u00a0%; ${dist.value}\u00a0km; ${free.value}\u00a0Pl\u00e4tze`,
+                            fields: () => ({
+                                'vehicle[use_general_transport_settings]': Number(general.input.checked),
+                                'vehicle[hospital_automatic]': Number(enabled.input.checked),
+                                'vehicle[hospital_own]': Number(own.input.checked),
+                                'vehicle[hospital_right_building_extension]': Number(ext.input.checked),
+                                'vehicle[hospital_automatic_return]': Number(auto.input.checked),
+                                'vehicle[hospital_max_price]': Number(tax.value),
+                                'vehicle[hospital_max_distance]': Number(dist.value),
+                                'vehicle[hospital_free_space]': Number(free.value),
+                            }),
+                        }),
+                    });
+                }
+
+                // FuStW (DGL)
+                {
+                    const enabled = checkbox('Sprechw\u00fcnsche automatisch bearbeiten?', 'fustwDglEnabled', true);
+                    const own = checkbox('Nur eigene Zellen?', 'fustwDglOwn');
+                    const general = checkbox('Allgemeine Einstellung?', 'fustwDglOwnSettings');
+                    const tax = select('fustwDglTax', 'Maximale Verbandsabgabe', taxOptions());
+                    const dist = select('fustwDglDistance', 'Maximale Entfernung', distanceOptions());
+                    const free = select('fustwDglFree', 'Pl\u00e4tze freilassen', [0, 1, 2, 3, 4, 5]);
+                    const delay = h('input', {
+                        type: 'number', min: '0', max: '240', class: 'form-control',
+                        placeholder: 'Verz\u00f6gerung in Minuten (leer = globaler Standardwert)',
+                        title: 'Verz\u00f6gerung in Minuten (leer = globaler Standardwert)',
+                    });
+                    const dependents = [own.input, general.input, tax, dist, free, delay];
+                    const toggle = () => dependents.forEach(el => { el.disabled = !enabled.input.checked; });
+                    enabled.input.addEventListener('change', toggle);
+                    toggle();
+                    const flags = () => [enabled, own, general].map(c => (c.input.checked ? '\u2705' : '\u274c')).join('');
+                    const X = 'vehicle[vehicle_extra_information_attributes]';
+                    tabs.push({
+                        title: 'FuStW (DGL)',
+                        pane: configPane({
+                            typeId: 103, name: 'FuStW (DGL)',
+                            controls: [enabled.label, own.label, general.label, tax, dist, free, delay],
+                            ready: () => (enabled.input.checked && [tax, dist, free].some(s => s.value === '-1') ? HINT : null),
+                            summary: () => `${flags()} ${tax.value}\u00a0%; ${dist.value}\u00a0km; ${free.value}\u00a0Pl\u00e4tze; ` +
+                                (delay.value === '' ? 'Standard-Verz\u00f6gerung' : `${delay.value}\u00a0min`),
+                            fields: () => ({
+                                'vehicle[use_general_transport_settings]': Number(general.input.checked),
+                                [`${X}[police_cell_automatic]`]: Number(enabled.input.checked),
+                                [`${X}[police_cell_own]`]: Number(own.input.checked),
+                                [`${X}[police_cell_max_price]`]: Number(tax.value),
+                                [`${X}[police_cell_max_distance]`]: Number(dist.value),
+                                [`${X}[police_cell_free_space]`]: Number(free.value),
+                                'vehicle[prisoner_transportation_delay]': Number(delay.value),
+                            }),
+                        }),
+                    });
+                }
+
+                // GRTW
+                {
+                    const modes = {
+                        0: 'Max. 7 leichtverletzte Patienten',
+                        1: 'Max. 3 Patienten (auch Schwerverletzte), Notarzt als Besatzung n\u00f6tig',
+                    };
+                    const mode = select('grtwMode', 'Modus ausw\u00e4hlen', [{ value: 0, text: modes[0] }, { value: 1, text: modes[1] }]);
+                    tabs.push({
+                        title: 'GRTW',
+                        pane: configPane({
+                            typeId: 73, name: 'GRTW', controls: [mode],
+                            ready: () => (mode.value === '-1' ? HINT : null),
+                            summary: () => modes[mode.value],
+                            fields: () => ({ 'vehicle[vehicle_mode]': Number(mode.value) }),
+                        }),
+                    });
+                }
+
+                // Zugfahrzeuge
+                {
+                    const trailerIds = Object.keys(types).filter(id => types[id]?.isTrailer)
+                        .sort((a, b) => String(types[a].caption).localeCompare(String(types[b].caption), 'de'));
+                    const trailerSel = select('', 'Anh\u00e4nger ausw\u00e4hlen', trailerIds.map(id => ({ value: id, text: types[id].caption })));
+                    const random = checkbox('Zuf\u00e4lliges Zugfahrzeug?', 'randomTowing');
+                    const towingSel = select('', 'Zugfahrzeug ausw\u00e4hlen');
+                    const toggle = () => { towingSel.disabled = random.input.checked; };
+                    random.input.addEventListener('change', toggle);
+                    toggle();
+                    trailerSel.addEventListener('change', () => {
+                        towingSel.replaceChildren(towingSel.titleOption);
+                        towingSel.titleOption.selected = true;
+                        (types[trailerSel.value]?.tractiveVehicles || []).forEach(v => {
+                            if (types[v]) towingSel.append(new Option(types[v].caption, String(v)));
+                        });
+                    });
+
+                    const findTowing = (trailer, towingType, used) => {
+                        const vehicles = cachedVehicles();
+                        const cap = String(trailer.caption || '');
+                        const roman = cap.match(/[^IVXLCDM][IVXLCDM]+$/)?.[0] ?? '';
+                        const arabic = cap.match(/\D\d+$/)?.[0] ?? '';
+                        const fits = v => !used.has(v.id) && v.vehicle_type === towingType && v.building_id === trailer.building_id;
+                        const found = vehicles.find(v => fits(v)
+                            && (roman ? String(v.caption || '').endsWith(roman) : true)
+                            && (arabic ? String(v.caption || '').endsWith(arabic) : true)) ?? vehicles.find(fits);
+                        if (found) used.add(found.id);
+                        return found;
+                    };
+
+                    const towingPane = makePane({
+                        controls: [trailerSel, random.label, towingSel],
+                        correct: 'Korrektes Zugfahrzeug: %s Fahrzeuge',
+                        wrong: 'Falsches Zugfahrzeug: %s Fahrzeuge',
+                        note: 'Die Zugfahrzeugerkennung arbeitet aktuell sehr primitiv und arbeitet gr\u00f6\u00dftenteils mit den Namen und ' +
+                            'vergleicht, ob Anh\u00e4nger & Zugfahrzeug auf die gleiche (r\u00f6mische oder arabische) Zahl enden. Wenn nein, wird ' +
+                            'stattdessen das erste Fahrzeug des Types, welches noch nicht verwendet wurde, auf dieser Wache gew\u00e4hlt.',
+                        refresh: [forgetVehicles],
+                        prepare: () => {
+                            if (trailerSel.value === '-1' || (!random.input.checked && towingSel.value === '-1')) return null;
+                            // Das Zugfahrzeug muss auf derselben Wache stehen wie der Anh\u00e4nger. Es reicht also,
+                            // die Wachen zu laden, in denen der Anh\u00e4ngertyp stehen kann (dort kommt die ganze Fahrzeugliste mit).
+                            return ensureVehicles([Number(trailerSel.value)]);
+                        },
+                        compute() {
+                            if (trailerSel.value === '-1' || (!random.input.checked && towingSel.value === '-1')) return { message: HINT };
+                            const vehicles = cachedVehicles();
+                            const trailers = vehicles.filter(v => v.vehicle_type === Number(trailerSel.value));
+                            const used = new Set();
+                            const correct = [];
+                            const wrong = [];
+                            trailers.forEach(v => {
+                                const towing = random.input.checked ? null : findTowing(v, Number(towingSel.value), used);
+                                const ok = random.input.checked
+                                    ? !!v.tractive_random
+                                    : (!v.tractive_random && towing && v.tractive_vehicle_id === towing.id);
+                                const target = random.input.checked ? '\ud83c\udfb2'
+                                    : (towing ? link(`/vehicles/${towing.id}`, towing.caption) : '\u26a0\ufe0f Kein passendes Zugfahrzeug gefunden!');
+                                const cur = v.tractive_random ? '\ud83c\udfb2'
+                                    : (v.tractive_vehicle_id
+                                        ? link(`/vehicles/${v.tractive_vehicle_id}`, vehicles.find(x => x.id === v.tractive_vehicle_id)?.caption || `#${v.tractive_vehicle_id}`)
+                                        : 'keins');
+                                const nodes = [link(`/vehicles/${v.id}`, v.caption), ': ', ...(ok ? [] : [cur, ' \u27a1\ufe0f ']), target];
+                                if (ok) { correct.push({ nodes }); return; }
+                                if (!random.input.checked && !towing) { wrong.push({ nodes }); return; }
+                                const data = { 'vehicle[tractive_random]': Number(random.input.checked) };
+                                if (towing) data['vehicle[tractive_vehicle_id]'] = towing.id;
+                                wrong.push({ nodes, apply: () => editVehicle(v.id, data), bid: v.building_id });
+                            });
+                            return { correct, wrong };
+                        },
+                    });
+                    tabs.push({ title: 'Zugfahrzeuge', pane: towingPane });
+                }
+
+                // Ausr\u00fcstung
+                {
+                    const eqTypes = new Map();
+                    list('equipment').forEach(e => eqTypes.set(e.equipment_type, { caption: e.caption, size: e.size }));
+                    const eqSel = select('', 'Ausr\u00fcstung ausw\u00e4hlen', [...eqTypes].map(([value, { caption }]) => ({ value, text: caption })));
+                    const logSel = select('', 'Logistik-Fahrzeug ausw\u00e4hlen');
+                    eqSel.addEventListener('change', () => {
+                        logSel.replaceChildren(logSel.titleOption);
+                        logSel.titleOption.selected = true;
+                        if (eqSel.value === '-1') return;
+                        const size = eqTypes.get(eqSel.value)?.size ?? 0;
+                        Object.entries(types).filter(([, t]) => (t?.equipmentCapacity ?? 0) >= size)
+                            .forEach(([id, t]) => logSel.append(new Option(t.caption, String(id))));
+                    });
+
+                    const eqPane = makePane({
+                        controls: [eqSel, logSel],
+                        correct: 'Korrektes Logistikfahrzeug: %s Ausr\u00fcstungen',
+                        wrong: 'Falsches Logistikfahrzeug: %s Ausr\u00fcstungen',
+                        note: 'Diese Funktion ist zum halbwegs funktionieren gedacht, nicht zum gut aussehen.',
+                        refresh: ['equipment'],
+                        prepare: () => (eqSel.value === '-1' || logSel.value === '-1' ? null : ensureVehicles([Number(logSel.value)])),
+                        compute() {
+                            if (eqSel.value === '-1' || logSel.value === '-1') return { message: HINT };
+                            const vehicles = cachedVehicles();
+                            const correct = [];
+                            const wrong = [];
+                            list('equipment').filter(e => e.equipment_type === eqSel.value).forEach(e => {
+                                const logistic = vehicles.find(v => v.building_id === Number(e.building_id) && v.vehicle_type === Number(logSel.value));
+                                const ok = !!logistic && logistic.id === Number(e.assigned_vehicle_id);
+                                const cur = vehicles.find(v => v.id === Number(e.assigned_vehicle_id));
+                                const building = list('buildings').find(b => b.id === e.building_id);
+                                const nodes = [
+                                    e.caption, ': ',
+                                    ...(ok ? [] : [cur?.caption ?? '', ' \u27a1\ufe0f ']),
+                                    ...(logistic ? [logistic.caption] : [
+                                        '\u26a0\ufe0f Kein passendes Logistik-Fahrzeug gefunden! ',
+                                        ...(building ? [link(`/buildings/${e.building_id}`, `(${building.caption})`)] : []),
+                                    ]),
+                                ];
+                                if (ok) correct.push({ nodes });
+                                else if (logistic) wrong.push({ nodes, apply: () => assignEquipment(e, logistic.id) });
+                                else wrong.push({ nodes });
+                            });
+                            return { correct, wrong };
+                        },
+                    });
+                    tabs.push({ title: 'Ausr\u00fcstung', pane: eqPane });
+                }
+
+                const main = makeTabs(tabs);
+                main.start();
+                const reloadBtn = h('button', { type: 'button', class: 'btn btn-default btn-xs' }, 'Fahrzeugdaten neu laden');
+                reloadBtn.addEventListener('click', () => { forgetVehicles(); main.render(); });
+                body.append(main.el, h('p', { class: 'cs-note' },
+                    'Wenn Werte offensichtlich falsch sind, kann es helfen, das Spiel einmal neu zu laden. ', reloadBtn));
+            }
+
+            // ---------- Overlay ----------
+            ctx.addStyle(`
+                #${MODAL_ID} { position:fixed; top:0; right:0; bottom:0; left:0; z-index:3000; background:rgba(0,0,0,.5);
+                    display:flex; justify-content:center; align-items:flex-start; padding:30px 15px; overflow:auto; }
+                #${MODAL_ID} .cs-dialog { position:relative; background:#fff; color:#333; border-radius:6px; width:min(1250px,100%);
+                    max-height:calc(100vh - 60px); overflow:auto; padding:15px; box-sizing:border-box; }
+                body.dark #${MODAL_ID} .cs-dialog { background:#2b2b2b; color:#eee; }
+                #${MODAL_ID} .cs-close { position:sticky; top:0; float:right; z-index:2; cursor:pointer; font-size:24px; line-height:1; }
+                #${MODAL_ID} .cs-dialog.cs-busy .cs-close { display:none; }
+                #${MODAL_ID} .cs-dialog.cs-busy .nav-tabs, #${MODAL_ID} .cs-dialog.cs-busy .cs-form { pointer-events:none; opacity:.55; }
+                #${MODAL_ID} .cs-form { display:flex; flex-wrap:wrap; gap:1em; align-items:center; margin:12px 0; }
+                #${MODAL_ID} .cs-form > * { flex:1 1 0; min-width:180px; }
+                #${MODAL_ID} .cs-form > .btn-group { flex:0 0 auto; }
+                #${MODAL_ID} .cs-form > .cs-grow { flex:1 1 0; }
+                #${MODAL_ID} .cs-check { font-weight:normal; margin:0; text-align:right; }
+                #${MODAL_ID} .cs-note, #${MODAL_ID} .cs-hint { margin:8px 0; }
+                #${MODAL_ID} .cs-lists { display:flex; gap:1em; align-items:flex-start; }
+                #${MODAL_ID} .cs-list { flex:1 1 0; margin:0; padding:0; list-style:none; min-width:0; }
+                #${MODAL_ID} .cs-list li { padding:10px 15px; margin-bottom:-1px; border:1px solid #ddd; background:#fff; color:#333; }
+                body.dark #${MODAL_ID} .cs-list li { background:#3a3a3a; border-color:#000; color:#fff; }
+                #${MODAL_ID} .cs-list li.cs-head { font-weight:bold; background:#f5f5f5; }
+                body.dark #${MODAL_ID} .cs-list li.cs-head { background:#505050; }
+                #${MODAL_ID} .cs-list li.cs-danger { background:#f2dede; }
+                body.dark #${MODAL_ID} .cs-list li.cs-danger { background:rgb(67,26,26); }
+                #${MODAL_ID} .cs-badge { float:right; }
+                #${MODAL_ID} .cs-right { float:right; margin-left:6px; }
+                #${MODAL_ID} .cs-error { margin:10px 0; padding:8px 12px; border-radius:4px; background:#f2dede; color:#a94442; }
+            `);
+
+            let overlay = null;
+            const closeModal = () => { if (overlay) { overlay.remove(); overlay = null; } };
+
+            async function openModal() {
+                closeModal();
+                const dialog = h('div', { class: 'cs-dialog' });
+                const close = h('span', { class: 'cs-close', title: 'Schlie\u00dfen' }, '\u00d7');
+                close.addEventListener('click', closeModal);
+                statusEl = h('span', {}, 'Lade Daten \u2026');
+                const body = h('div', {}, statusEl);
+                dialog.append(close, body);
+                overlay = h('div', { id: MODAL_ID }, dialog);
+                overlay.addEventListener('mousedown', e => {
+                    if (e.target === overlay && !dialog.classList.contains('cs-busy')) closeModal();
+                });
+                document.body.append(overlay);
+                const mine = overlay;
+
+                // Verbandsrechte zuerst: Verbandsgeb\u00e4ude werden nur mit Finanzrechten gebraucht
+                await loadRoles();
+                await Promise.all([
+                    loadTypes(), load('buildings'), load('equipment'),
+                    hasFinanceRights() ? load('allianceBuildings') : Promise.resolve(),
+                ]);
+                if (overlay !== mine) return;   // zwischenzeitlich geschlossen
+
+                body.replaceChildren();
+                const problems = Object.keys(errors);
+                if (problems.length) {
+                    body.append(h('div', { class: 'cs-error' },
+                        h('b', {}, 'Nicht alles konnte geladen werden:'),
+                        h('ul', { style: 'margin:4px 0 0' },
+                            ...problems.map(k => h('li', {}, `${LABELS[k] || k}: ${errors[k].message}`)))));
+                }
+                fillModal(body);
+            }
+
+            ctx.on(document, 'keydown', e => { if (e.key === 'Escape') closeModal(); });
+
+            // ---------- Men\u00fceintrag ----------
+            const triggerA = h('a', { href: '#' },
+                h('img', { src: '/favicon.ico', width: '24', height: '24' }), '\u00a0Zentrale Einstellungen');
+            triggerA.addEventListener('click', e => { e.preventDefault(); openModal(); });
+            const triggerLi = h('li', { class: 'lsstb-central-settings' }, triggerA);
+            const ensureTrigger = () => {
+                if (triggerLi.isConnected) return;
+                document.querySelector('#menu_profile + .dropdown-menu > li.divider')?.before(triggerLi);
+            };
+            ensureTrigger();
+            ctx.interval(ensureTrigger, 2000);
+
+            ctx.onCleanup(() => { closeModal(); triggerLi.remove(); });
         },
     });
-
     // ======================================================================
     // NEUES MODUL HINZUFÜGEN – Vorlage (einfach kopieren und ausfüllen):
     //
