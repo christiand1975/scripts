@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         LSS Fahrzeug-Uebersicht
+// @name         LSS Fahrzeug-Übersicht
 // @namespace    https://www.leitstellenspiel.de/
-// @version      1.1.0
-// @description  Zeigt in der Leitstelle einen Tab mit einer tabellarischen Uebersicht aller Fahrzeuge der zugehÃ¶rigen Wachen inkl. FMS-Status (S1-S6), sowie einen zweiten Tab mit einer Auswertung Fahrzeuge pro Wache
+// @version      1.2.0
+// @description  Zeigt in der Leitstelle einen Tab mit einer tabellarischen Übersicht aller Fahrzeuge der zugehörigen Wachen inkl. FMS-Status (S1-S6), sowie einen zweiten Tab mit einer Auswertung Fahrzeuge pro Wache (filterbar nach "hat Fahrzeug" / "fehlt Fahrzeug")
 // @author       Grisu
 // @match        https://www.leitstellenspiel.de/buildings/*
 // @grant        GM_xmlhttpRequest
@@ -17,7 +17,7 @@
   const STYLE_ID  = 'grisu-fahrzeug-style';
   const LSS_BASE  = 'https://www.leitstellenspiel.de';
 
-  // FMS-Status (Standard BOS-Funk, gilt auch fÃ¼r LSS)
+  // FMS-Status (Standard BOS-Funk, gilt auch für LSS)
   const FMS_INFO = {
     '1': { text: 'Frei Funk',        cls: 'badge-ok' },
     '2': { text: 'Frei Wache',       cls: 'badge-ok' },
@@ -32,7 +32,7 @@
   let vehicleCache = null;
   let vehicleCachePromise = null;
 
-  // â”€â”€â”€ Hilfsfunktionen â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ─── Hilfsfunktionen ───────────────────────────────────────────────────────
 
   function fetchDoc(url) {
     return new Promise((resolve, reject) => {
@@ -66,7 +66,7 @@
       .replace(/"/g, '&quot;');
   }
 
-  // â”€â”€â”€ CSS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ─── CSS ───────────────────────────────────────────────────────────────────
 
   function injectStyles() {
     if (document.getElementById(STYLE_ID)) return;
@@ -74,19 +74,19 @@
     s.id = STYLE_ID;
     s.textContent = `
 #${TAB_ID}-panel, #${TAB_ID2}-panel { padding: 12px 4px; font-size: 13px; }
-#${TAB_ID}-panel .grisu-search {
+#${TAB_ID}-panel .grisu-search, #${TAB_ID2}-panel .grisu-search {
   width: 100%; max-width: 360px; margin-bottom: 12px; padding: 5px 10px;
   border: 1px solid #999 !important; border-radius: 4px; font-size: 13px;
   box-sizing: border-box; color: #222 !important; background: #fff !important;
 }
-#${TAB_ID}-panel .grisu-filter-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; align-items: center; }
-#${TAB_ID}-panel .grisu-btn-filter {
+#${TAB_ID}-panel .grisu-filter-row, #${TAB_ID2}-panel .grisu-filter-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; align-items: center; }
+#${TAB_ID}-panel .grisu-btn-filter, #${TAB_ID2}-panel .grisu-btn-filter {
   padding: 4px 12px; border-radius: 12px; border: 2px solid #222 !important;
   background: #333 !important; color: #fff !important; cursor: pointer;
   font-size: 12px; font-weight: 600 !important; white-space: nowrap;
 }
-#${TAB_ID}-panel .grisu-btn-filter:hover { background: #111 !important; border-color: #000 !important; }
-#${TAB_ID}-panel .grisu-btn-filter.active { background: #0066cc !important; color: #fff !important; border-color: #004499 !important; }
+#${TAB_ID}-panel .grisu-btn-filter:hover, #${TAB_ID2}-panel .grisu-btn-filter:hover { background: #111 !important; border-color: #000 !important; }
+#${TAB_ID}-panel .grisu-btn-filter.active, #${TAB_ID2}-panel .grisu-btn-filter.active { background: #0066cc !important; color: #fff !important; border-color: #004499 !important; }
 #${TAB_ID}-panel .grisu-table-wrap, #${TAB_ID2}-panel .grisu-table-wrap { overflow-x: auto; }
 #${TAB_ID}-panel table.grisu-tbl, #${TAB_ID2}-panel table.grisu-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
 #${TAB_ID}-panel table.grisu-tbl { min-width: 700px; }
@@ -100,6 +100,7 @@
   color: #fff !important; background: #111 !important;
 }
 #${TAB_ID}-panel table.grisu-tbl tr:hover td, #${TAB_ID2}-panel table.grisu-tbl tr:hover td { background: #1e1e2e !important; }
+#${TAB_ID2}-panel table.grisu-tbl td.grisu-hit { font-weight: 700; color: #7cfc00 !important; }
 #${TAB_ID}-panel .grisu-badge {
   display: inline-block; padding: 2px 7px; border-radius: 10px; font-size: 11px;
   font-weight: 600; white-space: nowrap;
@@ -110,13 +111,13 @@
 #${TAB_ID}-panel .badge-none    { background:#555    !important; color:#fff !important; border:1px solid #333; }
 #${TAB_ID}-panel .grisu-loading, #${TAB_ID2}-panel .grisu-loading { padding:20px; color:#333 !important; text-align:center; }
 #${TAB_ID}-panel .grisu-error, #${TAB_ID2}-panel .grisu-error   { padding:20px; color:#cc2200 !important; font-weight:600; }
-#${TAB_ID}-panel .grisu-summary { margin-bottom:10px; color:#333 !important; font-size:12px; }
+#${TAB_ID}-panel .grisu-summary, #${TAB_ID2}-panel .grisu-summary { margin-bottom:10px; color:#333 !important; font-size:12px; }
 #${TAB_ID}-panel .grisu-link, #${TAB_ID2}-panel .grisu-link    { color:#66aaff !important; text-decoration:none; }
 #${TAB_ID}-panel .grisu-link:hover, #${TAB_ID2}-panel .grisu-link:hover { text-decoration:underline; }
 #${TAB_ID}-panel .grisu-col-name { min-width:180px; }
 #${TAB_ID}-panel .grisu-col-wache { min-width:140px; }
-#${TAB_ID}-panel .sort-asc::after, #${TAB_ID2}-panel .sort-asc::after  { content:' â–²'; font-size:10px; }
-#${TAB_ID}-panel .sort-desc::after, #${TAB_ID2}-panel .sort-desc::after { content:' â–¼'; font-size:10px; }
+#${TAB_ID}-panel .sort-asc::after, #${TAB_ID2}-panel .sort-asc::after  { content:' ▲'; font-size:10px; }
+#${TAB_ID}-panel .sort-desc::after, #${TAB_ID2}-panel .sort-desc::after { content:' ▼'; font-size:10px; }
 #${TAB_ID2}-panel .grisu-wache-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
@@ -133,7 +134,7 @@
     document.head.appendChild(s);
   }
 
-  // â”€â”€â”€ Tabs einfÃ¼gen â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ─── Tabs einfügen ─────────────────────────────────────────────────────────
 
   function findTabContainer() {
     return document.querySelector('ul.nav-tabs');
@@ -144,7 +145,7 @@
     if (!ul || document.getElementById(TAB_ID + '-tab')) return false;
 
     const li = document.createElement('li');
-    li.innerHTML = `<a id="${TAB_ID}-tab" href="#${TAB_ID}-panel" data-toggle="tab">Fahrzeug-Uebersicht</a>`;
+    li.innerHTML = `<a id="${TAB_ID}-tab" href="#${TAB_ID}-panel" data-toggle="tab">🚒 Fahrzeug-Übersicht</a>`;
     ul.appendChild(li);
 
     const tabContent = document.querySelector('.tab-content');
@@ -153,7 +154,7 @@
     const panel = document.createElement('div');
     panel.id = TAB_ID + '-panel';
     panel.className = 'tab-pane';
-    panel.innerHTML = `<p class="grisu-loading">Tab anklicken zum Ladenâ€¦</p>`;
+    panel.innerHTML = `<p class="grisu-loading">Tab anklicken zum Laden…</p>`;
     tabContent.appendChild(panel);
 
     let loaded = false;
@@ -168,7 +169,7 @@
     if (!ul || document.getElementById(TAB_ID2 + '-tab')) return false;
 
     const li = document.createElement('li');
-    li.innerHTML = `<a id="${TAB_ID2}-tab" href="#${TAB_ID2}-panel" data-toggle="tab">Fahrzeuge pro Wache</a>`;
+    li.innerHTML = `<a id="${TAB_ID2}-tab" href="#${TAB_ID2}-panel" data-toggle="tab">🏠 Fahrzeuge pro Wache</a>`;
     ul.appendChild(li);
 
     const tabContent = document.querySelector('.tab-content');
@@ -177,7 +178,7 @@
     const panel = document.createElement('div');
     panel.id = TAB_ID2 + '-panel';
     panel.className = 'tab-pane';
-    panel.innerHTML = `<p class="grisu-loading">Tab anklicken zum Ladenâ€¦</p>`;
+    panel.innerHTML = `<p class="grisu-loading">Tab anklicken zum Laden…</p>`;
     tabContent.appendChild(panel);
 
     let loaded = false;
@@ -187,7 +188,7 @@
     return true;
   }
 
-  // â”€â”€â”€ Fahrzeugtabelle parsen â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ─── Fahrzeugtabelle parsen ─────────────────────────────────────────────────
 
   function parseVehicleTable(doc) {
     const rows = [...doc.querySelectorAll('#vehicle_table tbody tr')];
@@ -218,7 +219,7 @@
     });
   }
 
-  // â”€â”€â”€ Daten laden (gecacht) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ─── Daten laden (gecacht) ──────────────────────────────────────────────────
 
   function loadVehicles() {
     if (vehicleCache) return Promise.resolve(vehicleCache);
@@ -235,7 +236,7 @@
   }
 
   async function loadData(panel) {
-    panel.innerHTML = `<p class="grisu-loading">â³ Lade Fahrzeugdatenâ€¦</p>`;
+    panel.innerHTML = `<p class="grisu-loading">⏳ Lade Fahrzeugdaten…</p>`;
     try {
       const vehicles = await loadVehicles();
       if (vehicles.length === 0) {
@@ -249,7 +250,7 @@
   }
 
   async function loadDataPerWache(panel) {
-    panel.innerHTML = `<p class="grisu-loading">â³ Lade Fahrzeugdatenâ€¦</p>`;
+    panel.innerHTML = `<p class="grisu-loading">⏳ Lade Fahrzeugdaten…</p>`;
     try {
       const vehicles = await loadVehicles();
       if (vehicles.length === 0) {
@@ -262,7 +263,7 @@
     }
   }
 
-  // â”€â”€â”€ Tab 1: Tabelle rendern â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ─── Tab 1: Tabelle rendern ─────────────────────────────────────────────────
 
   function renderTable(panel, vehicles) {
     let searchVal  = '';
@@ -313,14 +314,14 @@
       const countNotReady  = vehicles.filter(v => v.fmsCode === '6').length;
 
       let html = `
-        <input class="grisu-search" type="text" placeholder="ðŸ” Fahrzeug, Wache oder Typ suchenâ€¦" value="${escHtml(searchVal)}" id="${TAB_ID}-search">
+        <input class="grisu-search" type="text" placeholder="🔍 Fahrzeug, Wache oder Typ suchen…" value="${escHtml(searchVal)}" id="${TAB_ID}-search">
         <div class="grisu-filter-row">
           <span style="font-size:12px;color:#222;font-weight:700;margin-right:4px;">Filter:</span>
           <button class="grisu-btn-filter ${filterMode==='all'?'active':''}"      data-filter="all">Alle (${vehicles.length})</button>
-          <button class="grisu-btn-filter ${filterMode==='free'?'active':''}"     data-filter="free">ðŸŸ¢ Frei (${countFree})</button>
-          <button class="grisu-btn-filter ${filterMode==='busy'?'active':''}"     data-filter="busy">ðŸŸ  Im Einsatz (${countBusy})</button>
-          <button class="grisu-btn-filter ${filterMode==='sprech'?'active':''}"   data-filter="sprech">ðŸ”´ Sprechwunsch (${countSprech})</button>
-          <button class="grisu-btn-filter ${filterMode==='notready'?'active':''}" data-filter="notready">âš« Nicht einsatzbereit (${countNotReady})</button>
+          <button class="grisu-btn-filter ${filterMode==='free'?'active':''}"     data-filter="free">🟢 Frei (${countFree})</button>
+          <button class="grisu-btn-filter ${filterMode==='busy'?'active':''}"     data-filter="busy">🟠 Im Einsatz (${countBusy})</button>
+          <button class="grisu-btn-filter ${filterMode==='sprech'?'active':''}"   data-filter="sprech">🔴 Sprechwunsch (${countSprech})</button>
+          <button class="grisu-btn-filter ${filterMode==='notready'?'active':''}" data-filter="notready">⚫ Nicht einsatzbereit (${countNotReady})</button>
         </div>
         <div class="grisu-summary">${filtered.length} von ${vehicles.length} Fahrzeugen</div>
         <div class="grisu-table-wrap">
@@ -340,9 +341,9 @@
           <tr>
             <td class="grisu-col-wache">${v.buildingHref ? `<a class="grisu-link" href="${escHtml(v.buildingHref)}" target="_blank">${escHtml(v.buildingName)}</a>` : escHtml(v.buildingName)}</td>
             <td class="grisu-col-name">${v.vehicleId ? `<a class="grisu-link" href="/vehicles/${v.vehicleId}" target="_blank">${escHtml(v.name)}</a>` : escHtml(v.name)}</td>
-            <td>${escHtml(v.typeLabel || 'â€“')}</td>
-            <td><span class="grisu-badge ${info.cls}">S${v.fmsCode || '?'} Â· ${escHtml(info.text)}</span></td>
-            <td style="text-align:center">${escHtml(v.crew || 'â€“')}</td>
+            <td>${escHtml(v.typeLabel || '–')}</td>
+            <td><span class="grisu-badge ${info.cls}">S${v.fmsCode || '?'} · ${escHtml(info.text)}</span></td>
+            <td style="text-align:center">${escHtml(v.crew || '–')}</td>
           </tr>`;
       }
 
@@ -384,10 +385,10 @@
     render();
   }
 
-  // â”€â”€â”€ Tab 2: Fahrzeuge pro Wache rendern â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ─── Tab 2: Fahrzeuge pro Wache rendern ────────────────────────────────────
 
-  // Vereinfacht Fahrzeugnamen fÃ¼r die Gruppierung:
-  // "BePol LA 0001 - DHuFÃ¼Kw/1" -> "DHuFÃ¼Kw"
+  // Vereinfacht Fahrzeugnamen für die Gruppierung:
+  // "BePol LA 0001 - DHuFüKw/1" -> "DHuFüKw"
   // (alles vor " - " sowie alles ab "/" wird ignoriert)
   function stripNumbering(name) {
     if (!name) return name;
@@ -400,8 +401,8 @@
   }
 
   function renderPerWache(panel, vehicles) {
-    // Gruppieren: Wache -> Fahrzeugtyp -> Anzahl
-    const wachen = new Map(); // buildingName -> { href, types: Map(typeLabel -> count) }
+    // Gruppieren: Wache -> Fahrzeugname -> Anzahl
+    const wachen = new Map(); // buildingName -> { href, types: Map(name -> count) }
 
     for (const v of vehicles) {
       const key = v.buildingName || '(unbekannte Wache)';
@@ -416,46 +417,95 @@
     // Wachen alphabetisch sortieren
     const wacheNames = [...wachen.keys()].sort((a, b) => a.localeCompare(b, 'de'));
 
-    let html = `<div class="grisu-summary">${wacheNames.length} Wachen Â· ${vehicles.length} Fahrzeuge gesamt</div>`;
-    html += `<div class="grisu-wache-grid">`;
+    // Filterzustand
+    let terms = [];       // Suchbegriffe (klein geschrieben, Teilstring-Match)
+    let mode  = 'all';    // all | has | missing
 
-    for (const wacheName of wacheNames) {
-      const entry = wachen.get(wacheName);
-      // Fahrzeugnamen alphabetisch sortieren
-      const typeNames = [...entry.types.keys()].sort((a, b) => a.localeCompare(b, 'de'));
-      const total = [...entry.types.values()].reduce((s, n) => s + n, 0);
+    panel.innerHTML = `
+      <input class="grisu-search" type="text" id="${TAB_ID2}-search"
+             placeholder="🔍 Fahrzeug filtern, z. B. GKW, DHuFüKw (Komma = mehrere)">
+      <div class="grisu-filter-row">
+        <span style="font-size:12px;color:#222;font-weight:700;margin-right:4px;">Wachen:</span>
+        <button class="grisu-btn-filter active" data-mode="all">Alle</button>
+        <button class="grisu-btn-filter" data-mode="has">✅ Hat Fahrzeug</button>
+        <button class="grisu-btn-filter" data-mode="missing">❌ Fehlt Fahrzeug</button>
+      </div>
+      <div class="grisu-summary" id="${TAB_ID2}-summary"></div>
+      <div class="grisu-wache-grid" id="${TAB_ID2}-grid"></div>`;
 
-      html += `
-        <div class="grisu-wache-block">
-          <div class="grisu-wache-title">
-            ${entry.href ? `<a class="grisu-link" href="${escHtml(entry.href)}" target="_blank">${escHtml(wacheName)}</a>` : escHtml(wacheName)}
-            <span style="font-weight:400;color:#555;">(${total} Fahrzeuge)</span>
-          </div>
-          <div class="grisu-table-wrap">
-            <table class="grisu-tbl">
-              <thead><tr>
-                <th>Fahrzeug</th>
-                <th class="grisu-col-count">Anzahl</th>
-              </tr></thead>
-              <tbody>`;
+    const grid    = panel.querySelector(`#${TAB_ID2}-grid`);
+    const summary = panel.querySelector(`#${TAB_ID2}-summary`);
 
-      for (const typeName of typeNames) {
-        html += `
-              <tr>
-                <td>${escHtml(typeName)}</td>
-                <td class="grisu-col-count">${entry.types.get(typeName)}</td>
-              </tr>`;
-      }
-
-      html += `</tbody></table></div></div>`;
+    // Hat die Wache mindestens eines der gesuchten Fahrzeuge?
+    function hasVehicle(entry) {
+      const names = [...entry.types.keys()].map(n => n.toLowerCase());
+      return terms.some(t => names.some(n => n.includes(t)));
     }
 
-    html += `</div>`;
+    function renderGrid() {
+      let shown = wacheNames;
+      if (terms.length && mode !== 'all') {
+        shown = wacheNames.filter(w => {
+          const has = hasVehicle(wachen.get(w));
+          return mode === 'has' ? has : !has;
+        });
+      }
 
-    panel.innerHTML = html;
+      summary.textContent = `${shown.length} von ${wacheNames.length} Wachen · ${vehicles.length} Fahrzeuge gesamt`;
+
+      let html = '';
+      for (const wacheName of shown) {
+        const entry = wachen.get(wacheName);
+        // Fahrzeugnamen alphabetisch sortieren
+        const typeNames = [...entry.types.keys()].sort((a, b) => a.localeCompare(b, 'de'));
+        const total = [...entry.types.values()].reduce((s, n) => s + n, 0);
+
+        html += `
+          <div class="grisu-wache-block">
+            <div class="grisu-wache-title">
+              ${entry.href ? `<a class="grisu-link" href="${escHtml(entry.href)}" target="_blank">${escHtml(wacheName)}</a>` : escHtml(wacheName)}
+              <span style="font-weight:400;color:#555;">(${total} Fahrzeuge)</span>
+            </div>
+            <div class="grisu-table-wrap">
+              <table class="grisu-tbl">
+                <thead><tr>
+                  <th>Fahrzeug</th>
+                  <th class="grisu-col-count">Anzahl</th>
+                </tr></thead>
+                <tbody>`;
+
+        for (const typeName of typeNames) {
+          const hit = terms.some(t => typeName.toLowerCase().includes(t));
+          html += `
+                  <tr>
+                    <td class="${hit ? 'grisu-hit' : ''}">${escHtml(typeName)}</td>
+                    <td class="grisu-col-count">${entry.types.get(typeName)}</td>
+                  </tr>`;
+        }
+
+        html += `</tbody></table></div></div>`;
+      }
+
+      grid.innerHTML = html || '<p class="grisu-loading">Keine Wachen entsprechen dem Filter.</p>';
+    }
+
+    panel.querySelector(`#${TAB_ID2}-search`).addEventListener('input', e => {
+      terms = e.target.value.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+      renderGrid();
+    });
+
+    panel.querySelectorAll('.grisu-btn-filter').forEach(btn => {
+      btn.addEventListener('click', () => {
+        mode = btn.dataset.mode;
+        panel.querySelectorAll('.grisu-btn-filter').forEach(b => b.classList.toggle('active', b === btn));
+        renderGrid();
+      });
+    });
+
+    renderGrid();
   }
 
-  // â”€â”€â”€ Initialisierung â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ─── Initialisierung ───────────────────────────────────────────────────────
 
   function init() {
     if (!location.pathname.startsWith('/buildings/')) return;
