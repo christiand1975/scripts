@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.10.0
+// @version      2.3.10.1
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen)
 // @match        https://www.leitstellenspiel.de/*
 // @run-at       document-idle
@@ -17,7 +17,7 @@
     // ======================================================================
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
-    const VERSION = '2.3.10.0';      // muss zur @version im Header passen
+    const VERSION = '2.3.10.1';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -3952,7 +3952,7 @@
                 requestGapMs: 700,       // Pause zwischen Requests
                 runEveryH: 6,            // automatischer Durchlauf höchstens alle X Stunden
                 dryRun: false,           // true = nur prüfen, nichts auslösen
-                skipTypes: [4, 5, 7, 13, 14, 16], // Krankenhaus, Landeplätze, Leitstelle, Bereitstellungsraum, Zelle
+                skipTypes: [4, 7, 14, 16], // Krankenhaus, Landeplätze, Leitstelle, Bereitstellungsraum, Zelle
             };
             const HOUR = 3600 * 1000;
             const sleep = ms => new Promise(r => setTimeout(r, ms));
