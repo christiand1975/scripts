@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.10.1
+// @version      2.3.10.2
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen)
 // @match        https://www.leitstellenspiel.de/*
 // @run-at       document-idle
@@ -17,7 +17,7 @@
     // ======================================================================
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
-    const VERSION = '2.3.10.1';      // muss zur @version im Header passen
+    const VERSION = '2.3.10.2';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -3966,33 +3966,42 @@
                 return { ok: res.ok, status: res.status, text: await res.text() };
             }
 
-            async function processBuilding(b, force, state, cfg) {
-                if (!force && state[b.id] && state[b.id] > Date.now()) return 'übersprungen (noch nicht fällig)';
+  async function processBuilding(b, force, state, cfg) {
+    if (!force && state[b.id] && state[b.id] > Date.now()) return 'übersprungen (noch nicht fällig)';
+    const tag = ' [Typ ' + b.building_type + ']';
 
-                const page = await getText('/buildings/' + b.id + '/hire');
-                if (!page.ok) { state[b.id] = Date.now() + 7 * 24 * HOUR; return 'keine Werbe-Seite (' + page.status + ')'; }
+    const page = await getText('/buildings/' + b.id + '/hire');
+    if (!page.ok) { state[b.id] = Date.now() + 24 * HOUR; return 'keine Werbe-Seite (' + page.status + ')' + tag; }
 
-                const run = page.text.match(/läuft noch\s+(\d+)\s+Tag/);
-                if (run) {
-                    const days = parseInt(run[1], 10);
-                    state[b.id] = Date.now() + Math.max(12 * HOUR, (days - 1) * 24 * HOUR);
-                    return 'läuft noch ' + days + ' Tag(e)';
-                }
+    const run = page.text.match(/läuft noch\s+(\d+)\s+Tag/);
+    if (run) {
+        const days = parseInt(run[1], 10);
+        state[b.id] = Date.now() + Math.max(12 * HOUR, (days - 1) * 24 * HOUR);
+        return 'läuft noch ' + days + ' Tag(e)';
+    }
 
-                const startUrl = '/buildings/' + b.id + '/hire_do/' + cfg.days;
-                if (!page.text.includes(startUrl)) { state[b.id] = Date.now() + 24 * HOUR; return 'kein Start-Link gefunden'; }
-                if (cfg.dryRun) return 'würde ' + startUrl + ' auslösen';
+    const re = new RegExp('/buildings/' + b.id + '/hire_do/(\\d+)', 'g');
+    const avail = [...page.text.matchAll(re)].map(m => parseInt(m[1], 10));
+    if (!avail.length) {
+        state[b.id] = Date.now() + 24 * HOUR;
+        log('Kein Start-Link', b.caption, tag, page.text.replace(/\s+/g, ' ').slice(0, 800));
+        return 'kein Start-Link gefunden' + tag;
+    }
+    const d = avail.filter(n => n <= cfg.days).sort((x, y) => y - x)[0] || Math.min(...avail);
+    const startUrl = '/buildings/' + b.id + '/hire_do/' + d;
+    if (cfg.dryRun) return 'würde ' + startUrl + ' auslösen';
 
-                await getText(startUrl);
-                await sleep(300);
+    await getText(startUrl);
+    await sleep(300);
 
-                const check = await getText('/buildings/' + b.id + '/hire');
-                if (/läuft noch/.test(check.text)) {
-                    state[b.id] = Date.now() + Math.max(12 * HOUR, (cfg.days - 1) * 24 * HOUR);
-                    return 'NEU GESTARTET (' + cfg.days + ' Tage)';
-                }
-                return 'Start ausgelöst, aber nicht bestätigt!';
-            }
+    const check = await getText('/buildings/' + b.id + '/hire');
+    if (/läuft noch/.test(check.text) || !check.text.includes(startUrl)) {
+        state[b.id] = Date.now() + Math.max(12 * HOUR, (d - 1) * 24 * HOUR);
+        return 'NEU GESTARTET (' + d + ' Tage)';
+    }
+    log('Nicht bestätigt', b.caption, tag, check.text.replace(/\s+/g, ' ').slice(0, 800));
+    return 'Start ausgelöst, aber nicht bestätigt!' + tag;
+}
 
             let running = false;
             let onStatus = () => {};
