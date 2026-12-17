@@ -1,7 +1,9 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.10.2
+// @version      2.3.10.3
+// @author       christiand1975 (Grisu)
+// @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen)
 // @match        https://www.leitstellenspiel.de/*
 // @run-at       document-idle
@@ -11,13 +13,36 @@
 // @grant        none
 // ==/UserScript==
 
+/*
+ * HINWEIS ZUR ENTSTEHUNG
+ * Diese Toolbox wurde mit KI-Unterstützung erstellt (Claude von Anthropic,
+ * ChatGPT von OpenAI und Gemini von Google) und im Spiel getestet.
+ * Sie kann Fehler enthalten, Rückmeldungen sind willkommen.
+ *
+ * QUELLEN UND AUTOREN DER MODULE (Details jeweils beim Modul)
+ *  - Eigene Module: Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht,
+ *    Massenausbau, Kauf -> Zuweisungs-Tab, Einstellungsphase-Automat
+ *  - Lehrgangszuweiser: neu aufgebaut, Grundidee [LSS] Schooling Assigner (BOS-Ernie)
+ *  - Personalzuweiser: BOS-Ernie / leeSalami (v2.6.8)
+ *  - Personalbeschaffer: BOS-Ernie, angepasst (Grisu)
+ *  - Ausbildungs-Mausschoner: Jan (jxn_30), v2026.06.04+1326
+ *  - Zentrale Einstellungen: Neuschrieb, Idee und Vorlage [LSS] Central Settings (jxn_30)
+ *  - MissionShare: Herkunft wird geklärt
+ *  - @require API-Speicher: https://greasyfork.org/scripts/516844
+ *  - Fahrzeugtypen und Gebäudedaten: LSSM-API (api.lss-manager.de)
+ *
+ * FAIR USE
+ *  Aktionen laufen nach Klick bzw. mit Pausen zwischen den Requests.
+ *  Der Einstellungsphase-Automat läuft zeitgesteuert (Intervall einstellbar).
+ */
+
 (function () {
     'use strict';
 
     // ======================================================================
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
-    const VERSION = '2.3.10.2';      // muss zur @version im Header passen
+    const VERSION = '2.3.10.3';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -263,6 +288,7 @@
 
     // ======================================================================
     // MODUL 1: Fahrzeug-Abgleich (benötigt vs. unterwegs)
+    // Herkunft: eigenes Modul (christiand1975), mit KI-Unterstützung erstellt (Claude, ChatGPT, Gemini).
     // ======================================================================
     register({
         id: 'fahrzeug-abgleich',
@@ -639,6 +665,7 @@
 
     // ======================================================================
     // MODUL 2: Ausbildungscheck – Fahrzeugkauf
+    // Herkunft: eigenes Modul (christiand1975), mit KI-Unterstützung erstellt (Claude, ChatGPT, Gemini).
     // ======================================================================
     register({
         id: 'ausbildungscheck',
@@ -1064,6 +1091,7 @@
 
     // ======================================================================
     // MODUL 3: Personal-Übersicht (Tab in der Leitstelle)
+    // Herkunft: eigenes Modul (Grisu), mit KI-Unterstützung erstellt (Claude, ChatGPT, Gemini).
     // ======================================================================
     register({
         id: 'personal-uebersicht',
@@ -1687,6 +1715,7 @@
 
     // ======================================================================
     // MODUL 4: MissionShare NEU
+    // Herkunft: TODO – Original-Autor und Link eintragen (wird geklärt).
     // ======================================================================
     register({
         id: 'missionshare',
@@ -2188,6 +2217,7 @@
 
     // ======================================================================
     // MODUL 5: Massenausbau (Erweiterungen bauen / einsatzbereit setzen)
+    // Herkunft: eigenes Modul (christiand1975), mit KI-Unterstützung erstellt (Claude, ChatGPT, Gemini).
     // ======================================================================
     register({
         id: 'massenausbau',
@@ -2957,6 +2987,7 @@
 
 // ======================================================================
     // MODUL 6: Lehrgangszuweiser (Zusatzausbildung) – Neuaufbau
+    // Herkunft: neu aufgebaut, Grundidee [LSS] Schooling Assigner von BOS-Ernie.
     // - Auswahl per echtem click(), damit die Spiel-Handler (Kosten, freie
     //   Plätze) mitlaufen und das Formular die Personen sicher übernimmt.
     // - Freie Plätze kommen aus dem Spiel, nicht aus eigener Zählung.
@@ -3524,6 +3555,7 @@
 
     // ======================================================================
     // MODUL 7: Kauf -> Zuweisungs-Tab
+    // Herkunft: eigenes Modul (christiand1975), mit KI-Unterstützung erstellt (Claude, ChatGPT, Gemini).
     // Der Kauf läuft unverändert über die normalen Kauf-Knöpfe des Spiels.
     //   - Kaufseite: Klickst du bei einem Fahrzeug mit Ausbildungsbedarf auf Kaufen, öffnet sich ein neuer Tab.
     //     Der Tab wartet auf das neue Fahrzeug und springt dann in dessen Zuweisungsmenü (/vehicles/ID/zuweisung).
@@ -3932,6 +3964,7 @@
 
     // ======================================================================
     // MODUL 8: Einstellungsphase-Automat
+    // Herkunft: eigenes Modul (christiand1975), mit KI-Unterstützung erstellt (Claude, ChatGPT, Gemini).
     // Erneuert im Hintergrund die Einstellungsphase (Personal werben) aller Gebäude.
     // Läuft nur auf der Startseite (/), damit nicht jeder Tab/iframe mitarbeitet.
     // ======================================================================
@@ -4090,6 +4123,7 @@
     });
     // ======================================================================
     // MODUL 9: Personalzuweiser (BOS-Ernie / leeSalami, v2.6.8)
+    // Herkunft: Personalzuweiser von BOS-Ernie / leeSalami (v2.6.8), unverändert eingebunden.
     // Benötigt API-Speicher.user.js (wird über @require geladen).
     // ======================================================================
     register({
@@ -4568,6 +4602,7 @@
 
     // ======================================================================
     // MODUL 10: Personalbeschaffer / Personal-Übersicht (BOS-Ernie / Grisu, v3.1.0)
+    // Herkunft: Personalbeschaffer von BOS-Ernie, angepasst von Grisu (v3.1.0).
     // ======================================================================
     register({
         id: 'personalbeschaffer',
@@ -5354,6 +5389,7 @@
 
     // ======================================================================
     // MODUL 11: Ausbildungs-Mausschoner (Jan / jxn_30, v2026.06.04+1326)
+    // Herkunft: Ausbildungs-Mausschoner von Jan (jxn_30), v2026.06.04+1326, in Toolbox-Kontext angepasst.
     // ======================================================================
     register({
         id: 'ausbildungs-mausschoner',
@@ -6613,6 +6649,7 @@
 
     // ======================================================================
     // MODUL 12: Zentrale Einstellungen (Neuschrieb, Idee: Jan / jxn_30)
+    // Herkunft: Neuschrieb auf Basis von [LSS] Central Settings (jxn_30), Idee: Jan.
     // - Alle Daten laden einzeln; Ladefehler werden im Fenster angezeigt
     //   (nicht mehr verschluckt).
     // - Fahrzeuge werden je Wache geladen, und zwar nur in den Wachen, in denen der
@@ -7501,5 +7538,3 @@
     // Für Debugging in der Konsole erreichbar
     window.LSSToolbox = { modules, running, store, startModule, stopModule, open: () => panelApi.open && panelApi.open() };
 })();
-
-
