@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.10.3
+// @version      2.3.10.6
 // @author       christiand1975 (Grisu)
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen)
@@ -36,13 +36,90 @@
  *  Der Einstellungsphase-Automat läuft zeitgesteuert (Intervall einstellbar).
  */
 
+/*
+ * LIZENZEN
+ *
+ * Eigene Teile dieser Toolbox: Lizenz noch nicht festgelegt (alle Rechte vorbehalten,
+ * bis eine @license im Header steht). Enthaltener Fremdcode bleibt unter seiner jeweiligen
+ * Lizenz. Die Hinweise unten sind bei Weitergabe dieser Datei beizubehalten.
+ *
+ * Zuordnung der Module:
+ *  - BSD-3-Clause (BOS-Ernie, leeSalami):
+ *      Modul 6  Lehrgangszuweiser (neu aufgebaut, Grundidee Schooling Assigner)
+ *      Modul 9  Personalzuweiser (v2.6.8)
+ *      Modul 10 Personalbeschaffer (BOS-Ernie, angepasst). Die Lizenz dieses Originals wurde
+ *               nicht einzeln geprüft; BOS-Ernies übrige Scripte stehen unter BSD-3-Clause,
+ *               hier ist es sicherheitshalber gleich behandelt.
+ *  - MIT (jxn_30, Repository jxn-30/LSS-Scripts):
+ *      Modul 11 Ausbildungs-Mausschoner (v2026.06.04+1326)
+ *      Modul 12 Zentrale Einstellungen (Neuschrieb auf Basis von [LSS] Central Settings)
+ *  - Modul 4 MissionShare: Lizenz und Autor noch zu klären.
+ *  - Eigene Module (1, 2, 3, 5, 7, 8): siehe oben, Lizenz noch offen.
+ *  - @require API-Speicher (greasyfork.org/scripts/516844): Lizenz siehe dort.
+ *
+ * ---------------------------------------------------------------------------
+ * BSD 3-Clause License
+ *
+ * Copyright (c) BOS-Ernie
+ * Copyright (c) leeSalami
+ * (Jahresangabe steht in den Original-Headern nicht; nur @author und @license.)
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice, this
+ *    list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * 3. Neither the name of the copyright holder nor the names of its
+ *    contributors may be used to endorse or promote products derived from
+ *    this software without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+ * DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+ * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+ * CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ *
+ * ---------------------------------------------------------------------------
+ * MIT License
+ *
+ * Copyright (c) 2025 jxn_30
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
 (function () {
     'use strict';
 
     // ======================================================================
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
-    const VERSION = '2.3.10.3';      // muss zur @version im Header passen
+    const VERSION = '2.3.10.6';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -73,6 +150,263 @@
 
     const isEnabled = mod => store.get('enabled.' + mod.id, mod.defaultEnabled !== false);
 
+    // ======================================================================
+    // GEMEINSAMER KERN: Request-Warteschlange und Daten-Cache
+    // Listen wie /api/buildings oder die LSSM-Typlisten werden über diese Funktionen geholt: ein Abruf statt einer je Modul.
+    // Der Zwischenspeicher liegt am obersten Fenster und gilt damit für alle Frames des Spiels (Lightbox-Fenster).
+    // ======================================================================
+    const SHARED = (() => {
+        try {
+            const t = window.top;
+            if (!t.__lsstbShared) t.__lsstbShared = {};
+            if (!t.__lsstbShared.data) t.__lsstbShared.data = {};
+            return t.__lsstbShared;
+        } catch (e) {
+            window.__lsstbShared = window.__lsstbShared || { data: {} };
+            return window.__lsstbShared;
+        }
+    })();
+
+    // Abrufe an das Spiel: höchstens 3 gleichzeitig je Frame, mindestens 120 ms Abstand, Wiederholung bei 429/503 (mit Wartezeit)
+    const http = (() => {
+        const MAX_PARALLEL = 3;
+        const MIN_GAP_MS = 120;
+        const waiting = [];
+        let active = 0, lastStart = 0, timer = null;
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+        function pump() {
+            if (timer) return;
+            while (active < MAX_PARALLEL && waiting.length) {
+                const gap = lastStart + MIN_GAP_MS - Date.now();
+                if (gap > 0) { timer = setTimeout(() => { timer = null; pump(); }, gap); return; }
+                const job = waiting.shift();
+                active++;
+                lastStart = Date.now();
+                job().finally(() => { active--; pump(); });
+            }
+        }
+        const enqueue = fn => new Promise((resolve, reject) => {
+            waiting.push(() => fn().then(resolve, reject));
+            pump();
+        });
+
+        async function request(url, opts = {}, { tries = 4 } = {}) {
+            const method = String(opts.method || 'GET').toUpperCase();
+            let status = 0;
+            for (let i = 0; i < tries; i++) {
+                const res = await enqueue(() => fetch(url, { credentials: 'same-origin', ...opts }));
+                status = res.status;
+                if (status === 429 || (status === 503 && method === 'GET')) {
+                    const ra = parseInt(res.headers.get('Retry-After') || '', 10);
+                    await sleep((isNaN(ra) ? 1500 * (i + 1) : ra * 1000) + Math.random() * 300);
+                    continue;
+                }
+                return res;
+            }
+            throw new Error('HTTP ' + status + ' (zu viele Versuche) bei ' + url);
+        }
+        async function json(url, opts, cfg) {
+            const res = await request(url, opts, cfg);
+            if (!res.ok) throw new Error('HTTP ' + res.status + ' bei ' + url);
+            return res.json();
+        }
+        async function text(url, opts, cfg) {
+            const res = await request(url, opts, cfg);
+            if (!res.ok) throw new Error('HTTP ' + res.status + ' bei ' + url);
+            return res.text();
+        }
+        return { request, json, text };
+    })();
+
+    const api = (() => {
+        const mem = SHARED.data;          // name -> { t, data }, gilt für alle Frames
+        const inflight = new Map();       // läuft je Frame, verhindert Doppelabfragen
+        const stale = {};
+        const LS = PREFIX + '.cache.';
+        const DAY = 24 * 36e5;
+        const lsGet = name => { try { return JSON.parse(localStorage.getItem(LS + name) || 'null'); } catch (e) { return null; } };
+        const lsSet = (name, val) => { try { localStorage.setItem(LS + name, JSON.stringify(val)); } catch (e) { /* voll: dann nur im Speicher */ } };
+
+        function cached(name, maxAge, loader, opts = {}) {
+            const c = mem[name];
+            if (!opts.force && c && Date.now() - c.t < maxAge) return Promise.resolve(c.data);
+            if (!opts.force && inflight.has(name)) return inflight.get(name);
+            const p = Promise.resolve().then(loader)
+                .then(data => { mem[name] = { t: Date.now(), data }; return data; })
+                .finally(() => { if (inflight.get(name) === p) inflight.delete(name); });
+            inflight.set(name, p);
+            return p;
+        }
+
+        const listLoader = url => async () => {
+            const d = await http.json(url);
+            if (!Array.isArray(d)) throw new Error('Unerwartetes Format bei ' + url);
+            return d;
+        };
+
+        // LSSM-Daten ändern sich selten: 24 h im Speicher und im localStorage, bei Ausfall wird der alte Stand verwendet
+        async function lssm(name, url) {
+            const key = 'lssm.' + name;
+            const fresh = e => e && e.data && Date.now() - e.t < DAY;
+            if (fresh(mem[key])) { stale[name] = false; return mem[key].data; }
+            const saved = lsGet(key);
+            if (fresh(saved)) { mem[key] = saved; stale[name] = false; return saved.data; }
+            try {
+                const data = await cached(key, 0, async () => {
+                    const res = await Promise.race([
+                        fetch(url),
+                        new Promise((_, rej) => setTimeout(() => rej(new Error('Timeout')), 15000)),
+                    ]);
+                    if (!res.ok) throw new Error('HTTP ' + res.status);
+                    return res.json();
+                });
+                lsSet(key, mem[key]);
+                stale[name] = false;
+                return data;
+            } catch (e) {
+                const old = (mem[key] && mem[key].data) ? mem[key] : saved;
+                if (old && old.data) {
+                    stale[name] = true;
+                    console.warn('[LSS-Toolbox] ' + url + ' nicht ladbar, alter Stand wird verwendet:', e);
+                    return old.data;
+                }
+                throw e;
+            }
+        }
+
+        return {
+            cached,
+            buildings: o => cached('buildings', 60000, listLoader('/api/buildings'), o),
+            allianceBuildings: o => cached('allianceBuildings', 60000, listLoader('/api/alliance_buildings'), o),
+            lssmVehicles: () => lssm('vehicles', 'https://api.lss-manager.de/de_DE/vehicles'),
+            lssmBuildings: () => lssm('buildings', 'https://api.lss-manager.de/de_DE/buildings'),
+            invalidate: name => { delete mem[name]; },
+            isStale: name => !!stale[name],
+        };
+    })();
+
+    // Alte, jetzt überflüssige Zwischenspeicher einmalig aufräumen (die Typliste liegt nur noch an einer Stelle)
+    ['lssAbgleichTypes', 'lsstb.zentrale-einstellungen.vehicleTypesCache'].forEach(k => {
+        try { localStorage.removeItem(k); } catch (e) { /* ignorieren */ }
+    });
+
+    // ======================================================================
+    // AUSBILDUNGS-ZUORDNUNG: gemeinsame Quelle für Ausbildungscheck (Modul 2) und Kauf-Tab (Modul 7)
+    // Bis v2.3.10.5 hatte der Ausbildungscheck eine eigene Kopie mit anderen Werten:
+    //   41 (MzGW FGr N) -> 'FGr E' und 124 (MTW-OV) -> 'GW-Wasserrettung' (eigene Belegung).
+    // Wer das weiter so möchte, trägt es unten bei USER_OVERRIDES ein, dann gilt es in beiden Modulen.
+    // ======================================================================
+    const EDU = (() => {
+        // ── Ausbildungs-Zuordnung (eine gemeinsame Quelle für Ausbildungscheck und Kauf-Tab) ──
+        // Zugfahrzeuge ohne eigenen Lehrgangseintrag in den LSSM-Daten, deren Anhänger aber einen Lehrgang verlangen
+        // (abgeleitet aus tractiveVehicles der Anhänger; Stand LSSM-API de_DE).
+        // Bewusst NICHT drin: 41 MzGW (FGr N) – weder LSSM-Daten noch Wiki nennen dafür eine Ausbildung.
+        // 124 MTW-OV: laut Leitstellenspiel-Wiki braucht er "Fachgruppe Rettungshundeführer" (die LSSM-Daten führen dafür den MTW-O).
+        const MISSING_SCHOOLING = {
+            122: { eduName: 'FGr E',                           min: 1 }, // zieht NEA200 (Fachgruppe Elektroversorgung)
+            123: { eduName: 'Fachgruppe Wasserschaden/Pumpen', min: 1 }, // zieht Anh SwPu / Anh 7
+            65:  { eduName: 'Fachgruppe Wassergefahren',       min: 1 }, // zieht Anh MzB / SchlB / MzAB
+            93:  { eduName: 'Rettungshundeführer (THW)',       min: 1 }, // zieht Anh Hund
+            124: { eduName: 'Rettungshundeführer (THW)',       min: 1 }, // laut Wiki
+            149: { eduName: 'Höhenretter',                    min: 1 }, // laut Wiki: Zugfahrzeug für Anh Höhenrettung
+            150: { eduName: 'Höhenretter',                    min: 1 }, // laut Wiki: Zugfahrzeug für Anh Höhenrettung
+        };
+        const EDU_MAP = {
+            'GW-Messtechnik Lehrgang': 'GW-Messtechnik', 'Höhenrettung Lehrgang': 'GW-Höhenrettung',
+            'Wechsellader Lehrgang': 'Wechsellader', 'GW-Taucher Lehrgang': 'GW-Taucher',
+            'GW-Wasserrettung Lehrgang': 'GW-Wasserrettung', 'Flugfeldlöschfahrzeug-Ausbildung': 'Flugfeldlöschfahrzeug',
+            'Rettungstreppen-Ausbildung': 'Rettungstreppen', 'Werkfeuerwehr-Ausbildung': 'Werkfeuerwehr',
+            'Feuerwehr-Verpflegungseinheit': 'Feuerwehr-Verpflegungseinheit', 'NEA200 Fortbildung': 'NEA200',
+            'Bahnrettung': 'Bahnrettung',
+            'Notarzt-Ausbildung': 'Notarzt', 'LNA-Ausbildung': 'LNA (Leitender Notarzt)', 'OrgL-Ausbildung': 'OrgL',
+            'SEG - Einsatzleitung': 'Einsatzleitung (SEG)', 'SEG - GW-San': 'GW-San', 'Betreuungsdienst': 'Betreuungshelfer',
+            'Rettungshundeführer': 'Rettungshundeführer (SEG)', 'Höhenretter': 'Höhenretter',
+            'Einsatzleiter Bergrettung': 'Einsatzleiter Bergrettung', 'Drohnenoperator': 'Drohnenoperator',
+            'Verpflegungshelfer': 'Verpflegungshelfer', 'Windenoperator': 'Windenoperator (RD)', 'Intensivpflege': 'Intensivpflege',
+            'Zugführer (leBefKw)': 'Zugführer (Pol)', 'Hundertschaftsführer (FüKw)': 'Hundertschaftsführer',
+            'Polizeihubschrauber': 'Polizeihubschrauber', 'Hundeführer (Schutzhund)': 'Hundeführer (Schutzhund)',
+            'Motorradstaffel': 'Motorradstaffel', 'Brandbekämpfung': 'Brandbekämpfung (Pol)', 'Kriminalpolizei': 'Kriminalpolizist',
+            'Dienstgruppenleitung': 'Dienstgruppenleitung', 'Reiterstaffel': 'Reiterstaffel', 'SEK': 'SEK', 'MEK': 'MEK',
+            'Wasserwerfer': 'Wasserwerfer', 'Lautsprecheroperator': 'Lautsprecheroperator',
+            'Zugtrupp': 'Zugtrupp', 'Fachgruppe Räumen': 'Fachgruppe Räumen', 'Fachgruppe Wassergefahren': 'Fachgruppe Wassergefahren',
+            'Fachgruppe Bergungstaucher': 'Fachgruppe Bergungstaucher', 'Fachgruppe Rettungshundeführer': 'Rettungshundeführer (THW)',
+            'Fachgruppe Wasserschaden/Pumpen': 'Fachgruppe Wasserschaden/Pumpen', 'Fachgruppe Schwere Bergung': 'FGr SB',
+            'Fachgruppe Elektroversorgung': 'FGr E', 'Trupp Unbemannte Luftfahrtsysteme': 'Tr UL',
+            'Fachzug Führung und Kommunikation': 'Fachzug Führung und Kommunikation',
+            'Seenotretter': 'Seenotretter', 'Hubschrauberpilot (Seenotrettung)': 'Hubschrauberpilot (Seenotrettung)',
+            'Wasserrettungsausbildung für Notfallsanitäter': 'Wasserrettungsausbildung Notfallsanitäter',
+            'Technik und Sicherheit': 'Technik und Sicherheit', 'Logistik-Verpflegung': 'Logistik-Verpflegung',
+            // Ergänzt (laut LSSM-Daten/Wiki im Spiel vorhanden). Personalname = Kurzname aus der Wiki bzw. gleicher Name:
+            'ELW 2 Lehrgang': 'ELW 2', 'GW-Gefahrgut Lehrgang': 'GW-Gefahrgut', 'Dekon-P Lehrgang': 'Dekon-P',
+            'Feuerwehrkran Lehrgang': 'Feuerwehrkran', 'Drohnen-Schulung': 'Drohnen-Schulung',
+            // nicht in der Wiki (nur LSSM-Daten) – Personalname noch ungeprüft, daher gleicher Name:
+            'Wald- und Vegetationsbrandbekämpfung': 'Wald- und Vegetationsbrandbekämpfung', 'Autobahnpolizei': 'Autobahnpolizei',
+            'Fachgruppe Brückenbau': 'Fachgruppe Brückenbau', 'Kranführer': 'Kranführer',
+        };
+        const bereinige = name => name.toLowerCase()
+            .replace(/lehrgang/g, '').replace(/ausbildung/g, '').replace(/fortbildung/g, '')
+            .replace(/^gw-/, '').replace(/[-_]/g, ' ').replace(/  +/g, ' ').trim();
+        function matchEduName(lssmName, personalName) {
+            const mapped = EDU_MAP[lssmName];
+            if (mapped && mapped.toLowerCase() === personalName.toLowerCase()) return true;
+            const a = lssmName.toLowerCase().trim(), b = personalName.toLowerCase().trim();
+            if (a === b || a.includes(b) || b.includes(a)) return true;
+            // bereinigt nur auf Gleichheit prüfen: "enthält" ließ "LNA (Leitender Notarzt)" als "Notarzt" durchgehen
+            return bereinige(lssmName) === bereinige(personalName);
+        }
+
+        // Anzahl Personen je Lehrgang und Fahrzeug laut Leitstellenspiel-Wiki (Seite "Lehrgänge", Stand der Seite: Jan. 2025).
+        // Nur Lehrgänge, bei denen die Wiki eine Zahl nennt; sonst gelten die LSSM-Regeln.
+        const WIKI_NEED = {
+            'GW-Messtechnik Lehrgang': 1, 'GW-Gefahrgut Lehrgang': 1, 'Höhenrettung Lehrgang': 1,
+            'Flugfeldlöschfahrzeug-Ausbildung': 2, 'Rettungstreppen-Ausbildung': 2, 'ELW 2 Lehrgang': 1,
+            'Dekon-P Lehrgang': 6, 'Feuerwehrkran Lehrgang': 1, 'GW-Taucher Lehrgang': 2, 'GW-Wasserrettung Lehrgang': 4,
+            'Notarzt-Ausbildung': 1, 'Werkfeuerwehr-Ausbildung': 1, 'Intensivpflege': 2, 'NEA200 Fortbildung': 1,
+            'Drohnen-Schulung': 1, 'Feuerwehr-Verpflegungseinheit': 1, 'Verpflegungshelfer': 2, 'Bahnrettung': 1,
+            'Drohnenoperator': 1, 'Betreuungsdienst': 1, 'Einsatzleiter Bergrettung': 1, 'Windenoperator': 1,
+            'Reiterstaffel': 2, 'Fachgruppe Schwere Bergung': 1, 'Fachgruppe Elektroversorgung': 1,
+            'Fachzug Führung und Kommunikation': 1, 'Seenotretter': 1, 'Hubschrauberpilot (Seenotrettung)': 1,
+            'Wasserrettungsausbildung für Notfallsanitäter': 1,
+        };
+        // 'wiki': Zahl der Wiki gewinnt. 'max': der höhere Wert aus Wiki und LSSM-Daten (vorsichtiger).
+        const NEED_MODE = 'wiki';
+
+        // Was braucht ein Fahrzeugtyp? LSSM-Regeln:
+        //   { all: true } -> alle Besatzungsmitglieder (staff.min); { min: N } -> mindestens N; N = 0 -> am Fahrzeug niemand nötig
+        // Anhänger (staff.max = 0) haben keine Besatzung und bekommen keinen Knopf; es werden nie mehr Personen
+        // eingeplant, als ins Fahrzeug passen (staff.max).
+        function requirements(typeId, typ) {
+            const reqs = [];
+            const st = (typ && typ.staff) || null;
+            if (typ && typ.schooling && st && st.max !== 0) {
+                const seats = st.max === undefined ? Infinity : st.max;
+                Object.values(typ.schooling).forEach(org => Object.entries(org).forEach(([name, rule]) => {
+                    let api = rule && rule.all ? (st.min || 0) : ((rule && rule.min) || 0);
+                    if (api <= 0 && st.trainingAtScene) api = Math.min(st.trainingAtScene, seats);
+                    const wiki = WIKI_NEED[name];
+                    let need = wiki === undefined ? api : (NEED_MODE === 'max' ? Math.max(wiki, api) : wiki);
+                    need = Math.min(need, seats);
+                    if (need <= 0) return;
+                    const ex = reqs.find(r => r.name === name);       // gleicher Lehrgang unter mehreren Organisationen
+                    if (ex) ex.need = Math.max(ex.need, need); else reqs.push({ name, need });
+                }));
+            }
+            const miss = MISSING_SCHOOLING[typeId];
+            if (miss && !reqs.some(r => matchEduName(r.name, miss.eduName))) reqs.push({ name: miss.eduName, need: miss.min });
+            return reqs;
+        }
+
+        // Eigene Abweichungen für Fahrzeugtypen ohne Lehrgangseintrag in den LSSM-Daten (gilt für beide Module), z. B.:
+        //   41:  { eduName: 'FGr E',            min: 1 },
+        //   124: { eduName: 'GW-Wasserrettung', min: 1 },
+        const USER_OVERRIDES = {};
+        Object.assign(MISSING_SCHOOLING, USER_OVERRIDES);
+
+        return { MISSING_SCHOOLING, EDU_MAP, bereinige, matchEduName, WIKI_NEED, NEED_MODE, requirements };
+    })();
+
+
     // Jedes Modul bekommt einen eigenen Kontext. Alles, was darüber registriert wird
     // (Listener, Timer, Styles), wird beim Ausschalten automatisch wieder entfernt.
     function createContext(mod) {
@@ -83,6 +417,9 @@
             log:   (...a) => console.log(tag, ...a),
             warn:  (...a) => console.warn(tag, ...a),
             error: (...a) => console.error(tag, ...a),
+
+            // gemeinsamer Kern: gedrosselte Abrufe und geteilter Daten-Cache
+            http, api,
 
             // modul-eigene Einstellungen
             get: (key, def) => store.get(`${mod.id}.${key}`, def),
@@ -464,30 +801,15 @@
         return state;
     }
 
-    // Typ-Nummer -> Name (LSSM-API, 24 h im localStorage gecacht)
+    // Typ-Nummer -> Name (LSSM-API über den gemeinsamen Cache, 24 h)
     const typeNames = new Map();
     let typeNamesTry = 0;
     async function loadTypeNames() {
         if (typeNames.size || Date.now() - typeNamesTry < 60000) return;
         typeNamesTry = Date.now();
-        const KEY = 'lssAbgleichTypes';
         try {
-            const c = JSON.parse(localStorage.getItem(KEY) || 'null');
-            if (c && c.data && Date.now() - c.t < 864e5) {
-                Object.entries(c.data).forEach(([id, n]) => typeNames.set(id, n));
-                if (typeNames.size) return;
-            }
-        } catch (e) { /* ignorieren */ }
-        try {
-            const res = await Promise.race([
-                fetch('https://api.lss-manager.de/' + LANG + '/vehicles'),
-                new Promise((_, rej) => setTimeout(() => rej(new Error('Timeout')), 6000)),
-            ]);
-            const data = await res.json();
-            const flat = {};
-            Object.entries(data).forEach(([id, v]) => { if (v && v.caption) flat[id] = v.caption; });
-            Object.entries(flat).forEach(([id, n]) => typeNames.set(id, n));
-            try { localStorage.setItem(KEY, JSON.stringify({ t: Date.now(), data: flat })); } catch (e) { /* ignorieren */ }
+            const data = await ctx.api.lssmVehicles();
+            Object.entries(data).forEach(([id, v]) => { if (v && v.caption) typeNames.set(id, v.caption); });
         } catch (e) {
             console.warn('[LSS-Abgleich] Typnamen nicht ladbar:', e);
         }
@@ -618,7 +940,7 @@
 
     // ---------- Auslöser ----------
     // Kein MutationObserver: Spiel und LSSM ändern das DOM ständig, ein verzögerter Neuaufbau käme nie dran.
-    // Stattdessen alle 500 ms eine Kennung (Haken + Anforderungstext + Fahrzeuglinks) vergleichen.
+    // Stattdessen jede Sekunde eine Kennung (Haken + Anforderungstext + Fahrzeuglinks) vergleichen, bei verstecktem Tab gar nicht.
     function signature() {
         const src = document.getElementById(SOURCE_ID);
         return [
@@ -644,9 +966,10 @@
 
     let lastSig = signature();
     ctx.interval(() => {
+        if (document.hidden) return;
         const sig = signature();
         if (sig !== lastSig) { lastSig = sig; render(); }
-    }, 500);
+    }, 1000);
 
     // Aufräumen beim Ausschalten
     ctx.onCleanup(() => {
@@ -804,105 +1127,8 @@
         ladeDaten();
     });
 
-    // ── Fehlende LSSM-Schooling-Einträge ──────────────────────────────
-    // Manche FZG haben in LSSM schooling:null obwohl sie Ausbildung brauchen
-    // Format: vehicle_type → { eduName (LSS-Personalname), min }
-    const MISSING_SCHOOLING = {
-        41:  { eduName: 'FGr E',                          min: 1 }, // MzGW (FGr N) = Fachgruppe Notversorgung/Elektroversorgung
-        122: { eduName: 'FGr E',                          min: 1 }, // LKW 7 Lbw (FGr E)
-        123: { eduName: 'Fachgruppe Wasserschaden/Pumpen',min: 1 }, // LKW 7 Lbw (FGr WP)
-        65:  { eduName: 'Fachgruppe Wassergefahren',      min: 1 }, // LKW 7 Lkr 19 tm
-        93:  { eduName: 'Rettungshundeführer (THW)',       min: 1 }, // MTW-O (Fachgruppe Ortung)
-        124: { eduName: 'GW-Wasserrettung',                 min: 1 }, // MTW-OV (individuelle Belegung Grisu)
-    };
-
-    // ── Ausbildungsname-Mapping ───────────────────────────────────────
-    // LSSM-Name → LSS-Personalname (aus schooling_personal_select)
-    const EDU_MAP = {
-        // Feuerwehr
-        'GW-Messtechnik Lehrgang':          'GW-Messtechnik',
-        'Höhenrettung Lehrgang':            'GW-Höhenrettung',
-        'Wechsellader Lehrgang':            'Wechsellader',
-        'GW-Taucher Lehrgang':              'GW-Taucher',
-        'GW-Wasserrettung Lehrgang':        'GW-Wasserrettung',
-        'Flugfeldlöschfahrzeug-Ausbildung': 'Flugfeldlöschfahrzeug',
-        'Rettungstreppen-Ausbildung':       'Rettungstreppen',
-        'Werkfeuerwehr-Ausbildung':         'Werkfeuerwehr',
-        'Feuerwehr-Verpflegungseinheit':    'Feuerwehr-Verpflegungseinheit',
-        'NEA200 Fortbildung':               'NEA200',
-        'Bahnrettung':                      'Bahnrettung',
-        // Rettungsdienst
-        'Notarzt-Ausbildung':               'Notarzt',
-        'LNA-Ausbildung':                   'LNA (Leitender Notarzt)',
-        'OrgL-Ausbildung':                  'OrgL',
-        'SEG - Einsatzleitung':             'Einsatzleitung (SEG)',
-        'SEG - GW-San':                     'GW-San',
-        'Betreuungsdienst':                 'Betreuungshelfer',
-        // (doppelter Key im Original – der spätere Eintrag gewinnt, daher nur dieser)
-        'Rettungshundeführer':              'Rettungshundeführer (SEG)',
-        'Höhenretter':                      'Höhenretter',
-        'Einsatzleiter Bergrettung':        'Einsatzleiter Bergrettung',
-        'Drohnenoperator':                  'Drohnenoperator',
-        'Verpflegungshelfer':               'Verpflegungshelfer',
-        'Windenoperator':                   'Windenoperator (RD)',
-        'Intensivpflege':                   'Intensivpflege',
-        // Polizei
-        'Zugführer (leBefKw)':              'Zugführer (Pol)',
-        'Hundertschaftsführer (FüKw)':      'Hundertschaftsführer',
-        'Polizeihubschrauber':              'Polizeihubschrauber',
-        'Hundeführer (Schutzhund)':         'Hundeführer',
-        'Motorradstaffel':                  'Motorradstaffel',
-        'Brandbekämpfung':                  'Brandbekämpfung (Pol)',
-        'Kriminalpolizei':                  'Kriminalpolizei',
-        'Dienstgruppenleitung':             'Dienstgruppenleitung',
-        'Reiterstaffel':                    'Reiterstaffel',
-        'SEK':                              'SEK',
-        'MEK':                              'MEK',
-        'Wasserwerfer':                     'Wasserwerfer',
-        'Lautsprecheroperator':             'Lautsprecheroperator',
-        // THW (LSS nutzt Abkürzungen!)
-        'Zugtrupp':                                 'Zugtrupp',
-        'Fachgruppe Räumen':                        'Fachgruppe Räumen',
-        'Fachgruppe Wassergefahren':                'Fachgruppe Wassergefahren',
-        'Fachgruppe Bergungstaucher':               'Fachgruppe Bergungstaucher',
-        'Fachgruppe Rettungshundeführer':           'Rettungshundeführer (THW)',
-        'Fachgruppe Wasserschaden/Pumpen':          'Fachgruppe Wasserschaden/Pumpen',
-        'Fachgruppe Schwere Bergung':               'FGr SB',
-        'Fachgruppe Elektroversorgung':             'FGr E',
-        'Trupp Unbemannte Luftfahrtsysteme':        'Tr UL',
-        'Fachzug Führung und Kommunikation':        'Fachzug Führung und Kommunikation',
-        // Seenotrettung
-        'Seenotretter':                             'Seenotretter',
-        'Hubschrauberpilot (Seenotrettung)':        'Hubschrauberpilot (Seenotrettung)',
-        'Wasserrettungsausbildung für Notfallsanitäter': 'Wasserrettungsausbildung Notfallsanitäter',
-        // Neu/Sonstige
-        'Technik und Sicherheit':                   'Technik und Sicherheit',
-        'Logistik-Verpflegung':                     'Logistik-Verpflegung',
-    };
-
-    function bereinige(name) {
-        return name.toLowerCase()
-            .replace(/lehrgang/g, '').replace(/ausbildung/g, '')
-            .replace(/fortbildung/g, '').replace(/^gw-/, '')
-            .replace(/[-_]/g, ' ').replace(/  +/g, ' ').trim();
-    }
-
-    function matchEduName(lssmName, personalName) {
-        // 1. Statisches Mapping
-        const mapped = EDU_MAP[lssmName];
-        if (mapped && mapped.toLowerCase() === personalName.toLowerCase()) return true;
-        // 2. Exakter Match
-        const a = lssmName.toLowerCase().trim();
-        const b = personalName.toLowerCase().trim();
-        if (a === b) return true;
-        // 3. Einer enthält den anderen
-        if (a.includes(b) || b.includes(a)) return true;
-        // 4. Bereinigter Match
-        const ac = bereinige(lssmName);
-        const bc = bereinige(personalName);
-        if (ac === bc || ac.includes(bc) || bc.includes(ac)) return true;
-        return false;
-    }
+    // Ausbildungs-Tabellen und Namensvergleich kommen aus dem gemeinsamen Kern (EDU), identisch zum Kauf-Tab
+    const { MISSING_SCHOOLING, EDU_MAP, matchEduName } = EDU;
 
     function findePersonalName(lssmEduName, ausgebildetGesamt) {
         // Zuerst statisches Mapping prüfen
@@ -930,10 +1156,8 @@
             .then(r => r.ok ? r.json() : [])
             .catch(() => []),
 
-        // 4. LSSM Fahrzeugtypen (Ausbildungs-Mapping)
-        fetch('https://api.lss-manager.de/de_DE/vehicles')
-            .then(r => r.ok ? r.json() : {})
-            .catch(() => ({})),
+        // 4. LSSM Fahrzeugtypen (Ausbildungs-Mapping), aus dem gemeinsamen Cache
+        ctx.api.lssmVehicles().catch(() => ({})),
     ])
     .then(([building, personalHtml, vorhandeneFzg, lssmVehicles]) => {
         if (!alive) return;
@@ -1111,20 +1335,9 @@
   // ─── Hilfsfunktionen ──────────────────────────────────────────────────
   // Gleiche Domain -> normales fetch reicht (kein GM_xmlhttpRequest nötig)
 
-  function fetchJSON(url) {
-    return fetch(url, { credentials: 'same-origin' }).then(r => {
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      return r.json();
-    });
-  }
-
+  // Seiten werden über die gedrosselte Warteschlange des Kerns geholt (höchstens 3 gleichzeitig)
   function fetchDoc(url) {
-    return fetch(url, { credentials: 'same-origin' })
-      .then(r => {
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        return r.text();
-      })
-      .then(t => new DOMParser().parseFromString(t, 'text/html'));
+    return ctx.http.text(url).then(t => new DOMParser().parseFromString(t, 'text/html'));
   }
 
   function getCurrentBuildingId() {
@@ -1383,7 +1596,7 @@
     panel.innerHTML = `<p class="grisu-loading">⏳ Lade Gebäudedaten…</p>`;
     const buildingId = getCurrentBuildingId();
     try {
-      const allBuildings = await fetchJSON('/api/buildings');
+      const allBuildings = await ctx.api.buildings();
       const leitstelleId = parseInt(buildingId, 10);
 
       const LEIT_FIELDS = [
@@ -1716,6 +1929,7 @@
     // ======================================================================
     // MODUL 4: MissionShare NEU
     // Herkunft: TODO – Original-Autor und Link eintragen (wird geklärt).
+    // Lizenz: unbekannt, vor Veröffentlichung klären.
     // ======================================================================
     register({
         id: 'missionshare',
@@ -2160,7 +2374,7 @@
 
     // Mission Share
     // Pause zwischen den einzelnen Freigaben (in Millisekunden)
-    const SHARE_DELAY_MS = 150;
+    const SHARE_DELAY_MS = 500;
     const sleep = ms => new Promise(r => setTimeout(r, ms));
 
     // Mission Share – nacheinander, mit Pause
@@ -2265,8 +2479,13 @@
         btn.click();
     }
 
+    let lastMenuScan = 0;
     function addMenuEntry() {
         if (!alive) return false;
+        // Der Scan geht über alle Links der Seite. Bei vorhandenem Eintrag höchstens alle 5 s, sonst höchstens 1x pro Sekunde.
+        const hasEntry = document.querySelector('.mx-menu-entry') !== null;
+        if (Date.now() - lastMenuScan < (hasEntry ? 5000 : 1000)) return hasEntry;
+        lastMenuScan = Date.now();
         findNotesLinks().forEach(function (notes) {
             const li = notes.closest('li');
             const anchor = li || notes;
@@ -2371,7 +2590,7 @@
         };
 
         // ---------- Einstellungen für den Scan ----------
-        const CONCURRENCY = 4;                 // gleichzeitige Requests (bei HTTP 429 im Log auf 2-3 senken)
+        const CONCURRENCY = 3;                 // gleichzeitige Requests (zusätzlich drosselt die Warteschlange des Kerns)
         const CACHE_TTL = 15 * 60 * 1000;      // Scan-Ergebnisse 15 Minuten wiederverwenden
         const CACHE_KEY = 'mx-scan-cache-v2';
 
@@ -2381,6 +2600,7 @@
         let lsList = [];
         let credits = null;
         let mode = 'build';                    // 'build' | 'activate'
+        let scanPartial = false;               // true: Scan nur für "Einsatzbereit" (API-Vorfilter), Bauen-Liste wäre unvollständig
 
         // ---------- Cache ----------
         let cache = {};
@@ -2463,7 +2683,8 @@
             '<div style="margin:10px 0">' +
             '<select id="mx-type" class="form-control" style="display:inline-block;width:auto" disabled></select> ' +
             '<button id="mx-scan" class="btn btn-info btn-sm" disabled>Erweiterungen suchen</button> ' +
-            '<label style="font-weight:normal;margin-left:8px"><input type="checkbox" id="mx-fresh"> Cache ignorieren</label></div>' +
+            '<label style="font-weight:normal;margin-left:8px"><input type="checkbox" id="mx-fresh"> Cache ignorieren</label> ' +
+            '<label style="font-weight:normal;margin-left:8px" title="Sonst werden beim Einsatzbereit-Setzen nur Gebäude gescannt, bei denen die API nicht einsatzbereite Erweiterungen meldet"><input type="checkbox" id="mx-full"> alle Gebäudeseiten scannen (ohne API-Vorfilter)</label></div>' +
             '<div id="mx-hint" style="color:#b94a00;margin-bottom:6px"></div>' +
             '<div id="mx-list"></div>' +
             '<div id="mx-actions" style="display:none;margin-top:10px">' +
@@ -2495,6 +2716,14 @@
         modal.querySelectorAll('input[name="mx-mode"]').forEach(function (r) {
             r.onchange = async function () {
                 mode = r.value;
+                if (mode === 'build' && scanned.length && scanPartial) {
+                    scanned = [];
+                    scannedLs = {};
+                    $('mx-list').innerHTML = '';
+                    $('mx-actions').style.display = 'none';
+                    $('mx-hint').textContent = 'Der letzte Scan galt nur dem Einsatzbereit-Setzen (API-Vorfilter). Für „Bauen“ bitte neu scannen.';
+                    return;
+                }
                 if (scanned.length) renderList();
                 if (mode === 'build' && scanned.length && credits === null) await refreshCredits();
             };
@@ -2585,7 +2814,7 @@
         // ---------- Gebäude laden ----------
         async function loadBuildings() {
             $('mx-status').textContent = 'Lade alle Gebäude…';
-            buildings = await (await fetch('/api/buildings', { credentials: 'same-origin' })).json();
+            buildings = await ctx.api.buildings();
 
             const names = {};
             buildings.forEach(b => { if (b.building_type === 7) names[String(b.id)] = b.caption; });
@@ -2670,7 +2899,7 @@
             }
             const type = Number($('mx-type').value);
             const keys = selectedLsKeys();
-            const targets = buildings.filter(b => b.building_type === type && keys.indexOf(lsKey(b)) !== -1);
+            let targets = buildings.filter(b => b.building_type === type && keys.indexOf(lsKey(b)) !== -1);
             if (!targets.length) { alert('Keine Gebäude für diese Auswahl.'); return; }
             const fresh = $('mx-fresh').checked;
 
@@ -2684,18 +2913,45 @@
             $('mx-scan').textContent = 'Abbrechen';
             $('mx-type').disabled = true;
 
+            // Beim Einsatzbereit-Setzen genügt die API, um die Gebäude zu finden, die etwas zu tun haben:
+            // Erweiterungen mit available && !enabled. Nur diese Gebäudeseiten werden danach noch geladen (für den Link).
+            let useFilter = false;
+            const needsAct = b => Array.isArray(b.extensions) && b.extensions.some(e => e && e.available && !e.enabled);
+            if (mode === 'activate' && !$('mx-full').checked) {
+                $('mx-status').textContent = 'Lade aktuellen Gebäudestand…';
+                try {
+                    buildings = await ctx.api.buildings({ force: true });
+                    targets = buildings.filter(b => b.building_type === type && keys.indexOf(lsKey(b)) !== -1);
+                    if (buildings.some(b => Array.isArray(b.extensions))) {
+                        useFilter = true;
+                        const need = targets.filter(needsAct);
+                        const sample = need[0] && need[0].extensions.find(e => e && e.available && !e.enabled);
+                        log('API-Vorfilter: ' + need.length + ' von ' + targets.length + ' Gebäuden mit nicht einsatzbereiten Erweiterungen.' +
+                            (sample ? ' Beispiel: ' + JSON.stringify(sample) : ''));
+                    } else {
+                        log('Die API liefert keine Erweiterungsdaten (extensions) – es werden alle Gebäudeseiten gescannt.');
+                    }
+                } catch (e) {
+                    log('API-Vorfilter nicht möglich, alle Gebäudeseiten werden gescannt: ' + e);
+                }
+            }
+            scanPartial = useFilter;
+
             const results = {};
-            let done = 0, cached = 0, errors = 0;
+            let done = 0, cached = 0, errors = 0, skipped = 0;
             const t0 = Date.now();
 
             await runPool(targets, CONCURRENCY, async function (b) {
                 const entry = cache[b.id];
-                if (!fresh && entry && Date.now() - entry.t < CACHE_TTL) {
+                if (useFilter && !needsAct(b)) {
+                    results[b.id] = { links: [], acts: [] };      // laut API nichts zu tun; bewusst nicht im Seiten-Cache gespeichert
+                    skipped++;
+                } else if (!fresh && entry && Date.now() - entry.t < CACHE_TTL && !(useFilter && !entry.acts.length)) {
                     results[b.id] = { links: entry.links.map(normLink), acts: entry.acts };
                     cached++;
                 } else {
                     try {
-                        const res = await fetchRetry('/buildings/' + b.id, { credentials: 'same-origin' }, true);
+                        const res = await ctx.http.request('/buildings/' + b.id, { credentials: 'same-origin' });
                         if (!res.ok) throw new Error('HTTP ' + res.status);
                         const parsed = parsePage(await res.text(), b);
                         results[b.id] = parsed;
@@ -2729,7 +2985,7 @@
                 return;
             }
             $('mx-status').textContent = (aborted ? 'Scan abgebrochen: ' : 'Scan fertig: ') + scanned.length +
-                ' Gebäude in ' + secs + ' s (' + cached + ' aus Cache' + (errors ? ', ' + errors + ' Fehler' : '') + ').';
+                ' Gebäude in ' + secs + ' s (' + (skipped ? skipped + ' per API übersprungen, ' : '') + cached + ' aus Cache' + (errors ? ', ' + errors + ' Fehler' : '') + ').';
             renderList();
             updateHint();
             if (mode === 'build') await refreshCredits();
@@ -2924,6 +3180,7 @@
                     if (s.b.id === j.b.id) s.links = s.links.filter(function (x) { return x.extId !== j.l.extId; });
                 });
             });
+            if (okJobs.length) ctx.api.invalidate('buildings');
             saveCache();
 
             $('mx-status').textContent = 'Fertig: ' + ok + ' gestartet, ' + fail + ' fehlgeschlagen/übersprungen.';
@@ -2976,6 +3233,7 @@
                     if (s.b.id === j.b.id) s.acts = s.acts.filter(function (x) { return x.href !== j.a.href; });
                 });
             });
+            if (okJobs.length) ctx.api.invalidate('buildings');
             saveCache();
 
             $('mx-status').textContent = 'Fertig: ' + ok + ' einsatzbereit gesetzt, ' + fail + ' fehlgeschlagen.';
@@ -2988,6 +3246,7 @@
 // ======================================================================
     // MODUL 6: Lehrgangszuweiser (Zusatzausbildung) – Neuaufbau
     // Herkunft: neu aufgebaut, Grundidee [LSS] Schooling Assigner von BOS-Ernie.
+    // Lizenz: BSD-3-Clause (Text im Lizenzblock am Dateianfang).
     // - Auswahl per echtem click(), damit die Spiel-Handler (Kosten, freie
     //   Plätze) mitlaufen und das Formular die Personen sicher übernimmt.
     // - Freie Plätze kommen aus dem Spiel, nicht aus eigener Zählung.
@@ -3496,11 +3755,12 @@
 
             // true = eigenes Gebäude, false = fremd (z. B. Verbandsschule), null = unbekannt.
             async function isOwnBuilding(id) {
+                // Ohne Verbandslink auf der Seite (wie beim Ausbildungs-Mausschoner) ist es eine eigene Schule: kein Abruf nötig.
+                // Falls Verbandsschulen künftig doch den Lehrgangszuweiser bekommen, diesen Selektor prüfen.
+                if (!document.querySelector('dl > dd > a[href^="/alliances/"]')) return true;
                 try {
-                    const res = await fetch('/api/buildings', { credentials: 'same-origin' });
-                    if (!res.ok) return null;
-                    const list = await res.json();
-                    return Array.isArray(list) ? list.some(b => String(b.id) === String(id)) : null;
+                    const list = await ctx.api.buildings();
+                    return list.some(b => String(b.id) === String(id));
                 } catch (error) {
                     ctx.log('Besitzprüfung fehlgeschlagen:', error.message);
                     return null;
@@ -3577,104 +3837,8 @@
             ctx.onCleanup(() => { alive = false; });
             const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-            // ── Ausbildungs-Zuordnung (Kopie aus dem Ausbildungscheck, damit das Modul eigenständig läuft) ──
-            // Zugfahrzeuge ohne eigenen Lehrgangseintrag in den LSSM-Daten, deren Anhänger aber einen Lehrgang verlangen
-            // (abgeleitet aus tractiveVehicles der Anhänger; Stand LSSM-API de_DE).
-            // Bewusst NICHT drin: 41 MzGW (FGr N) – weder LSSM-Daten noch Wiki nennen dafür eine Ausbildung.
-            // 124 MTW-OV: laut Leitstellenspiel-Wiki braucht er "Fachgruppe Rettungshundeführer" (die LSSM-Daten führen dafür den MTW-O).
-            const MISSING_SCHOOLING = {
-                122: { eduName: 'FGr E',                           min: 1 }, // zieht NEA200 (Fachgruppe Elektroversorgung)
-                123: { eduName: 'Fachgruppe Wasserschaden/Pumpen', min: 1 }, // zieht Anh SwPu / Anh 7
-                65:  { eduName: 'Fachgruppe Wassergefahren',       min: 1 }, // zieht Anh MzB / SchlB / MzAB
-                93:  { eduName: 'Rettungshundeführer (THW)',       min: 1 }, // zieht Anh Hund
-                124: { eduName: 'Rettungshundeführer (THW)',       min: 1 }, // laut Wiki
-                149: { eduName: 'Höhenretter',                    min: 1 }, // laut Wiki: Zugfahrzeug für Anh Höhenrettung
-                150: { eduName: 'Höhenretter',                    min: 1 }, // laut Wiki: Zugfahrzeug für Anh Höhenrettung
-            };
-            const EDU_MAP = {
-                'GW-Messtechnik Lehrgang': 'GW-Messtechnik', 'Höhenrettung Lehrgang': 'GW-Höhenrettung',
-                'Wechsellader Lehrgang': 'Wechsellader', 'GW-Taucher Lehrgang': 'GW-Taucher',
-                'GW-Wasserrettung Lehrgang': 'GW-Wasserrettung', 'Flugfeldlöschfahrzeug-Ausbildung': 'Flugfeldlöschfahrzeug',
-                'Rettungstreppen-Ausbildung': 'Rettungstreppen', 'Werkfeuerwehr-Ausbildung': 'Werkfeuerwehr',
-                'Feuerwehr-Verpflegungseinheit': 'Feuerwehr-Verpflegungseinheit', 'NEA200 Fortbildung': 'NEA200',
-                'Bahnrettung': 'Bahnrettung',
-                'Notarzt-Ausbildung': 'Notarzt', 'LNA-Ausbildung': 'LNA (Leitender Notarzt)', 'OrgL-Ausbildung': 'OrgL',
-                'SEG - Einsatzleitung': 'Einsatzleitung (SEG)', 'SEG - GW-San': 'GW-San', 'Betreuungsdienst': 'Betreuungshelfer',
-                'Rettungshundeführer': 'Rettungshundeführer (SEG)', 'Höhenretter': 'Höhenretter',
-                'Einsatzleiter Bergrettung': 'Einsatzleiter Bergrettung', 'Drohnenoperator': 'Drohnenoperator',
-                'Verpflegungshelfer': 'Verpflegungshelfer', 'Windenoperator': 'Windenoperator (RD)', 'Intensivpflege': 'Intensivpflege',
-                'Zugführer (leBefKw)': 'Zugführer (Pol)', 'Hundertschaftsführer (FüKw)': 'Hundertschaftsführer',
-                'Polizeihubschrauber': 'Polizeihubschrauber', 'Hundeführer (Schutzhund)': 'Hundeführer (Schutzhund)',
-                'Motorradstaffel': 'Motorradstaffel', 'Brandbekämpfung': 'Brandbekämpfung (Pol)', 'Kriminalpolizei': 'Kriminalpolizist',
-                'Dienstgruppenleitung': 'Dienstgruppenleitung', 'Reiterstaffel': 'Reiterstaffel', 'SEK': 'SEK', 'MEK': 'MEK',
-                'Wasserwerfer': 'Wasserwerfer', 'Lautsprecheroperator': 'Lautsprecheroperator',
-                'Zugtrupp': 'Zugtrupp', 'Fachgruppe Räumen': 'Fachgruppe Räumen', 'Fachgruppe Wassergefahren': 'Fachgruppe Wassergefahren',
-                'Fachgruppe Bergungstaucher': 'Fachgruppe Bergungstaucher', 'Fachgruppe Rettungshundeführer': 'Rettungshundeführer (THW)',
-                'Fachgruppe Wasserschaden/Pumpen': 'Fachgruppe Wasserschaden/Pumpen', 'Fachgruppe Schwere Bergung': 'FGr SB',
-                'Fachgruppe Elektroversorgung': 'FGr E', 'Trupp Unbemannte Luftfahrtsysteme': 'Tr UL',
-                'Fachzug Führung und Kommunikation': 'Fachzug Führung und Kommunikation',
-                'Seenotretter': 'Seenotretter', 'Hubschrauberpilot (Seenotrettung)': 'Hubschrauberpilot (Seenotrettung)',
-                'Wasserrettungsausbildung für Notfallsanitäter': 'Wasserrettungsausbildung Notfallsanitäter',
-                'Technik und Sicherheit': 'Technik und Sicherheit', 'Logistik-Verpflegung': 'Logistik-Verpflegung',
-                // Ergänzt (laut LSSM-Daten/Wiki im Spiel vorhanden). Personalname = Kurzname aus der Wiki bzw. gleicher Name:
-                'ELW 2 Lehrgang': 'ELW 2', 'GW-Gefahrgut Lehrgang': 'GW-Gefahrgut', 'Dekon-P Lehrgang': 'Dekon-P',
-                'Feuerwehrkran Lehrgang': 'Feuerwehrkran', 'Drohnen-Schulung': 'Drohnen-Schulung',
-                // nicht in der Wiki (nur LSSM-Daten) – Personalname noch ungeprüft, daher gleicher Name:
-                'Wald- und Vegetationsbrandbekämpfung': 'Wald- und Vegetationsbrandbekämpfung', 'Autobahnpolizei': 'Autobahnpolizei',
-                'Fachgruppe Brückenbau': 'Fachgruppe Brückenbau', 'Kranführer': 'Kranführer',
-            };
-            const bereinige = name => name.toLowerCase()
-                .replace(/lehrgang/g, '').replace(/ausbildung/g, '').replace(/fortbildung/g, '')
-                .replace(/^gw-/, '').replace(/[-_]/g, ' ').replace(/  +/g, ' ').trim();
-            function matchEduName(lssmName, personalName) {
-                const mapped = EDU_MAP[lssmName];
-                if (mapped && mapped.toLowerCase() === personalName.toLowerCase()) return true;
-                const a = lssmName.toLowerCase().trim(), b = personalName.toLowerCase().trim();
-                if (a === b || a.includes(b) || b.includes(a)) return true;
-                // bereinigt nur auf Gleichheit prüfen: "enthält" ließ "LNA (Leitender Notarzt)" als "Notarzt" durchgehen
-                return bereinige(lssmName) === bereinige(personalName);
-            }
-
-            // Anzahl Personen je Lehrgang und Fahrzeug laut Leitstellenspiel-Wiki (Seite "Lehrgänge", Stand der Seite: Jan. 2025).
-            // Nur Lehrgänge, bei denen die Wiki eine Zahl nennt; sonst gelten die LSSM-Regeln.
-            const WIKI_NEED = {
-                'GW-Messtechnik Lehrgang': 1, 'GW-Gefahrgut Lehrgang': 1, 'Höhenrettung Lehrgang': 1,
-                'Flugfeldlöschfahrzeug-Ausbildung': 2, 'Rettungstreppen-Ausbildung': 2, 'ELW 2 Lehrgang': 1,
-                'Dekon-P Lehrgang': 6, 'Feuerwehrkran Lehrgang': 1, 'GW-Taucher Lehrgang': 2, 'GW-Wasserrettung Lehrgang': 4,
-                'Notarzt-Ausbildung': 1, 'Werkfeuerwehr-Ausbildung': 1, 'Intensivpflege': 2, 'NEA200 Fortbildung': 1,
-                'Drohnen-Schulung': 1, 'Feuerwehr-Verpflegungseinheit': 1, 'Verpflegungshelfer': 2, 'Bahnrettung': 1,
-                'Drohnenoperator': 1, 'Betreuungsdienst': 1, 'Einsatzleiter Bergrettung': 1, 'Windenoperator': 1,
-                'Reiterstaffel': 2, 'Fachgruppe Schwere Bergung': 1, 'Fachgruppe Elektroversorgung': 1,
-                'Fachzug Führung und Kommunikation': 1, 'Seenotretter': 1, 'Hubschrauberpilot (Seenotrettung)': 1,
-                'Wasserrettungsausbildung für Notfallsanitäter': 1,
-            };
-            // 'wiki': Zahl der Wiki gewinnt. 'max': der höhere Wert aus Wiki und LSSM-Daten (vorsichtiger).
-            const NEED_MODE = 'wiki';
-
-            // Was braucht ein Fahrzeugtyp? LSSM-Regeln:
-            //   { all: true } -> alle Besatzungsmitglieder (staff.min); { min: N } -> mindestens N; N = 0 -> am Fahrzeug niemand nötig
-            // Anhänger (staff.max = 0) haben keine Besatzung und bekommen keinen Knopf; es werden nie mehr Personen
-            // eingeplant, als ins Fahrzeug passen (staff.max).
-            function requirements(typeId, typ) {
-                const reqs = [];
-                const st = (typ && typ.staff) || null;
-                if (typ && typ.schooling && st && st.max !== 0) {
-                    const seats = st.max === undefined ? Infinity : st.max;
-                    Object.values(typ.schooling).forEach(org => Object.entries(org).forEach(([name, rule]) => {
-                        let api = rule && rule.all ? (st.min || 0) : ((rule && rule.min) || 0);
-                        if (api <= 0 && st.trainingAtScene) api = Math.min(st.trainingAtScene, seats);
-                        const wiki = WIKI_NEED[name];
-                        let need = wiki === undefined ? api : (NEED_MODE === 'max' ? Math.max(wiki, api) : wiki);
-                        need = Math.min(need, seats);
-                        if (need <= 0) return;
-                        const ex = reqs.find(r => r.name === name);       // gleicher Lehrgang unter mehreren Organisationen
-                        if (ex) ex.need = Math.max(ex.need, need); else reqs.push({ name, need });
-                    }));
-                }
-                const miss = MISSING_SCHOOLING[typeId];
-                if (miss && !reqs.some(r => matchEduName(r.name, miss.eduName))) reqs.push({ name: miss.eduName, need: miss.min });
-                return reqs;
-            }
+            // Ausbildungs-Zuordnung kommt aus dem gemeinsamen Kern (EDU), identisch zum Ausbildungscheck
+            const { requirements, matchEduName } = EDU;
 
 
             // ── gemeinsame Helfer ───────────────────────────────────────────────
@@ -3684,9 +3848,7 @@
                 if (typesCache) return typesCache;
                 if (Date.now() - typesFailedAt < 30000) throw new Error('Typliste kürzlich nicht ladbar');
                 try {
-                    const r = await fetch('https://api.lss-manager.de/de_DE/vehicles');
-                    if (!r.ok) throw new Error('HTTP ' + r.status);
-                    typesCache = await r.json();
+                    typesCache = await ctx.api.lssmVehicles();
                     return typesCache;
                 } catch (e) { typesFailedAt = Date.now(); throw e; }
             }
@@ -3697,12 +3859,21 @@
                 return r.text();
             }
 
-            async function loadVehicles(bid) {
+            // Liefert nur {id, building_id, vehicle_type}. Mit maxAgeMs > 0 wird eine Liste wiederverwendet,
+            // die ein anderer Tab vor Kurzem geholt hat (gleiche Wache), damit viele Wartetabs nicht je einzeln abfragen.
+            async function loadVehicles(bid, maxAgeMs = 0) {
+                if (maxAgeMs > 0) {
+                    const c = ctx.get('vcache', null);
+                    if (c && String(c.bid) === String(bid) && Array.isArray(c.list) && Date.now() - c.t < maxAgeMs) return c.list;
+                }
                 const r = await fetch('/api/buildings/' + bid + '/vehicles', { credentials: 'same-origin', cache: 'no-store' });
                 if (!r.ok) throw new Error('HTTP ' + r.status + ' (Fahrzeugliste)');
                 const list = await r.json();
                 if (!Array.isArray(list)) throw new Error('Unerwartetes API-Format: Fahrzeugliste ist kein Array');
-                return list.filter(v => v && String(v.building_id) === String(bid));
+                const slim = list.filter(v => v && String(v.building_id) === String(bid))
+                    .map(v => ({ id: v.id, building_id: v.building_id, vehicle_type: typeOf(v) }));
+                ctx.set('vcache', { bid: String(bid), t: Date.now(), list: slim });
+                return slim;
             }
 
             const typeOf = v => [v.vehicle_type, v.vehicle_type_id, v.type_id].find(x => x !== undefined && x !== null);
@@ -3771,7 +3942,7 @@
                 else mountTarget().prepend(box);
                 const open = box.querySelector('#lss-kc-open');
                 open.checked = ctx.get('open', true);
-                open.addEventListener('change', e => ctx.set('open', e.target.checked));
+                open.addEventListener('change', e => { ctx.set('open', e.target.checked); if (e.target.checked) refreshMax(); });
                 const info = t => { const el = box.querySelector('#lss-kc-info'); if (el) el.textContent = t; };
                 let lastEvent = '';
                 function updateInfo(ev) {
@@ -3784,8 +3955,9 @@
 
                 loadTypes().then(updateInfo).catch(e => info('Typliste (api.lss-manager.de) nicht ladbar: ' + e.message));
                 refreshMax();
-                ctx.interval(refreshMax, 3000);
-                ctx.interval(() => { if (alive) updateInfo(); }, 2000);
+                // Fahrzeugliste nur selten und nur bei aktiver Option im sichtbaren Tab erneuern (neue Fahrzeuge sind über die Sperrliste abgesichert)
+                ctx.interval(() => { if (alive && open.checked && !document.hidden) refreshMax(); }, 30000);
+                ctx.interval(() => { if (alive && !document.hidden) updateInfo(); }, 5000);
 
                 // Klick auf einen Kauf-Link beobachten (der Kauf selbst läuft über das Spiel, nichts wird abgefangen)
                 ctx.on(document, 'click', e => {
@@ -3834,7 +4006,7 @@
                     busy = true;
                     try {
                         if (Date.now() - t0 > 180000) { done = true; say('Kein neues Fahrzeug gefunden (3 Minuten). Wurde der Kauf abgebrochen? Du kannst diesen Tab schließen.'); return; }
-                        const list = await loadVehicles(bid);
+                        const list = await loadVehicles(bid, 1000);   // nur gleichzeitig pollende Tabs teilen sich eine Antwort
                         const c = claims();
                         const fresh = list.filter(v => Number(v.id) > Number(p.after) && !c[String(v.id)]
                             && (typeOf(v) === undefined || String(typeOf(v)) === String(p.t)))
@@ -3851,8 +4023,17 @@
                     } catch (e) { say('Fehler beim Warten: ' + e.message + ' (neuer Versuch …)'); }
                     finally { busy = false; }
                 }
-                ctx.interval(poll, 1500);
-                setTimeout(poll, 800);
+                // Abstände wachsen (Backoff), damit mehrere Wartetabs den Server nicht dauerhaft belasten
+                let delay = 1500, timer = null;
+                const loop = () => {
+                    if (!alive || done) return;
+                    poll().finally(() => {
+                        delay = Math.min(Math.round(delay * 1.3), 6000);
+                        if (alive && !done) timer = setTimeout(loop, delay);
+                    });
+                };
+                timer = setTimeout(loop, 1000);
+                ctx.onCleanup(() => clearTimeout(timer));
             }
 
             // ══ Zuweisungsseite: nur Personal mit passender Ausbildung zeigen ══════
@@ -3925,6 +4106,7 @@
                 }
 
                 let filterOn = true;
+                let obs = null, obsTarget = null, applyTimer = null;   // Beobachter der Personenliste (siehe unten)
                 function apply() {
                     if (!alive) return;
                     const rows = tableRows();
@@ -3941,6 +4123,7 @@
                     if (!rows.length) txt.textContent = '🎓 Benötigt: ' + need + ' – Personenliste nicht gefunden (lädt noch?). Bei Dauerzustand: Diagnose.';
                     else if (!shown) txt.textContent = '🎓 Benötigt: ' + need + ' – niemand mit dieser Ausbildung in der Wache (' + rows.length + ' Personen geprüft).';
                     else txt.textContent = '🎓 Benötigt: ' + need + ' – ' + shown + ' von ' + rows.length + ' Personen passen' + (filterOn ? ' (nur diese werden angezeigt).' : '.');
+                    if (obs) obs.takeRecords();      // eigene Stil-Änderungen verwerfen, damit sich der Beobachter nicht selbst auslöst
                 }
                 toggle.addEventListener('click', () => { filterOn = !filterOn; apply(); });
                 bar.querySelector('#lss-kz-diag').addEventListener('click', () => {
@@ -3950,9 +4133,24 @@
                     log('Lehrgangsfilter des Spiels: ' + JSON.stringify([...document.querySelectorAll('select.education-filter option')].map(o => o.value + '=' + o.textContent.trim())));
                     rows.slice(0, 3).forEach((r, i) => log('Zeile ' + (i + 1) + ': keys=' + JSON.stringify(rowKeys(r)) + ' Ausbildung=' + JSON.stringify(cellTokens(r.querySelectorAll('td')[eduCol()]))));
                 });
-                ctx.interval(apply, 1000);      // die Liste wird nach jeder Zuweisung per Ajax zeilenweise neu aufgebaut
+                // Die Liste wird nach jeder Zuweisung per Ajax zeilenweise neu aufgebaut: auf Änderungen reagieren statt jede Sekunde neu zu prüfen.
+                const schedule = () => { clearTimeout(applyTimer); applyTimer = setTimeout(apply, 150); };
+                const attach = () => {
+                    const tbl = document.getElementById('personal_table');
+                    if (!tbl || obsTarget === tbl) return;
+                    if (obs) obs.disconnect();
+                    obs = new MutationObserver(schedule);
+                    obs.observe(tbl, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class', 'data-filterable-by'] });
+                    obsTarget = tbl;
+                };
+                ctx.interval(() => { attach(); apply(); }, 5000);      // Sicherheitsnetz, falls die Tabelle ersetzt wird
+                attach();
                 apply();
-                ctx.onCleanup(() => tableRows().forEach(r => { r.style.display = ''; r.style.boxShadow = ''; }));
+                ctx.onCleanup(() => {
+                    if (obs) obs.disconnect();
+                    clearTimeout(applyTimer);
+                    tableRows().forEach(r => { r.style.display = ''; r.style.boxShadow = ''; });
+                });
             }
 
             if (/^\/buildings\/\d+\/vehicles\/new/.test(path)) initBuyPage();
@@ -4047,8 +4245,7 @@
                 const cfg = getCfg();
                 try {
                     onStatus('Lade Gebäudeliste …');
-                    const res = await fetch('/api/buildings', { credentials: 'same-origin' });
-                    const buildings = (await res.json()).filter(b => !cfg.skipTypes.includes(b.building_type));
+                    const buildings = (await ctx.api.buildings()).filter(b => !cfg.skipTypes.includes(b.building_type));
                     const state = ctx.get('state', {});
                     let started = 0, active = 0, other = 0;
 
@@ -4124,6 +4321,7 @@
     // ======================================================================
     // MODUL 9: Personalzuweiser (BOS-Ernie / leeSalami, v2.6.8)
     // Herkunft: Personalzuweiser von BOS-Ernie / leeSalami (v2.6.8), unverändert eingebunden.
+    // Lizenz: BSD-3-Clause (Text im Lizenzblock am Dateianfang).
     // Benötigt API-Speicher.user.js (wird über @require geladen).
     // ======================================================================
     register({
@@ -4603,6 +4801,7 @@
     // ======================================================================
     // MODUL 10: Personalbeschaffer / Personal-Übersicht (BOS-Ernie / Grisu, v3.1.0)
     // Herkunft: Personalbeschaffer von BOS-Ernie, angepasst von Grisu (v3.1.0).
+    // Lizenz: BSD-3-Clause, beim Original noch zu bestätigen (Text im Lizenzblock am Dateianfang).
     // ======================================================================
     register({
         id: 'personalbeschaffer',
@@ -5390,6 +5589,7 @@
     // ======================================================================
     // MODUL 11: Ausbildungs-Mausschoner (Jan / jxn_30, v2026.06.04+1326)
     // Herkunft: Ausbildungs-Mausschoner von Jan (jxn_30), v2026.06.04+1326, in Toolbox-Kontext angepasst.
+    // Lizenz: MIT, Copyright (c) 2025 jxn_30 (Text im Lizenzblock am Dateianfang).
     // ======================================================================
     register({
         id: 'ausbildungs-mausschoner',
@@ -5860,7 +6060,9 @@
                  Euer Tutorial-Polizist mit dem langen Zeigefinger! 👮👆
                  `.trim();
 
+            let multipleSchoolsChecks = 0;
             const checkMultipleSchools = ctx.interval(() => {
+                if (++multipleSchoolsChecks > 10) { clearInterval(checkMultipleSchools); return; }   // nur die ersten 10 s prüfen
                 if (document.querySelector('#multipleClassesSelect')) {
                     const pre = document.createElement('pre');
                     pre.textContent = multipleSchoolsAlert;
@@ -5878,17 +6080,15 @@
             })
                 .then(() =>
                     Promise.all([
-                        // fetch building types from LSSM API
-                        fetch(`https://api.lss-manager.de/de_DE/buildings`).then(res =>
-                            res.json()
-                        ),
-                        // fetch buildings from Game API
+                        // building types from the LSSM API (24 h cache of the toolbox core)
+                        ctx.api.lssmBuildings(),
+                        // buildings from the game API: always fresh (free rooms change), through the throttled queue
                         ...(isAllianceSchool ?
                             [
-                                fetch('/api/alliance_buildings').then(res => res.json()),
-                                fetch('/api/buildings').then(res => res.json()),
+                                ctx.api.allianceBuildings({ force: true }),
+                                ctx.api.buildings({ force: true }),
                             ]
-                        :   [fetch('/api/buildings').then(res => res.json())]),
+                        :   [ctx.api.buildings({ force: true })]),
                     ])
                 )
                 .then(
@@ -5900,9 +6100,11 @@
                         /** @type {Building[]} */
                         buildings,
                         /** @type {Building[]} */
+                        // Kopien, denn openSchool() trägt belegte Räume ein; die Liste im gemeinsamen Cache darf nicht verändert werden
                         schools: ownOrAllianceBuildings
                             .filter(b => b.building_type === buildingType)
-                            .toSorted((a, b) => a.id - b.id),
+                            .toSorted((a, b) => a.id - b.id)
+                            .map(b => ({ ...b, schoolings: [...(b.schoolings ?? [])] })),
                         /** @type {Record<number, BuildingType>} */
                         buildingTypes,
                     })
@@ -6650,6 +6852,7 @@
     // ======================================================================
     // MODUL 12: Zentrale Einstellungen (Neuschrieb, Idee: Jan / jxn_30)
     // Herkunft: Neuschrieb auf Basis von [LSS] Central Settings (jxn_30), Idee: Jan.
+    // Lizenz: MIT, Copyright (c) 2025 jxn_30 (Text im Lizenzblock am Dateianfang).
     // - Alle Daten laden einzeln; Ladefehler werden im Fenster angezeigt
     //   (nicht mehr verschluckt).
     // - Fahrzeuge werden je Wache geladen, und zwar nur in den Wachen, in denen der
@@ -6698,16 +6901,9 @@
             };
             const byCaption = (a, b) => String(a.caption || '').localeCompare(String(b.caption || ''), 'de');
 
+            // Lesende Abrufe laufen über die gedrosselte Warteschlange des Kerns (Wiederholung bei 429/503 inklusive)
             async function fetchJson(url, tries = 4) {
-                for (let i = 0; ; i++) {
-                    const res = await fetch(url, { credentials: 'same-origin' });
-                    if ((res.status === 503 || res.status === 429) && i < tries - 1) {
-                        await sleep(1500 * (i + 1));
-                        continue;
-                    }
-                    if (!res.ok) throw new Error(`HTTP ${res.status} bei ${url}`);
-                    return res.json();
-                }
+                return ctx.http.json(url, {}, { tries });
             }
 
             async function fetchArray(url, tries) {
@@ -6720,6 +6916,19 @@
             const vehCache = new Map();      // building_id -> [Fahrzeug]
             const vehInflight = new Map();   // building_id -> Promise (gegen Doppelabfragen)
             const cachedVehicles = () => [...vehCache.values()].flat();
+            // Index einmal pro Anzeige bauen: spart bei vielen Fahrzeugen die Suche über die ganze Liste je Anhänger/Ausrüstung
+            function vehicleIndex() {
+                const all = cachedVehicles();
+                const byId = new Map();
+                const byBT = new Map();   // "Wache:Typ" -> [Fahrzeug] (Reihenfolge wie in der Liste)
+                for (const v of all) {
+                    byId.set(v.id, v);
+                    const k = v.building_id + ':' + v.vehicle_type;
+                    const a = byBT.get(k);
+                    if (a) a.push(v); else byBT.set(k, [v]);
+                }
+                return { all, byId, byBT };
+            }
             const forgetVehicles = bids => { if (bids) [...bids].forEach(id => vehCache.delete(id)); else vehCache.clear(); };
 
             function buildingVehicles(b) {
@@ -6753,7 +6962,7 @@
                         if (statusEl) statusEl.textContent = `Lade Fahrzeuge \u2026 Wache ${done}/${todo.length}`;
                     }
                 };
-                await Promise.all(Array.from({ length: Math.min(6, todo.length) }, worker));
+                await Promise.all(Array.from({ length: Math.min(3, todo.length) }, worker));
                 return { failed, total: todo.length };
             }
 
@@ -6765,17 +6974,18 @@
                 tractive_vehicle_id: v.tractive_vehicle_id == null ? null : Number(v.tractive_vehicle_id),
             });
 
+            // Gebäudelisten kommen aus dem gemeinsamen Cache (Kopie, damit sortiert werden darf)
             const sources = {
-                buildings: async () => (await fetchArray('/api/buildings')).sort(byCaption),
-                allianceBuildings: async () => (await fetchArray('/api/alliance_buildings')).sort(byCaption),
+                buildings: async force => [...(await ctx.api.buildings({ force }))].sort(byCaption),
+                allianceBuildings: async force => [...(await ctx.api.allianceBuildings({ force }))].sort(byCaption),
                 equipment: async () => (await fetchArray('/api/equipments')).sort(byCaption),
             };
 
             // L\u00e4dt eine Quelle; Fehler werden gemerkt, nicht geworfen. Ergebnis nur bei Erfolg im Cache.
-            async function load(key) {
-                if (cache[key]) return cache[key];
+            async function load(key, force = false) {
+                if (cache[key] && !force) return cache[key];
                 try {
-                    cache[key] = await sources[key]();
+                    cache[key] = await sources[key](force);
                     delete errors[key];
                 } catch (e) {
                     errors[key] = e;
@@ -6783,22 +6993,17 @@
                 }
                 return cache[key] ?? [];
             }
-            const reload = key => { delete cache[key]; return load(key); };
+            const reload = key => { delete cache[key]; return load(key, true); };
 
-            const TYPES_CACHE_KEY = 'vehicleTypesCache';
             async function loadTypes() {
                 if (cache.types) return cache.types;
                 try {
-                    const res = await fetch(`https://api.lss-manager.de/${LANG}/vehicles`);
-                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                    cache.types = await res.json();
-                    ctx.set(TYPES_CACHE_KEY, cache.types);
-                    delete errors.types;
+                    cache.types = await ctx.api.lssmVehicles();
+                    if (ctx.api.isStale('vehicles')) errors.types = new Error('Typliste nicht aktuell ladbar \u2013 zwischengespeicherter Stand wird verwendet');
+                    else delete errors.types;
                 } catch (e) {
-                    const saved = ctx.get(TYPES_CACHE_KEY, null);
-                    try { cache.types = typeof saved === 'string' ? JSON.parse(saved) : (saved || {}); }
-                    catch (e2) { cache.types = {}; }
-                    errors.types = new Error(e.message + (Object.keys(cache.types).length ? ' \u2013 zwischengespeicherter Stand wird verwendet' : ' \u2013 kein Cache vorhanden'));
+                    cache.types = {};
+                    errors.types = new Error(e.message + ' \u2013 kein Cache vorhanden');
                     console.warn('[Zentrale Einstellungen] Typliste nicht ladbar:', e);
                 }
                 return cache.types;
@@ -6807,7 +7012,7 @@
             let roleFlags = {};
             async function loadRoles() {
                 try {
-                    const info = await fetchJson('/api/allianceinfo');
+                    const info = await ctx.api.cached('allianceinfo', 10 * 60000, () => fetchJson('/api/allianceinfo'));
                     const me = (info?.users || []).find(u => Number(u.id) === Number(window.user_id));
                     roleFlags = me?.role_flags || {};
                 } catch (e) { roleFlags = {}; }
@@ -6925,7 +7130,7 @@
             // ---------- Pane: Formular + Liste richtig/falsch + "\u00dcbernehmen" ----------
             // compute() liefert { message } oder { correct: [item], wrong: [item] },
             // item = { nodes: [...], apply?: async fn }. Ohne apply = nicht behebbar.
-            function makePane({ controls, correct, wrong, note, refresh = [], prepare, compute }) {
+            function makePane({ controls, correct, wrong, note, refresh = [], prepare, compute, loading = 'Lade Fahrzeuge \u2026' }) {
                 const form = h('div', { class: 'cs-form' }, ...controls);
                 const lists = h('div', { class: 'cs-lists' });
                 const warn = h('div', {});
@@ -6944,7 +7149,7 @@
                     let info = null;
                     const need = prepare ? prepare() : null;
                     if (need) {
-                        const hint = h('div', { class: 'cs-hint' }, 'Lade Fahrzeuge \u2026');
+                        const hint = h('div', { class: 'cs-hint' }, loading);
                         lists.replaceChildren(hint);
                         statusEl = hint;
                         try { info = await need; }
@@ -6952,7 +7157,7 @@
                         if (my !== token) return;   // eine neuere Anzeige hat \u00fcbernommen
                     }
                     warn.className = info?.failed ? 'cs-error' : '';
-                    warn.textContent = info?.failed
+                    warn.textContent = info?.failed && info.text ? info.text : info?.failed
                         ? `${info.failed} von ${info.total} Wachen nicht ladbar \u2013 die Fahrzeugliste ist unvollst\u00e4ndig. \u201eFahrzeugdaten neu laden\u201c versucht es erneut.`
                         : '';
                     const res = compute();
@@ -7039,6 +7244,10 @@
                     correct: `Passend eingestellte ${noun}: %s`,
                     wrong: `Falsch eingestellte ${noun}: %s`,
                     refresh: [listKey],
+                    loading: 'Lade ' + (LABELS[listKey] || listKey) + ' \u2026',
+                    prepare: () => (cache[listKey] ? null : load(listKey).then(() => (errors[listKey]
+                        ? { failed: 1, total: 1, text: `${LABELS[listKey]} nicht ladbar: ${errors[listKey].message}` }
+                        : null))),
                     compute() {
                         const share = shareInput.checked;
                         const tax = taxEl.get();
@@ -7255,15 +7464,13 @@
                         });
                     });
 
-                    const findTowing = (trailer, towingType, used) => {
-                        const vehicles = cachedVehicles();
+                    const findTowing = (trailer, towingType, used, idx) => {
                         const cap = String(trailer.caption || '');
                         const roman = cap.match(/[^IVXLCDM][IVXLCDM]+$/)?.[0] ?? '';
                         const arabic = cap.match(/\D\d+$/)?.[0] ?? '';
-                        const fits = v => !used.has(v.id) && v.vehicle_type === towingType && v.building_id === trailer.building_id;
-                        const found = vehicles.find(v => fits(v)
-                            && (roman ? String(v.caption || '').endsWith(roman) : true)
-                            && (arabic ? String(v.caption || '').endsWith(arabic) : true)) ?? vehicles.find(fits);
+                        const cands = (idx.byBT.get(trailer.building_id + ':' + towingType) || []).filter(v => !used.has(v.id));
+                        const found = cands.find(v => (roman ? String(v.caption || '').endsWith(roman) : true)
+                            && (arabic ? String(v.caption || '').endsWith(arabic) : true)) ?? cands[0];
                         if (found) used.add(found.id);
                         return found;
                     };
@@ -7284,13 +7491,13 @@
                         },
                         compute() {
                             if (trailerSel.value === '-1' || (!random.input.checked && towingSel.value === '-1')) return { message: HINT };
-                            const vehicles = cachedVehicles();
-                            const trailers = vehicles.filter(v => v.vehicle_type === Number(trailerSel.value));
+                            const idx = vehicleIndex();
+                            const trailers = idx.all.filter(v => v.vehicle_type === Number(trailerSel.value));
                             const used = new Set();
                             const correct = [];
                             const wrong = [];
                             trailers.forEach(v => {
-                                const towing = random.input.checked ? null : findTowing(v, Number(towingSel.value), used);
+                                const towing = random.input.checked ? null : findTowing(v, Number(towingSel.value), used, idx);
                                 const ok = random.input.checked
                                     ? !!v.tractive_random
                                     : (!v.tractive_random && towing && v.tractive_vehicle_id === towing.id);
@@ -7298,7 +7505,7 @@
                                     : (towing ? link(`/vehicles/${towing.id}`, towing.caption) : '\u26a0\ufe0f Kein passendes Zugfahrzeug gefunden!');
                                 const cur = v.tractive_random ? '\ud83c\udfb2'
                                     : (v.tractive_vehicle_id
-                                        ? link(`/vehicles/${v.tractive_vehicle_id}`, vehicles.find(x => x.id === v.tractive_vehicle_id)?.caption || `#${v.tractive_vehicle_id}`)
+                                        ? link(`/vehicles/${v.tractive_vehicle_id}`, idx.byId.get(v.tractive_vehicle_id)?.caption || `#${v.tractive_vehicle_id}`)
                                         : 'keins');
                                 const nodes = [link(`/vehicles/${v.id}`, v.caption), ': ', ...(ok ? [] : [cur, ' \u27a1\ufe0f ']), target];
                                 if (ok) { correct.push({ nodes }); return; }
@@ -7316,8 +7523,24 @@
                 // Ausr\u00fcstung
                 {
                     const eqTypes = new Map();
-                    list('equipment').forEach(e => eqTypes.set(e.equipment_type, { caption: e.caption, size: e.size }));
-                    const eqSel = select('', 'Ausr\u00fcstung ausw\u00e4hlen', [...eqTypes].map(([value, { caption }]) => ({ value, text: caption })));
+                    const eqSel = select('', 'Ausr\u00fcstung ausw\u00e4hlen');
+                    const eqNote = h('div', { class: 'cs-hint' });
+                    let eqReady = false, eqLoading = null;
+                    // Die Ausrüstungsliste ist groß: sie wird erst geladen, wenn der Tab geöffnet wird
+                    function ensureEquipment() {
+                        if (eqReady) return Promise.resolve(true);
+                        if (!eqLoading) {
+                            eqLoading = (async () => {
+                                await load('equipment');
+                                if (errors.equipment || !cache.equipment) return false;
+                                list('equipment').forEach(e => eqTypes.set(e.equipment_type, { caption: e.caption, size: e.size }));
+                                [...eqTypes].forEach(([value, { caption }]) => eqSel.append(new Option(caption, String(value))));
+                                eqReady = true;
+                                return true;
+                            })().finally(() => { eqLoading = null; });
+                        }
+                        return eqLoading;
+                    }
                     const logSel = select('', 'Logistik-Fahrzeug ausw\u00e4hlen');
                     eqSel.addEventListener('change', () => {
                         logSel.replaceChildren(logSel.titleOption);
@@ -7328,7 +7551,7 @@
                             .forEach(([id, t]) => logSel.append(new Option(t.caption, String(id))));
                     });
 
-                    const eqPane = makePane({
+                    const eqBase = makePane({
                         controls: [eqSel, logSel],
                         correct: 'Korrektes Logistikfahrzeug: %s Ausr\u00fcstungen',
                         wrong: 'Falsches Logistikfahrzeug: %s Ausr\u00fcstungen',
@@ -7337,14 +7560,15 @@
                         prepare: () => (eqSel.value === '-1' || logSel.value === '-1' ? null : ensureVehicles([Number(logSel.value)])),
                         compute() {
                             if (eqSel.value === '-1' || logSel.value === '-1') return { message: HINT };
-                            const vehicles = cachedVehicles();
+                            const idx = vehicleIndex();
+                            const buildingsById = new Map(list('buildings').map(b => [b.id, b]));
                             const correct = [];
                             const wrong = [];
                             list('equipment').filter(e => e.equipment_type === eqSel.value).forEach(e => {
-                                const logistic = vehicles.find(v => v.building_id === Number(e.building_id) && v.vehicle_type === Number(logSel.value));
+                                const logistic = (idx.byBT.get(Number(e.building_id) + ':' + Number(logSel.value)) || [])[0];
                                 const ok = !!logistic && logistic.id === Number(e.assigned_vehicle_id);
-                                const cur = vehicles.find(v => v.id === Number(e.assigned_vehicle_id));
-                                const building = list('buildings').find(b => b.id === e.building_id);
+                                const cur = idx.byId.get(Number(e.assigned_vehicle_id));
+                                const building = buildingsById.get(e.building_id);
                                 const nodes = [
                                     e.caption, ': ',
                                     ...(ok ? [] : [cur?.caption ?? '', ' \u27a1\ufe0f ']),
@@ -7360,6 +7584,25 @@
                             return { correct, wrong };
                         },
                     });
+                    eqBase.el.prepend(eqNote);
+                    const eqPane = {
+                        el: eqBase.el,
+                        render: async () => {
+                            if (!eqReady) {
+                                eqNote.className = 'cs-hint';
+                                eqNote.textContent = 'Lade Ausr\u00fcstung \u2026';
+                                const ok = await ensureEquipment();
+                                if (!ok) {
+                                    eqNote.className = 'cs-error';
+                                    eqNote.textContent = `${LABELS.equipment} nicht ladbar: ${errors.equipment?.message || 'unbekannter Fehler'}`;
+                                    return;
+                                }
+                                eqNote.className = '';
+                                eqNote.textContent = '';
+                            }
+                            eqBase.render();
+                        },
+                    };
                     tabs.push({ title: 'Ausr\u00fcstung', pane: eqPane });
                 }
 
@@ -7420,10 +7663,8 @@
 
                 // Verbandsrechte zuerst: Verbandsgeb\u00e4ude werden nur mit Finanzrechten gebraucht
                 await loadRoles();
-                await Promise.all([
-                    loadTypes(), load('buildings'), load('equipment'),
-                    hasFinanceRights() ? load('allianceBuildings') : Promise.resolve(),
-                ]);
+                // Ausrüstung und Verbandsgebäude werden erst geladen, wenn der jeweilige Tab geöffnet wird
+                await Promise.all([loadTypes(), load('buildings')]);
                 if (overlay !== mine) return;   // zwischenzeitlich geschlossen
 
                 body.replaceChildren();
