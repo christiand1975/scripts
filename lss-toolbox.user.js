@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.10.6
+// @version      2.3.10.7
 // @author       christiand1975 (Grisu)
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen)
@@ -119,7 +119,7 @@
     // ======================================================================
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
-    const VERSION = '2.3.10.6';      // muss zur @version im Header passen
+    const VERSION = '2.3.10.7';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -187,7 +187,8 @@
             }
         }
         const enqueue = fn => new Promise((resolve, reject) => {
-            waiting.push(() => fn().then(resolve, reject));
+            // Promise.resolve().then(fn): auch ein synchroner Fehler in fn landet im reject und gibt den Platz wieder frei
+            waiting.push(() => Promise.resolve().then(fn).then(resolve, reject));
             pump();
         });
 
@@ -640,7 +641,6 @@
     // ---------- Einstellungen ----------
     const SOURCE_ID = 'missing_text';
     const BOX_ID = 'lss-abgleich';
-    const LANG = 'de_DE';          // Sprache der Typnamen (LSSM-API)
     const HIDE_ORIGINAL = false;
 
     // Zuordnung Anforderung -> Fahrzeugtyp (nur nötig, wenn Namen nicht gleich lauten).
@@ -1128,7 +1128,8 @@
     });
 
     // Ausbildungs-Tabellen und Namensvergleich kommen aus dem gemeinsamen Kern (EDU), identisch zum Kauf-Tab
-    const { MISSING_SCHOOLING, EDU_MAP, matchEduName } = EDU;
+    const { EDU_MAP, matchEduName, requirements } = EDU;
+    const escA = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
     function findePersonalName(lssmEduName, ausgebildetGesamt) {
         // Zuerst statisches Mapping prüfen
@@ -1181,37 +1182,19 @@
 
         // ── Gebundenes Personal durch vorhandene FZG berechnen ─────────
         // Pro vorhandenem FZG: schooling-Ausbildung * staff.min abziehen
+        // Pro vorhandenem FZG: je Lehrgang höchstens so viele, wie das Fahrzeug braucht (gleiche Regel wie Kauf-Tab),
+        // und nie mehr, als zugewiesen sind. Früher zählte jede zugewiesene Person für jeden Lehrgang des Fahrzeugs.
         const gebunden = {}; // eduName → Anzahl gebunden
-        const nurEigene = vorhandeneFzg.filter(v => v.building_id === parseInt(buildingId));
+        const fzgListe = Array.isArray(vorhandeneFzg) ? vorhandeneFzg : [];
+        const nurEigene = fzgListe.filter(v => String(v.building_id) === String(buildingId));
 
         nurEigene.forEach(fzg => {
-            const typ = lssmVehicles[fzg.vehicle_type];
-            const zugewiesen = (fzg.assigned_personnel_count != null && fzg.assigned_personnel_count > 0)
-                ? fzg.assigned_personnel_count
-                : 0;
+            const zugewiesen = Number(fzg.assigned_personnel_count) > 0 ? Number(fzg.assigned_personnel_count) : 0;
             if (zugewiesen === 0) return;
-
-            // LSSM hat schooling-Daten
-            if (typ && typ.schooling) {
-                Object.values(typ.schooling).forEach(lehrgaenge => {
-                    Object.keys(lehrgaenge).forEach(lssmEduName => {
-                        const personalName = findePersonalName(lssmEduName, ausgebildetGesamt);
-                        const key = personalName || lssmEduName;
-                        const verfuegbareFuerKey = ausgebildetGesamt[key] || 0;
-                        const abzug = Math.min(zugewiesen, verfuegbareFuerKey);
-                        gebunden[key] = (gebunden[key] || 0) + abzug;
-                    });
-                });
-            }
-
-            // Fehlende LSSM-Einträge aus eigener Map ergänzen
-            const missing = MISSING_SCHOOLING[fzg.vehicle_type];
-            if (missing) {
-                const key = missing.eduName;
-                const verfuegbareFuerKey = ausgebildetGesamt[key] || 0;
-                const abzug = Math.min(zugewiesen, verfuegbareFuerKey);
-                gebunden[key] = (gebunden[key] || 0) + abzug;
-            }
+            requirements(fzg.vehicle_type, lssmVehicles[fzg.vehicle_type]).forEach(r => {
+                const key = findePersonalName(r.name, ausgebildetGesamt) || r.name;
+                gebunden[key] = (gebunden[key] || 0) + Math.min(zugewiesen, r.need);
+            });
         });
 
         // ── Verfügbar = Gesamt - Gebunden (min. 0) ───────────────────
@@ -1235,9 +1218,9 @@
                 const tooltip = geb > 0
                     ? `${gesamt} gesamt, ${geb} gebunden, ${frei} frei`
                     : `${gesamt} gesamt`;
-                return `<div class="lss-edu-badge" title="${tooltip}">
+                return `<div class="lss-edu-badge" title="${escA(tooltip)}">
                     <span class="lss-edu-count">${frei}</span>
-                    <span>${name}</span>
+                    <span>${escA(name)}</span>
                     ${geb > 0 ? `<span style="color:#546e7a;font-size:11px;">(${gesamt}−${geb})</span>` : ''}
                 </div>`;
             }).join('');
@@ -1251,16 +1234,21 @@
         // Wir warten kurz bis Tabs geladen sind und markieren dann
         markiereFahrzeuge(lssmVehicles, verfuegbar);
 
-        // Tab-Wechsel beobachten (alten Observer ersetzen, damit sich keine ansammeln)
+        // Tab-Wechsel beobachten (alten Observer ersetzen, damit sich keine ansammeln).
+        // Gebündelt: viele DOM-Änderungen hintereinander lösen nur einen Durchlauf aus.
         if (observer) observer.disconnect();
-        observer = new MutationObserver(() => markiereFahrzeuge(lssmVehicles, verfuegbar));
+        let markTimer = null;
+        observer = new MutationObserver(() => {
+            if (markTimer) return;
+            markTimer = setTimeout(() => { markTimer = null; if (alive) markiereFahrzeuge(lssmVehicles, verfuegbar); }, 100);
+        });
         const tabContent = document.querySelector('.tab-content') || document.querySelector('#vehicle-buy-tabs');
         if (tabContent) observer.observe(tabContent, { childList: true, subtree: true });
     })
     .catch(err => {
         if (!alive) return;
         document.getElementById('lss-edu-grid').innerHTML =
-            `<span class="lss-error">❌ Fehler: ${err.message || err}</span>`;
+            `<span class="lss-error">❌ Fehler: ${escA(err.message || err)}</span>`;
         console.error('[LSS Ausbildungscheck]', err);
     });
     } // end ladeDaten
@@ -1272,41 +1260,32 @@
         // FZG-Kauflinks: <a href="...?type=XX"> oder data-vehicle-type
         document.querySelectorAll('a[href*="vehicle_type="], a[href*="type="]').forEach(link => {
             if (link.dataset.lssChecked) return; // nicht doppelt markieren
-            link.dataset.lssChecked = '1';
 
             const urlMatch = link.href.match(/[?&](?:vehicle_)?type=(\d+)/);
             if (!urlMatch) return;
             const typeId = urlMatch[1];
             const typ = lssmVehicles[typeId];
-            if (!typ) return;
+            if (!typ) return;               // Typliste (noch) nicht da: nicht als erledigt markieren
+            link.dataset.lssChecked = '1';
+
+            // Gleiche Bedarfsregel wie im Kauf-Tab (Wiki-Zahlen, LSSM-Regeln, Zugfahrzeuge ohne eigenen Eintrag)
+            const reqs = requirements(typeId, typ);
+            if (!reqs.length) return;       // Kein Lehrgang nötig – gar kein Badge
+
+            const teile = [];
+            let zuWenig = false;
+            reqs.forEach(r => {
+                const anzeigeName = findePersonalName(r.name, verfuegbar) || r.name;
+                const frei = verfuegbar[anzeigeName] ?? 0;
+                teile.push(`${anzeigeName}: ${frei}/${r.need}`);
+                if (frei < r.need) zuWenig = true;
+            });
 
             const badge = document.createElement('span');
             badge.className = 'lss-fzg-badge';
-
-            if (!typ.schooling) {
-                // Kein Lehrgang nötig – gar kein Badge
-                return;
-            } else {
-                const minPersonal = typ.staff?.min || 1;
-                const teile = [];
-                let zuWenig = false;
-
-                Object.values(typ.schooling).forEach(lehrgaenge => {
-                    Object.keys(lehrgaenge).forEach(lssmEduName => {
-                        // Fuzzy-Match für Anzeige
-                        const personalName = Object.keys(verfuegbar).find(k => matchEduName(lssmEduName, k));
-                        const anzeigeNamen = personalName || lssmEduName;
-                        const frei = verfuegbar[anzeigeNamen] ?? 0;
-                        teile.push(`${anzeigeNamen}: ${frei}/${minPersonal}`);
-                        if (frei < minPersonal) zuWenig = true;
-                    });
-                });
-
-                badge.textContent = teile.join(' · ');
-                badge.title = teile.join('\n') + '\n(verfügbar/benötigt)';
-                if (zuWenig) badge.classList.add('lss-fzg-warn');
-            }
-
+            badge.textContent = teile.join(' · ');
+            badge.title = teile.join('\n') + '\n(verfügbar/benötigt)';
+            if (zuWenig) badge.classList.add('lss-fzg-warn');
             link.appendChild(badge);
         });
     }
@@ -1642,7 +1621,7 @@
 
       renderTable(panel, results);
     } catch (e) {
-      panel.innerHTML = `<p class="grisu-error">Fehler: ${e.message || e}</p>`;
+      panel.innerHTML = `<p class="grisu-error">Fehler: ${escHtml(e.message || e)}</p>`;
     }
   }
 
@@ -1853,7 +1832,8 @@
         });
       });
       panel.querySelectorAll('.grisu-main-row').forEach(tr => {
-        tr.addEventListener('click', () => {
+        tr.addEventListener('click', e => {
+          if (e.target.closest('a')) return;   // Klick auf den Wachen-Link öffnet nur den Link
           const bid = parseInt(tr.dataset.bid, 10);
           if (expanded.has(bid)) expanded.delete(bid);
           else expanded.add(bid);
@@ -2150,16 +2130,25 @@
     var missions = new Array;
     const form = new FormData;
 
-    (async function () {
+    (function () {
+        const DEFAULT_SETTINGS = { credits: 0, messages: [{ c: true, m: '' }], time: "04:00", timeDirection: "before", timeEnabled: false };
         // migrate old settings
-        if (localStorage.shMiSettings && !localStorage.shMiSettingsV2) {
-            localStorage.setItem("shMiSettingsV2", JSON.stringify({ credits: JSON.parse(localStorage.shMiSettings).credits, messages: [{ c: true, m: JSON.parse(localStorage.shMiSettings).message}]}));
-            localStorage.removeItem('shMiSettings');
-        }
-        // initialize local storage
-        if (!localStorage.shMiSettingsV2) localStorage.setItem("shMiSettingsV2", JSON.stringify({ credits: 0, messages: [{ c: true, m: '' }], time: "04:00", timeDirection: "before", timeEnabled: false }));
+        try {
+            if (localStorage.shMiSettings && !localStorage.shMiSettingsV2) {
+                const old = JSON.parse(localStorage.shMiSettings);
+                localStorage.setItem("shMiSettingsV2", JSON.stringify({ credits: old.credits, messages: [{ c: true, m: old.message || '' }] }));
+                localStorage.removeItem('shMiSettings');
+            }
+        } catch (e) { ctx.warn('Alte Einstellungen nicht lesbar, werden ignoriert', e); }
 
-        const data = JSON.parse(localStorage.shMiSettingsV2);
+        // Einstellungen lesen; beschädigte Daten führen nicht mehr zum Abbruch des Moduls
+        let data;
+        try { data = JSON.parse(localStorage.shMiSettingsV2 || 'null'); } catch (e) { data = null; }
+        if (!data || typeof data !== 'object') data = { ...DEFAULT_SETTINGS };
+        data.messages = (Array.isArray(data.messages) ? data.messages : [])
+            .filter(m => m && typeof m === 'object').map(m => ({ c: !!m.c, m: String(m.m ?? '') }));
+        if (!data.messages.length) data.messages = [{ c: true, m: '' }];
+        if (!data.messages.some(m => m && m.c)) data.messages[0].c = true;   // genau eine Nachricht muss gewählt sein
         // Migration: früher gab es nur eine Untergrenze ("credits", effektiv mind. 2500) -> wird zum Bereich "ab"
         if (data.high === undefined) {
             data.high = Math.max(Number(data.credits) || 0, 2500);
@@ -2284,12 +2273,19 @@
 
     // Share Button event handler
     $("body").on("click" + NS, "#shMiShare", async function () {
+        if (this.hasAttribute('disabled')) return;   // läuft schon
         this.setAttribute('disabled', 'disabled');
-        missions = await updateShareableMissions();
-        $("#shMiPrgsInitialize").attr("aria-valuemax", missions.length).css({ "width": 0 + "%" }).text(0 + " / " + missions.length.toLocaleString());
-        $("#shMiPrgsShare").attr("aria-valuemax", missions.length).css({ "width": 0 + "%" }).text(0 + " / " + missions.length.toLocaleString());
-        $("#shMiPrgsMessage").attr("aria-valuemax", missions.length).css({ "width": 0 + "%" }).text(0 + " / " + missions.length.toLocaleString());
-        await shareMissions(missions);
+        try {
+            missions = await updateShareableMissions();
+            ['#shMiPrgsInitialize', '#shMiPrgsShare', '#shMiPrgsMessage'].forEach(sel =>
+                $(sel).attr("aria-valuemax", missions.length).css({ width: "0%" }).text("0 / " + missions.length.toLocaleString()));
+            await shareMissions(missions);
+        } catch (e) {
+            ctx.error('Teilen fehlgeschlagen', e);
+        } finally {
+            // Knopf in jedem Fall wieder freigeben (früher blieb er nach einem Fehler dauerhaft gesperrt)
+            $('#shMiShare').removeAttr('disabled');
+        }
     });
 
     // Settings
@@ -2380,7 +2376,10 @@
     // Mission Share – nacheinander, mit Pause
     async function shareMissions(missions) {
         const total = missions.length;
-        const msgText = $('.shMiMessageRow:has(.shMiMessageSelect:checked) .shMiMessage')[0].value;
+        if (!total) return;
+        // Ohne gewählte Nachricht: keine Rückmeldung senden (früher Absturz an dieser Stelle)
+        const msgInput = $('.shMiMessageRow:has(.shMiMessageSelect:checked) .shMiMessage')[0];
+        const msgText = msgInput && msgInput.value.trim() !== '' ? msgInput.value : '';
 
         form.set('utf8', '\u2713');
         form.set('authenticity_token', $('meta[name="csrf-token"]').attr('content'));
@@ -2395,35 +2394,35 @@
 
         let nInit = 0, nShare = 0, nMsg = 0;
 
-        try {
-            for (let i = 0; i < total; i++) {
-                // Modul wurde zwischendurch ausgeschaltet oder Dialog entfernt -> abbrechen
-                if (!document.getElementById('shMiModal')) break;
+        for (let i = 0; i < total; i++) {
+            // Modul wurde zwischendurch ausgeschaltet oder Dialog entfernt -> abbrechen
+            if (!document.getElementById('shMiModal')) break;
 
-                const m = missions[i];
-                setPrg('#shMiPrgsInitialize', ++nInit);
+            const m = missions[i];
+            const missionId = String(m.id || '').replace(/^mission_/, '');
+            setPrg('#shMiPrgsInitialize', ++nInit);
+            if (!/^\d+$/.test(missionId)) { ctx.warn('Unbekannte Einsatz-ID', m.id); continue; }
 
-                try {
-                    await $.get('https://www.leitstellenspiel.de/' + m.id.replace('_', 's/') + '/alliance');
-                    setPrg('#shMiPrgsShare', ++nShare);
+            try {
+                await $.get('/missions/' + missionId + '/alliance');
+                setPrg('#shMiPrgsShare', ++nShare);
 
-                    if (msgText !== '') {
-                        form.set('mission_reply[mission_id]', m.id.replace('mission_', ''));
-                        await fetch('https://www.leitstellenspiel.de/mission_replies', {
-                            method: 'POST',
-                            body: new URLSearchParams(form),
-                        });
-                    }
-                    setPrg('#shMiPrgsMessage', ++nMsg);
-                } catch (e) {
-                    ctx.warn('Freigabe fehlgeschlagen für', m.id, e);
+                if (msgText !== '') {
+                    form.set('mission_reply[mission_id]', missionId);
+                    const res = await fetch('/mission_replies', {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        body: new URLSearchParams(form),
+                    });
+                    if (!res.ok) throw new Error('Rückmeldung HTTP ' + res.status);
                 }
-
-                // Pause vor dem nächsten Einsatz (nach dem letzten nicht nötig)
-                if (i < total - 1) await sleep(SHARE_DELAY_MS);
+                setPrg('#shMiPrgsMessage', ++nMsg);
+            } catch (e) {
+                ctx.warn('Freigabe fehlgeschlagen für', m.id, e);
             }
-        } finally {
-            $('#shMiShare').removeAttr('disabled');
+
+            // Pause vor dem nächsten Einsatz (nach dem letzten nicht nötig)
+            if (i < total - 1) await sleep(SHARE_DELAY_MS);
         }
     }
         },
@@ -3835,7 +3834,6 @@
             const path = location.pathname;
             let alive = true;
             ctx.onCleanup(() => { alive = false; });
-            const sleep = ms => new Promise(r => setTimeout(r, ms));
 
             // Ausbildungs-Zuordnung kommt aus dem gemeinsamen Kern (EDU), identisch zum Ausbildungscheck
             const { requirements, matchEduName } = EDU;
@@ -3853,11 +3851,7 @@
                 } catch (e) { typesFailedAt = Date.now(); throw e; }
             }
 
-            async function fetchText(url) {
-                const r = await fetch(url, { credentials: 'same-origin' });
-                if (!r.ok) throw new Error('HTTP ' + r.status + ' bei ' + url);
-                return r.text();
-            }
+            const typeOf = v => [v.vehicle_type, v.vehicle_type_id, v.type_id].find(x => x !== undefined && x !== null);
 
             // Liefert nur {id, building_id, vehicle_type}. Mit maxAgeMs > 0 wird eine Liste wiederverwendet,
             // die ein anderer Tab vor Kurzem geholt hat (gleiche Wache), damit viele Wartetabs nicht je einzeln abfragen.
@@ -3876,21 +3870,11 @@
                 return slim;
             }
 
-            const typeOf = v => [v.vehicle_type, v.vehicle_type_id, v.type_id].find(x => x !== undefined && x !== null);
-
             function hashJson(prefix) {
                 try {
                     if (location.hash.indexOf(prefix) !== 0) return null;
                     return JSON.parse(decodeURIComponent(location.hash.slice(prefix.length)));
                 } catch (e) { return null; }
-            }
-
-            function numbersIn(row) {
-                const out = new Set();
-                [row, ...row.querySelectorAll('*')].forEach(el => {
-                    for (const at of el.attributes) (at.value.match(/\d+/g) || []).forEach(n => out.add(n));
-                });
-                return [...out];
             }
 
             const barStyle = `
@@ -4183,13 +4167,23 @@
                 requestGapMs: 700,       // Pause zwischen Requests
                 runEveryH: 6,            // automatischer Durchlauf höchstens alle X Stunden
                 dryRun: false,           // true = nur prüfen, nichts auslösen
-                skipTypes: [4, 7, 14, 16], // Krankenhaus, Landeplätze, Leitstelle, Bereitstellungsraum, Zelle
+                skipTypes: [4, 7, 14, 16], // Krankenhaus, Leitstelle, Bereitstellungsraum, Zellen
             };
+            const clamp = (v, lo, hi, def) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : def; };
             const HOUR = 3600 * 1000;
             const sleep = ms => new Promise(r => setTimeout(r, ms));
             const log = (...a) => console.log('[Toolbox/Einstellungsphase]', ...a);
 
-            const getCfg = () => Object.assign({}, DEFAULTS, ctx.get('cfg', {}));
+            // Gespeicherte Werte prüfen: ein leeres Feld (0) hätte sonst z. B. Intervall 0 h bedeutet
+            const getCfg = () => {
+                const c = Object.assign({}, DEFAULTS, ctx.get('cfg', {}));
+                c.days = Math.round(clamp(c.days, 1, 3, DEFAULTS.days));
+                c.runEveryH = clamp(c.runEveryH, 1, 48, DEFAULTS.runEveryH);
+                c.requestGapMs = clamp(c.requestGapMs, 300, 10000, DEFAULTS.requestGapMs);
+                c.dryRun = !!c.dryRun;
+                if (!Array.isArray(c.skipTypes)) c.skipTypes = DEFAULTS.skipTypes;
+                return c;
+            };
             const setCfg = c => ctx.set('cfg', c);
 
             async function getText(url) {
@@ -4239,7 +4233,10 @@
 
             async function runAll(force) {
                 if (running || !alive) return;
-                if (Date.now() - ctx.get('lock', 0) < 15 * 60 * 1000) return;   // anderer Tab arbeitet gerade
+                if (Date.now() - ctx.get('lock', 0) < 15 * 60 * 1000) {          // anderer Tab arbeitet gerade
+                    if (force) onStatus('Ein anderer Tab prüft gerade – bitte später erneut versuchen.');
+                    return;
+                }
                 running = true;
                 ctx.set('lock', Date.now());
                 const cfg = getCfg();
@@ -4307,9 +4304,10 @@
             panel.addEventListener('change', e => {
                 const k = e.target.dataset && e.target.dataset.k;
                 if (!k) return;
-                const c = getCfg();
+                const c = ctx.get('cfg', {});
                 c[k] = e.target.type === 'checkbox' ? e.target.checked : Number(e.target.value);
                 setCfg(c);
+                if (e.target.type !== 'checkbox') e.target.value = getCfg()[k];   // ungültige Eingabe sichtbar korrigieren
             });
             box.querySelector('#tb-hire-run').addEventListener('click', () => runAll(true));
 
@@ -4333,13 +4331,19 @@
         init(ctx) {
             const unsafeWindow = window;
             const previousPersonnelInit = unsafeWindow.personnelInit;
-            let active = true;
+            // Tastenkürzel nicht auslösen, wenn gerade in ein Feld getippt wird oder Strg/Alt/Meta gedrückt ist
+            // (früher löste z. B. ein "k" im Suchfeld die Zuweisung aus, Pfeiltasten im Feld wechselten das Fahrzeug)
+            const isTyping = e => {
+                if (e.ctrlKey || e.altKey || e.metaKey || e.repeat) return true;
+                const t = e.target;
+                return !!(t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)));
+            };
             ctx.onCleanup(() => {
-                active = false;
                 document.getElementById('vehicle-assigner-button-group')?.remove();
                 if (previousPersonnelInit === undefined) delete unsafeWindow.personnelInit;
                 else unsafeWindow.personnelInit = previousPersonnelInit;
             });
+            /* global openDb, updateVehicleTypes, getData, getAllData */   // aus API-Speicher (@require)
             (async function () {
               'use strict';
 
@@ -4357,6 +4361,7 @@
 
               if (document.getElementById('personal_table')) {
                 ctx.on(document, 'keydown', (e) => {
+                  if (isTyping(e)) return;
                   if (e.code === ASSIGN_PERSONNEL_HOTKEY) {
                     assign();
                   } else if (e.code === RESET_PERSONNEL_HOTKEY) {
@@ -4366,6 +4371,7 @@
 
                 if (document.querySelector('.btn-group.pull-right:has(a[href^="/vehicles/"][href$="/zuweisung"])') !== null) {
                   ctx.on(document, 'keydown', (e) => {
+                  if (isTyping(e)) return;
                     if (e.code === PREVIOUS_HOTKEY) {
                       const previousVehicleButton = getVehicleNavigationButton(1);
 
@@ -4383,6 +4389,7 @@
                 }
               } else if (document.getElementById('building-navigation-container') !== null) {
                 ctx.on(document, 'keydown', (e) => {
+                  if (isTyping(e)) return;
                   if (e.code === PREVIOUS_HOTKEY) {
                     const previousBuildingButton = getBuildingNavigationButton(1);
 
@@ -4419,7 +4426,18 @@
                 }
 
                 running = true;
+                try {
+                  await assignInner();
+                } catch (e) {
+                  ctx.error('Zuweisung fehlgeschlagen:', e);
+                } finally {
+                  running = false;   // früher blieb "running" nach einem Fehler dauerhaft gesetzt -> K und Knopf taten nichts mehr
+                }
+              }
+
+              async function assignInner() {
                 const assignedPersonsElement = getAssignedPersonsElement();
+                if (!assignedPersonsElement) return;
                 const numberOfAssignedPersonnel = parseInt(assignedPersonsElement.innerText, 10);
                 const vehicleCapacity = parseInt(assignedPersonsElement.parentElement.firstElementChild.innerText, 10);
 
@@ -4427,6 +4445,11 @@
                 const vehicleTypeId = await getVehicleTypeId();
 
                 if (numberOfPersonnelToAssign > 0 && vehicleTypeId !== null) {
+                  // Diese Funktionen kommen aus API-Speicher (@require)
+                  if (typeof openDb !== 'function' || typeof updateVehicleTypes !== 'function' ||
+                      typeof getData !== 'function' || typeof getAllData !== 'function') {
+                    throw new Error('API-Speicher (@require) nicht geladen');
+                  }
                   db = await openDb();
                   await updateVehicleTypes(db);
                   const vehicleTraining = await getIdentifierByVehicleTypeId(vehicleTypeId);
@@ -4513,7 +4536,7 @@
 
                 if (parseInt(counterElement.innerText, 10) !== vehicleCapacity) {
                   if (unsafeWindow.resetIncompleteVehicles) {
-                    await reset();
+                    await resetInner();   // reset() selbst würde abbrechen, weil die Zuweisung noch läuft
                   }
                   document.dispatchEvent(new CustomEvent('personnel-assignment-incomplete'));
                 } else {
@@ -4521,13 +4544,8 @@
                 }
 
                 document.dispatchEvent(new CustomEvent('personnel-assigned'));
-                running = false;
               }
 
-              function personnelReset() {
-                document.dispatchEvent(new CustomEvent('personnel-reset'));
-                running = false;
-              }
 
               async function assignPersonsWithoutTraining(amount) {
                 const rowsWithoutTraining = document.querySelectorAll('tbody tr[data-filterable-by="[]"]:has(a.btn-success):not(:has(span[data-education-key]))');
@@ -4550,6 +4568,7 @@
                 if (button) {
                   const personalId = button.getAttribute('personal_id');
                   const personalElement = document.getElementById(`personal_${personalId}`);
+                  if (!personalElement) return false;
                   personalElement.innerHTML = `<td colspan="4">${loadingText}</td>`;
 
                   try {
@@ -4628,6 +4647,17 @@
                 }
 
                 running = true;
+                try {
+                  await resetInner();
+                } catch (e) {
+                  ctx.error('Zurücksetzen fehlgeschlagen:', e);
+                } finally {
+                  running = false;
+                  document.dispatchEvent(new CustomEvent('personnel-reset'));
+                }
+              }
+
+              async function resetInner() {
                 const selectButtons = document.getElementsByClassName('btn btn-default btn-assigned');
 
                 // Since the click event removes the button from the DOM, only every second item would be clicked.
@@ -4636,8 +4666,6 @@
                   await changeAssignment(selectButtons[i]);
                   await new Promise(r => setTimeout(r, 5));
                 }
-
-                personnelReset();
               }
 
               function assignClickEvent(event) {
@@ -4683,7 +4711,8 @@
                 buttonGroup.appendChild(resetButton);
 
                 // Append button group to element with class "vehicles-education-filter-box"
-                document.getElementsByClassName("vehicles-education-filter-box")[0].appendChild(buttonGroup);
+                const filterBox = document.getElementsByClassName("vehicles-education-filter-box")[0];
+                if (filterBox) filterBox.appendChild(buttonGroup);
               }
 
               function getVehicleId() {
@@ -4877,7 +4906,10 @@
 
               function fetchHrefCached(href) {
                 if (!hrefHtmlCache.has(href)) {
-                  hrefHtmlCache.set(href, $.get(href));
+                  const p = Promise.resolve($.get(href));
+                  // Fehlgeschlagene Abrufe nicht dauerhaft merken, sonst klappt ein erneuter Versuch nie
+                  p.catch(() => { if (hrefHtmlCache.get(href) === p) hrefHtmlCache.delete(href); });
+                  hrefHtmlCache.set(href, p);
                 }
                 return hrefHtmlCache.get(href);
               }
@@ -4999,8 +5031,9 @@
                 personnelSettingsProxy.forEach(s => list.appendChild(createTotalSummaryElement(s)));
                 wrapper.appendChild(list);
 
-                const nav = document.querySelector('.navbar.navbar-default.navbar-fixed-bottom');
-                nav.children[0].children[0].insertAdjacentElement('afterend', wrapper);
+                const anchor = document.querySelector('.navbar.navbar-default.navbar-fixed-bottom')?.children[0]?.children[0];
+                if (anchor) anchor.insertAdjacentElement('afterend', wrapper);
+                else document.body.appendChild(wrapper);
               }
 
               function updateFooter(key, selectedPersonnel) {
@@ -5163,6 +5196,7 @@
 
               function getHrefForBuilding(buildingId) {
                 const heading = getPanelHeading(buildingId);
+                if (!heading) return null;
                 const match = heading.outerHTML.match(/href="([^"]+)"/);
                 return match ? match[1] : null;
               }
@@ -5396,11 +5430,15 @@
                 button.replaceChild(okIcon, button.children[0]);
 
                 const buildingId = button.dataset.buildingId;
-                await selectPersonnel(buildingId);
+                try {
+                  await selectPersonnel(buildingId);
+                } catch (e) {
+                  console.warn('[BePo] Personalauswahl fehlgeschlagen für Wache', buildingId, e);
+                }
 
                 const panelBody = getPanelBody(buildingId);
-                const count = panelBody.querySelectorAll('input:checked').length;
-                button.innerHTML += ` (${count})`;
+                const count = panelBody ? panelBody.querySelectorAll('input:checked').length : 0;
+                button.append(` (${count})`);
               }
 
               async function resetPersonnelClick(event) {
@@ -5466,9 +5504,15 @@
 
               // ─── Panel-Logik (generisch) ───────────────────────────────────────────────
 
-              function addClickEventHandlerToCheckboxes() {
-                Array.from(document.getElementsByClassName('schooling_checkbox'))
-                  .forEach(el => el.addEventListener('change', updateNumberOfSelectedPersonnel));
+              // Nur die Checkboxen der gerade geladenen Wache: früher bekamen bei jedem Laden ALLE Checkboxen der Seite
+              // einen weiteren Listener, dadurch zählte die Fußleiste bereits geladene Wachen doppelt und dreifach.
+              function addClickEventHandlerToCheckboxes(root) {
+                Array.from(root.getElementsByClassName('schooling_checkbox'))
+                  .forEach(el => {
+                    if (el.dataset.lsstbCounted) return;
+                    el.dataset.lsstbCounted = '1';
+                    el.addEventListener('change', updateNumberOfSelectedPersonnel);
+                  });
               }
 
               function updateNumberOfSelectedPersonnel(event) {
@@ -5502,21 +5546,25 @@
               async function panelHeadingClick(buildingId, toggle = false) {
                 const panelHeading = getPanelHeading(buildingId);
                 const panelBody    = getPanelBody(buildingId);
-                const href         = panelHeading.outerHTML.match(/href="([^"]+)"/)[1];
+                const hrefMatch    = panelHeading && panelHeading.outerHTML.match(/href="([^"]+)"/);
+                if (!hrefMatch || !panelBody) return;
+                const href = hrefMatch[1];
+                const loaded = Array.isArray(window.loadedBuildings) ? window.loadedBuildings : (window.loadedBuildings = []);
 
-                if (loadedBuildings.indexOf(href) > -1) {
+                if (loaded.indexOf(href) > -1) {
                   if (toggle) togglePanelBody(panelBody);
                   return;
                 }
 
-                loadedBuildings.push(href);
+                // erst nach erfolgreichem Laden als geladen markieren (sonst bliebe die Wache nach einem Fehler leer)
                 const data = await fetchHrefCached(href);
+                if (loaded.indexOf(href) === -1) loaded.push(href);
                 panelBody.innerHTML = data;
 
                 Array.from(panelBody.getElementsByClassName('schooling_select_available'))
                   .forEach(el => el.parentElement.remove());
 
-                addClickEventHandlerToCheckboxes();
+                addClickEventHandlerToCheckboxes(panelBody);
                 if (toggle) showPanelBody(panelBody);
               }
 
@@ -5606,15 +5654,14 @@
             const moduleObservers = [];
             const hadAccordion = !!document.querySelector('#accordion');
             const originalRoomsState = originalRoomsSelect ? { disabled: originalRoomsSelect.disabled, id: originalRoomsSelect.id, name: originalRoomsSelect.name } : null;
-            let active = true;
             ctx.onCleanup(() => {
-                active = false;
                 moduleObservers.forEach(observer => observer.disconnect());
                 document.getElementById('lsstb-training-allow-empty-label')?.remove();
                 document.getElementById('lsstb-training-specific-schools-label')?.remove();
                 document.getElementById('lsstb-training-specific-school-selection')?.remove();
                 document.getElementById('lsstb-training-specific-schools-help')?.remove();
                 document.getElementById('lsstb-training-spinner')?.remove();
+                document.getElementById('lsstb-training-load-error')?.remove();
                 document.getElementById('lsstb-training-education-costs')?.remove();
                 document.getElementById('lsstb-training-current-state')?.remove();
                 document.getElementById('lsstb-training-progress-wrapper')?.remove();
@@ -5650,7 +5697,7 @@
             const isAllianceSchool =
                 document.querySelector('dl > dd > a[href^="/alliances/"]') !== null;
             const buildingType = parseInt(
-                document.querySelector('h1').getAttribute('building_type') ?? '-1'
+                document.querySelector('h1')?.getAttribute('building_type') ?? '-1'
             );
             const schoolBuildingId = parseInt(
                 unsafeWindow.location.pathname.split('/')[2] ?? '-1'
@@ -5771,7 +5818,7 @@
                 roomsSelection.disabled = false;
 
                 const remainingRooms =
-                    parseInt(roomsSelection.lastElementChild.value) -
+                    parseInt(roomsSelection.lastElementChild?.value ?? '0') -
                     Array.from(schoolingRoomSelections.values()).reduce(
                         (acc, { select }) => acc + parseInt(select.value),
                         0
@@ -6130,7 +6177,7 @@
                     let updateTimeout;
                     specificSchoolSelection.addEventListener('change', () => {
                         if (updateTimeout) clearTimeout(updateTimeout);
-                        setTimeout(() => setRoomSelection(schools), 500);
+                        updateTimeout = setTimeout(() => setRoomSelection(schools), 500);   // früher nie gespeichert -> jede Änderung rechnete neu
                     });
 
                     return { buildings, buildingTypes, schools };
@@ -6366,7 +6413,7 @@
                     };
 
                     unsafeWindow.getSelectedEducationKey ??= () => {
-                        const educationKey = getSelectedEducation();
+                        const educationKey = unsafeWindow.getSelectedEducation();
                         if (educationKey.length !== 2) {
                             return undefined;
                         }
@@ -6374,7 +6421,7 @@
                     };
 
                     unsafeWindow.getSelectedEducationValue ??= () => {
-                        const educationKey = getSelectedEducation();
+                        const educationKey = unsafeWindow.getSelectedEducation();
                         if (educationKey.length !== 2) {
                             return undefined;
                         }
@@ -6485,22 +6532,6 @@
 
                             return allRooms;
                         } else {
-                            const firstNonEmpty = Array.from(schoolingRoomSelections).find(
-                                ({ select }) => select.value !== '0'
-                            );
-                            if (allowEmptyCheckbox.checked && firstNonEmpty) {
-                                for (
-                                    let i = 0;
-                                    i < parseInt(firstNonEmpty.select.value);
-                                    i++
-                                ) {
-                                    allRooms.push([]);
-                                }
-                                firstNonEmpty.input.click();
-                                eduField.value = firstNonEmpty.input.value;
-                                return allRooms;
-                            }
-
                             /** @type {string[]} */
                             const allStaff = Array.from(
                                 document.querySelectorAll('.schooling_checkbox:checked')
@@ -6705,11 +6736,11 @@
                         progressBar.style.setProperty('width', '0%');
                         progressWrapper.append(progressBar);
 
-                        document
-                            .querySelector(
-                                '.navbar.navbar-fixed-bottom div:has(> input[type=submit])'
-                            )
-                            .after(currentStateSpan, progressWrapper);
+                        const progressAnchor = document.querySelector(
+                            '.navbar.navbar-fixed-bottom div:has(> input[type=submit])'
+                        );
+                        if (progressAnchor) progressAnchor.after(currentStateSpan, progressWrapper);
+                        else form.prepend(currentStateSpan, progressWrapper);
 
                         const start = Date.now();
                         let progress = 0;
@@ -6746,6 +6777,10 @@
                                         cost
                                     )
                                 );
+                                if (!res || !res.ok) {
+                                    throw new Error('Schule ' + (schoolNameMap.get(schoolId) || schoolId) +
+                                        ' konnte nicht geöffnet werden' + (res ? ' (HTTP ' + res.status + ')' : ''));
+                                }
                                 /** @type {number[]} */
                                 const schoolingIds = [];
                                 if (res.url.includes('/schoolings/')) {
@@ -6838,9 +6873,31 @@
 
                     ctx.on(form, 'submit', async e => {
                         e.preventDefault();
-
-                        await doTheDurchschloedeln();
+                        try {
+                            await doTheDurchschloedeln();
+                        } catch (err) {
+                            // Formular wieder bedienbar machen, sonst bleibt die Seite gesperrt
+                            console.error('[Ausbildungs-Mausschoner]', err);
+                            form.querySelectorAll('input, select').forEach(input => (input.disabled = false));
+                            form.classList.remove(isDurchschloedelingClass);
+                            const state = document.getElementById('lsstb-training-current-state');
+                            if (state) {
+                                state.classList.replace('label-warning', 'label-danger');
+                                state.textContent = 'Fehler: ' + (err.message || err) + ' – bitte Seite neu laden und prüfen.';
+                            } else {
+                                alert('Ausbilden fehlgeschlagen: ' + (err.message || err));
+                            }
+                        }
                     });
+                })
+                .catch(err => {
+                    if (!form) return;   // keine Schule: nichts zu tun
+                    console.error('[Ausbildungs-Mausschoner] Daten nicht ladbar:', err);
+                    const errEl = document.createElement('span');
+                    errEl.id = 'lsstb-training-load-error';
+                    errEl.className = 'text-danger';
+                    errEl.textContent = ' ⚠ Daten für freie Klassenzimmer nicht ladbar: ' + (err?.message || err);
+                    spinner.after(errEl);
                 })
                 .finally(() => {
                     spinner.remove();
@@ -6868,7 +6925,6 @@
 
         init(ctx) {
             const MODAL_ID = 'lsstb-cs-modal';
-            const LANG = 'de_DE';                    // Sprache der LSSM-Typliste
             const HINT = 'Bitte w\u00e4hle in allen Auswahlfeldern eine Option aus.';
             const NOTE_ALL = 'Leider ist aktuell nicht feststellbar, welche Fahrzeuge neu konfiguriert werden m\u00fcssen, ' +
                 'daher werden alle Fahrzeuge konfiguriert und unter falsch gelistet.';
@@ -7422,7 +7478,8 @@
                                 [`${X}[police_cell_max_price]`]: Number(tax.value),
                                 [`${X}[police_cell_max_distance]`]: Number(dist.value),
                                 [`${X}[police_cell_free_space]`]: Number(free.value),
-                                'vehicle[prisoner_transportation_delay]': Number(delay.value),
+                                // leer = globaler Standardwert: leer senden (früher wurde daraus 0 Minuten)
+                                'vehicle[prisoner_transportation_delay]': delay.value === '' ? '' : Number(delay.value),
                             }),
                         }),
                     });
@@ -7678,7 +7735,10 @@
                 fillModal(body);
             }
 
-            ctx.on(document, 'keydown', e => { if (e.key === 'Escape') closeModal(); });
+            // Nicht schließen, während Einstellungen übernommen werden (der Vorgang liefe sonst unsichtbar weiter)
+            ctx.on(document, 'keydown', e => {
+                if (e.key === 'Escape' && overlay && !overlay.querySelector('.cs-dialog.cs-busy')) closeModal();
+            });
 
             // ---------- Men\u00fceintrag ----------
             const triggerA = h('a', { href: '#' },
