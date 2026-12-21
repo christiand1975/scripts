@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.10.7
+// @version      2.3.10.8
 // @author       christiand1975 (Grisu)
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen)
@@ -119,7 +119,7 @@
     // ======================================================================
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
-    const VERSION = '2.3.10.7';      // muss zur @version im Header passen
+    const VERSION = '2.3.10.8';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -1999,6 +1999,20 @@
                         </td>
                         <td></td>
                     </tr>
+                    <tr title="Geplante Einsätze (Sicherheitswachen) zusätzlich freigeben, wenn sie mindestens die Grenze &quot;Credits ab&quot; erreichen">
+                        <td>
+                            <strong>
+                                Geplante:
+                            </strong>
+                        </td>
+                        <td style="text-align: center;">
+                            <input type="checkbox" id="shMiPlannedEnabled" title="Geplante Einsätze einbeziehen">
+                        </td>
+                        <td>
+                            <small>Geplante Eins&auml;tze ab &bdquo;Credits ab&ldquo; mitfreigeben</small>
+                        </td>
+                        <td></td>
+                    </tr>
                     <tr title="Eins&auml;tze nach Uhrzeit filtern (Haken setzen, um den Filter zu aktivieren)">
                         <td>
                             <strong>
@@ -2160,6 +2174,7 @@
         $("#shMiLow").val(data.low);
         $("#shMiHighEnabled").prop('checked', !!data.highEnabled);
         $("#shMiHigh").val(data.high);
+        $("#shMiPlannedEnabled").prop('checked', !!data.plannedEnabled);   // Standard: aus
         $("#shMiTimeEnabled").prop('checked', !!data.timeEnabled);   // alte Einstellungen: Zeitfilter aus
         $("#shMiTime").val(data.time || "04:00");
         $("#shMiTimeDirection").val(data.timeDirection || "before");
@@ -2174,7 +2189,7 @@
     });
 
     // credits input event handler
-    $("body").on("change" + NS, "#shMiLow, #shMiHigh, #shMiLowEnabled, #shMiHighEnabled", function () {
+    $("body").on("change" + NS, "#shMiLow, #shMiHigh, #shMiLowEnabled, #shMiHighEnabled, #shMiPlannedEnabled", function () {
         saveSettings();
     });
 
@@ -2306,6 +2321,7 @@
             low: $("#shMiLow").val(),
             highEnabled: $("#shMiHighEnabled").prop('checked'),
             high: $("#shMiHigh").val(),
+            plannedEnabled: $("#shMiPlannedEnabled").prop('checked'),
             messages: dataArray,
             timeEnabled: $("#shMiTimeEnabled").prop('checked'),
             time: $("#shMiTime").val(),
@@ -2313,24 +2329,51 @@
         }));
     }
 
+    // Liste der geplanten Einsätze (Sicherheitswachen) im Spiel
+    const PLANNED_LIST = '#mission_list_sicherheitswache';
+
+    function parseSortable(el) {
+        const raw = $(el).attr("data-sortable-by");
+        if (!raw) return null;
+        try {
+            return JSON.parse(raw);
+        } catch (e) {
+            try { return JSON.parse(raw.replace(/&quot;/g, '"')); } catch { return null; }
+        }
+    }
+
+    const shareableIn = list => Array.from($(list + ' div.panel-default:not(.panel-success,.mission_panel_green)').parent());
+
+    // Geplante Einsätze: nur die Grenze "Credits ab" zählt (Bereich "bis", Uhrzeit- und Namensfilter gelten hier nicht)
+    function plannedMissions() {
+        if (!$('#shMiPlannedEnabled').prop('checked')) return [];
+        if (!$('#shMiHighEnabled').prop('checked') || $('#shMiHigh').val() === '') return [];
+        const limit = Number($('#shMiHigh').val());
+        let noCredits = 0;
+        const out = shareableIn(PLANNED_LIST).filter(el => {
+            const parsed = parseSortable(el);
+            const credits = parsed && parsed.average_credits != null ? Number(parsed.average_credits) : NaN;
+            if (!Number.isFinite(credits)) { noCredits++; return false; }   // ohne Credit-Angabe nicht teilen
+            return credits >= limit;
+        });
+        if (noCredits) ctx.log(noCredits + ' geplante Einsätze ohne Credit-Angabe übersprungen');
+        return out;
+    }
+
     // Mission selection
     async function updateShareableMissions() {
+        const normal = normalMissions();
+        const seen = new Set(normal.map(el => el.id));
+        return normal.concat(plannedMissions().filter(el => !seen.has(el.id)));
+    }
+
+    function normalMissions() {
         // Zeitfilter wird über die Checkbox im Dialog gesteuert
         const filterByTime = $('#shMiTimeEnabled').prop('checked');
 
-        return Array.from($('#mission_list div.panel-default:not(.panel-success,.mission_panel_green)').parent()).filter(el => {
-            const raw = $(el).attr("data-sortable-by");
-            if (!raw) return false;
-            let parsed;
-            try {
-                parsed = JSON.parse(raw);
-            } catch (e) {
-                try {
-                    parsed = JSON.parse(raw.replace(/&quot;/g, '"'));
-                } catch {
-                    return false;
-                }
-            }
+        return shareableIn('#mission_list').filter(el => {
+            const parsed = parseSortable(el);
+            if (!parsed) return false;
 
             // Filter Credits
             // Zwei Bereiche, beide einschließlich, einzeln aktivierbar; ein Einsatz wird geteilt,
