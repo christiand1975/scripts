@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.11.0
+// @version      2.3.11.2
 // @author       christiand1975 (Grisu)
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen)
@@ -119,7 +119,7 @@
     // ======================================================================
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
-    const VERSION = '2.3.11.0';      // muss zur @version im Header passen
+    const VERSION = '2.3.11.2';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -664,18 +664,35 @@
         { req: /löschfahrzeug|loeschfahrzeug|\blf\b|hlf/i, veh: /^(LF|HLF|TLF|TSF|KLF|MLF|StLF)/i },
     ];
 
-    // Reiterstaffel (eigenes Gebäude und BePo-Erweiterung), Typ-IDs und Kapazität laut LSSM-API:
-    //   134 Pferdetransporter klein: 2 Pferde · 135 Pferdetransporter groß: 4 Pferde
-    //   136 Anh Pferdetransport: 2 Pferde (braucht ein Zugfahrzeug) · 137 Zugfahrzeug Pferdetransport: 0 Pferde, zieht nur
-    // Eine Anforderung "Polizeipferde" zählt Pferde, nicht Fahrzeuge.
-    const HORSE_CAP = { 134: 2, 135: 4, 136: 2, 137: 0 };
-    const HORSE_TRACTOR = 137;
-    const HORSE_NAMES = [
-        [/^pferdetransporter\s+klein/i, 134],
-        [/^pferdetransporter\s+gro(ß|ss)/i, 135],
-        [/^anh(\.|änger|aenger)?\s*pferdetransport/i, 136],
-        [/^zugfahrzeug\s+pferdetransport/i, 137],
+    // Fahrzeuggruppen mit eigener Zählweise. w = Beitrag zur Zeile (0 = fährt mit, zählt aber nicht).
+    // Typ-IDs laut LSSM-API (de_DE).
+    const GROUPS = [
+        {   // Reiterstaffel (eigenes Gebäude und BePo-Erweiterung): "Polizeipferde" zählt Pferde nach Transportkapazität
+            key: 'horses', unit: 'Pferde',
+            req: n => /pferde?n?\b/i.test(n) && !/pferdetransport|reiterstaffel/i.test(n),
+            w: { 134: 2, 135: 4, 136: 2, 137: 0 },
+        },
+        {   // Pferdetransporter als Fahrzeug-Anforderung
+            key: 'horseVehicles',
+            req: n => /pferdetransport|reiterstaffel/i.test(n),
+            w: { 134: 1, 135: 1, 136: 1, 137: 0 },
+        },
+        {   // Betreuungs- und Verpflegungsausstattung (SEG, Feuerwehr, THW): GW-Bt, Feldkochherde und Küchen zählen,
+            // reine Zugfahrzeuge (Bt LKW, GW-Verpflegung) und Personal-Fahrzeuge (Bt-Kombi, MTW) fahren nur mit
+            key: 'care',
+            req: n => /verpflegungsausstattung|betreuungsausstattung/i.test(n),
+            w: { 130: 1, 132: 1, 139: 1, 141: 1, 142: 1, 176: 1, 178: 1, 133: 0, 138: 0, 131: 0, 140: 0, 177: 0 },
+        },
     ];
+    // Namen als Rückfall, wenn keine Typ-ID bekannt ist
+    const TYPE_BY_NAME = [
+        [/^pferdetransporter\s+klein/i, 134], [/^pferdetransporter\s+gro(ß|ss)/i, 135],
+        [/^anh(\.|änger|aenger)?\s*pferdetransport/i, 136], [/^zugfahrzeug\s+pferdetransport/i, 137],
+        [/^gw-?bt\b/i, 130], [/^bt-?kombi/i, 131], [/^(anh(änger)?\s*)?(fkh|feldkochherd)\b/i, 132], [/^bt[- ]?lkw/i, 133],
+        [/^gw-?(verpflegung|v)\b/i, 138], [/^gw-?(küche|kueche|k)\b/i, 139], [/^mtw-?verpflegung/i, 140],
+        [/^ab-?(küche|kueche)/i, 142], [/^lkw\s*7\s*lbw/i, 176], [/^mtw-?fgr\s*log-?v/i, 177], [/^anh\s*12\s*lbw/i, 178],
+    ];
+    const HORSE_SHORT = { 134: 'Transporter klein', 135: 'Transporter groß', 136: 'Anhänger', 137: 'Zugfahrzeug' };
 
     // <pure>
     const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
@@ -683,18 +700,17 @@
     const fold = s => s.toLowerCase().replace(/ä/g,'a').replace(/ö/g,'o').replace(/ü/g,'u').replace(/ß/g,'ss')
         .replace(/[^a-z0-9]+/g, ' ').trim();
 
-    // Art einer Anforderungszeile: 'horses' (zählt Pferde), 'horseVehicles' (zählt Transporter) oder null (normal)
+    // Art einer Anforderungszeile: Gruppen-Schlüssel oder null (normal)
+    const groupOf = key => GROUPS.find(g => g.key === key);
     function rowKind(name) {
-        const n = String(name);
-        if (/pferdetransport|reiterstaffel/i.test(n)) return 'horseVehicles';
-        if (/pferde?n?\b/i.test(n)) return 'horses';
-        return null;
+        const g = GROUPS.find(x => x.req(String(name)));
+        return g ? g.key : null;
     }
 
-    // Reiterstaffel-Typ eines Fahrzeugs (über Typ-ID, sonst über den Namen), sonst null
-    function horseType(v) {
-        if (v.typeId != null && HORSE_CAP[v.typeId] !== undefined) return Number(v.typeId);
-        for (const [rx, id] of HORSE_NAMES) if (rx.test(String(v.name || '').trim())) return id;
+    // Typ-ID eines Fahrzeugs (bekannt oder über den Namen), sonst null
+    function vehType(v) {
+        if (v.typeId != null && v.typeId !== '') return Number(v.typeId);
+        for (const [rx, id] of TYPE_BY_NAME) if (rx.test(String(v.name || '').trim())) return id;
         return null;
     }
 
@@ -744,23 +760,19 @@
     ];
 
     // Jedes Fahrzeug einer Anforderung zuordnen. Einträge sind { v, w }: w = wie viel das Fahrzeug zur Zeile beiträgt
-    // (normal 1, bei Pferden die Transportkapazität, beim Zugfahrzeug 0 = nur Begleitung).
+    // (normal 1, bei Pferden die Transportkapazität, 0 = fährt nur mit).
     function assign(rows, vehicles) {
         const extra = [];
         rows.forEach(r => { r.list = []; r.kind = rowKind(r.name); });
         const normalRows = rows.filter(r => !r.kind);
+        const groupRows = rows.filter(r => r.kind);
 
         vehicles.forEach(v => {
-            const ht = horseType(v);
-            if (ht !== null) {
-                const r = rows.find(x => x.kind === 'horses') || rows.find(x => x.kind === 'horseVehicles');
-                if (r) {
-                    const w = r.kind === 'horses' ? HORSE_CAP[ht] : (ht === HORSE_TRACTOR ? 0 : 1);
-                    r.list.push({ v, w });
-                } else {
-                    extra.push({ v, w: 1 });
-                }
-                return;
+            // Gruppen-Fahrzeug? Eine ausdrücklich genannte Anforderung genau dieses Typs hat Vorrang.
+            const t = vehType(v);
+            if (t !== null && !normalRows.some(r => score(r.name, v.name) === 3)) {
+                const r = groupRows.find(x => groupOf(x.kind).w[t] !== undefined);
+                if (r) { r.list.push({ v, w: groupOf(r.kind).w[t] }); return; }
             }
             const multi = MULTI.find(m => m.veh.test(v.name));
             if (multi) {                                   // zählt in allen passenden Zeilen
@@ -804,34 +816,26 @@
             r.driving = sum('driving');
             r.atSite  = sum('atSite');
             r.sel     = sum('sel');
-            // Anhänger ohne Zugfahrzeug in derselben Gruppe? (nur Hinweis)
-            const trailers = r.list.filter(e => horseType(e.v) === 136 && e.v.state !== 'atSite').length;
-            const tractors = r.list.filter(e => [134, 135, 137].includes(horseType(e.v)) && e.v.state !== 'atSite').length;
-            r.trailerWarn = trailers > tractors;
         });
         return extra;
     }
 
-    // Kurzfassung für die Pferde-Zeile: "1× Transporter groß · 1× Anhänger · 1× Zugfahrzeug"
-    const HORSE_SHORT = { 134: 'Transporter klein', 135: 'Transporter groß', 136: 'Anhänger', 137: 'Zugfahrzeug' };
-    function horseSummary(entries) {
-        const m = new Map();
-        entries.forEach(e => { const t = horseType(e.v); m.set(t, (m.get(t) || 0) + 1); });
-        return [135, 134, 136, 137].filter(t => m.has(t)).map(t => `${m.get(t)}× ${HORSE_SHORT[t]}`).join(' · ');
-    }
-
-    // "2× HLF 20 · 1× LF 10" – Fahrzeuge einer Liste nach Typ gruppiert
-    function groupNames(entries, withWeight) {
+    // "2× HLF 20 · 1× LF 10" – Fahrzeuge einer Liste nach Typ gruppiert.
+    // short: Kurznamen für die Pferde-Zeile; withWeight: Beitrag je Fahrzeug anzeigen (für den Tooltip)
+    function groupNames(entries, withWeight, short) {
         const m = new Map();
         entries.forEach(e => {
-            const k = e.v.name || '?';
-            const g = m.get(k) || { n: 0, w: e.w };
+            const k = (short && HORSE_SHORT[vehType(e.v)]) || e.v.name || '?';
+            const g = m.get(k) || { n: 0, w: e.w, via: false };
             g.n++;
+            if (e.v.viaTrailer) g.via = true;
             m.set(k, g);
         });
         return [...m].map(([name, g]) => {
             let s = `${g.n}× ${name}`;
-            if (withWeight) s += g.w ? ` (je ${g.w})` : ' (zieht Anhänger)';
+            if (g.via) s += ' (als Zugfahrzeug)';
+            if (g.w === 0) s += ' (zählt nicht)';
+            else if (withWeight && g.w !== 1) s += ` (je ${g.w})`;
             return s;
         }).join(' · ');
     }
@@ -883,13 +887,17 @@
 
     // Typ-Nummer -> Name (LSSM-API über den gemeinsamen Cache, 24 h)
     const typeNames = new Map();
+    const trailerTractors = new Map();   // Anhänger-Typ -> erlaubte Zugfahrzeug-Typen
     let typeNamesTry = 0;
     async function loadTypeNames() {
         if (typeNames.size || Date.now() - typeNamesTry < 60000) return false;
         typeNamesTry = Date.now();
         try {
             const data = await ctx.api.lssmVehicles();
-            Object.entries(data).forEach(([id, v]) => { if (v && v.caption) typeNames.set(id, v.caption); });
+            Object.entries(data).forEach(([id, v]) => {
+                if (v && v.caption) typeNames.set(id, v.caption);
+                if (v && v.isTrailer && Array.isArray(v.tractiveVehicles)) trailerTractors.set(id, v.tractiveVehicles.map(String));
+            });
             return typeNames.size > 0;
         } catch (e) {
             ctx.warn('Typnamen nicht ladbar:', e);
@@ -900,24 +908,26 @@
     // Eigene Fahrzeuge: ID -> Typ-ID aus /api/vehicles. Typen ändern sich nie, daher dauerhaft gemerkt;
     // neu geladen höchstens einmal am Tag oder alle 10 min, wenn eine unbekannte eigene ID auftaucht.
     // Damit werden Anhänger und Zugfahrzeuge sicher erkannt, unabhängig davon, wie das Spiel sie anzeigt.
-    let ownTypes = ctx.get('ownTypes', null);   // { t, map }
-    if (!ownTypes || typeof ownTypes.map !== 'object') ownTypes = { t: 0, map: {} };
+    let ownTypes = ctx.get('ownTypes', null);   // { t, map: id -> Typ-ID, tow: Anhänger-ID -> Zugfahrzeug-ID }
+    if (!ownTypes || typeof ownTypes.map !== 'object' || typeof ownTypes.tow !== 'object') ownTypes = { t: 0, map: {}, tow: {} };
     let ownTypesLoading = null;
     function loadOwnTypes(unknownIds) {
         const age = Date.now() - (ownTypes.t || 0);
         const due = age > 24 * 36e5 || (unknownIds.length && age > 10 * 60000);
         if (!due || ownTypesLoading) return ownTypesLoading || Promise.resolve(false);
-        ownTypesLoading = ctx.api.cached('vehicleTypesById', 10 * 60000, async () => {
+        ownTypesLoading = ctx.api.cached('vehicleTypesById.v2', 10 * 60000, async () => {
             const list = await ctx.http.json('/api/vehicles');
             if (!Array.isArray(list)) throw new Error('Unerwartetes Format bei /api/vehicles');
-            const map = {};
+            const map = {}, tow = {};
             list.forEach(v => {
                 const t = v.vehicle_type ?? v.vehicle_type_id;
                 if (v.id != null && t != null) map[v.id] = String(t);
+                // fest zugeordnetes Zugfahrzeug eines Anhängers (bei "zufällig" leer)
+                if (v.id != null && v.tractive_vehicle_id != null && !v.tractive_random) tow[v.id] = String(v.tractive_vehicle_id);
             });
-            return map;
-        }).then(map => {
-            ownTypes = { t: Date.now(), map };
+            return { map, tow };
+        }).then(({ map, tow }) => {
+            ownTypes = { t: Date.now(), map, tow };
             ctx.set('ownTypes', ownTypes);
             return true;
         }).catch(e => {
@@ -951,7 +961,10 @@
         return [...document.querySelectorAll('input.vehicle_checkbox:checked, input[type="checkbox"][name="vehicle_ids[]"]:checked')]
             .map(cb => {
                 const domName = cb.getAttribute('vehicle_type') || cb.getAttribute('vehicle_type_caption') || typeFromRow(cb.closest('tr'));
-                return vehicleOf(String(cb.value || ''), 'sel', cb.getAttribute('vehicle_type_id'), domName);
+                const v = vehicleOf(String(cb.value || ''), 'sel', cb.getAttribute('vehicle_type_id'), domName);
+                const tow = cb.getAttribute('tractive_vehicle_id');
+                if (tow && /^\d+$/.test(tow)) v.towId = tow;
+                return v;
             });
     }
 
@@ -965,10 +978,84 @@
         return list;
     }
 
+    // ---------- Bedarf laut Einsatzhilfe (solange noch kein Fahrzeug vor Ort ist) ----------
+    // Das Spiel zeigt "Fehlende Fahrzeuge" erst nach Eintreffen des ersten Fahrzeugs. Bis dahin kommt der
+    // Bedarf von der Hilfeseite des Einsatztyps (Link "Hilfe zu diesem Einsatz", inkl. Einsatzvariante).
+    const helpCache = new Map();   // href -> { rows, chances } | null (= nicht ladbar)
+    function helpHref() {
+        const a = document.getElementById('mission_help');
+        const h = a && a.getAttribute('href');
+        return h && /\/einsaetze\/\d+/.test(h) ? h : null;
+    }
+    // Zeilen der Tabelle "Benötigte Fahrzeuge und Personal". Personal, Wasser, Sonderlöschmittel usw. bleiben außen vor.
+    // Werte wie "1 pro 250 Betroffene und Einsatzkräfte" sind dynamisch: mindestens 1, Text als Hinweis.
+    const NOT_VEHICLE = /personal|personen|feuerwehrleute|polizisten|einsatzkr|helfer|ausbildung|wasser|schaum|bedarf|patient|mindest|maxim|credits|voraussetzung|dauer|sonderrechte|nur angefordert|^poi$/i;
+    function parseHelp(html) {
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const tables = [...doc.querySelectorAll('table')];
+        const vehTable = tables.find(t => /benötigte fahrzeuge/i.test((t.querySelector('th') || {}).textContent || ''));
+        const rows = [], chances = [];
+        (vehTable ? [vehTable] : tables).forEach(table => table.querySelectorAll('tr').forEach(tr => {
+            const td = tr.querySelectorAll('td');
+            if (td.length < 2) return;
+            const label = td[0].textContent.replace(/\s+/g, ' ').trim();
+            const val = td[1].textContent.replace(/\s+/g, ' ').trim();
+            if (!label || !val) return;
+            if (/wahrscheinlichkeit/i.test(label)) {
+                const name = label.replace(/(anforderungs)?wahrscheinlichkeit/ig, '').replace(/^benötigte[sn]?\s+/i, '').trim();
+                const pct = parseInt(val, 10);
+                if (name && !isNaN(pct) && !NOT_VEHICLE.test(name)) chances.push({ name, pct });
+                return;
+            }
+            const m = label.match(/^Benötigte[sn]?\s+(.+)$/i);
+            if (!m && !vehTable) return;                   // ohne erkannte Tabelle nur "Benötigte ..."-Zeilen
+            const name = (m ? m[1] : label).trim();
+            if (NOT_VEHICLE.test(name)) return;
+            let missing, note = '';
+            if (/\bpro\b/i.test(val)) { missing = 1; note = val; }                 // dynamisch
+            else if (/^\d[\d.]*$/.test(val)) missing = parseInt(val.replace(/\./g, ''), 10);
+            else return;                                                          // "Ja" u. Ä.
+            if (missing > 0) rows.push({ name, missing, note });
+        }));
+        return { rows, chances };
+    }
+    function helpRequired() {
+        const href = helpHref();
+        if (!href) return undefined;
+        if (helpCache.has(href)) return helpCache.get(href);
+        helpCache.set(href, undefined);   // läuft
+        ctx.api.cached('missionHelp.v2:' + href, 6 * 36e5, () => ctx.http.text(href).then(parseHelp))
+            .then(r => { helpCache.set(href, r); schedule(); })
+            .catch(e => { helpCache.set(href, null); ctx.warn('Einsatzhilfe nicht ladbar:', e); schedule(); });
+        return undefined;
+    }
+
+    // Steht im Spieltext schon etwas? (vor dem ersten Eintreffen ist er leer oder ausgeblendet)
+    function gameTextShown(source) {
+        if (!source || !source.textContent.trim()) return false;
+        if (source.classList.contains('hidden')) return false;
+        return (source.style.display || '') !== 'none';
+    }
+
+    // Alle Fahrzeuge (unterwegs, vor Ort, angehakt). Hat ein eigener Anhänger ein fest zugeordnetes Zugfahrzeug,
+    // das die Seite nicht selbst listet oder anhakt (das Spiel schickt es automatisch mit), wird es ergänzt.
     function collectVehicles() {
-        const sent = domSent();
-        const out = [...sent.values()];
-        selectedVehicles().forEach(v => { if (!sent.has(v.id)) out.push(v); });
+        const byId = domSent();
+        selectedVehicles().forEach(v => { if (!byId.has(v.id)) byId.set(v.id, v); });
+        [...byId.values()].forEach(v => {
+            const tid = v.towId || ownTypes.tow[v.id];
+            if (!tid || byId.has(String(tid))) return;
+            const tv = vehicleOf(String(tid), v.state, null, null);
+            tv.viaTrailer = true;
+            byId.set(tv.id, tv);
+        });
+        const out = [...byId.values()];
+        // Anhänger, für die kein passendes Zugfahrzeug in der Liste steht (z. B. "zufälliges" Zugfahrzeug)
+        out.forEach(v => {
+            const allowed = v.typeId && trailerTractors.get(v.typeId);
+            v.noTractor = !!allowed && v.state !== 'atSite' &&
+                !out.some(o => o !== v && o.state === v.state && allowed.includes(String(o.typeId)));
+        });
         return out;
     }
 
@@ -985,6 +1072,7 @@
         ${B} .chip.drv  { background: #5bc0de; color: #fff; }
         ${B} .chip.sel  { background: #f0ad4e; color: #fff; }
         ${B} .chip.hrs  { background: #8e6c3a; color: #fff; }
+        ${B} .chip.prog { background: transparent; border: 1px dashed rgba(128,128,128,.8); font-weight: normal; }
         ${B}.collapsed .bd { display: none; }
         ${B} .bd { padding: 4px 10px 8px; }
         ${B} .cols { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 0 16px; align-items: start; }
@@ -1025,7 +1113,8 @@
         rendering = true;
         try {
             const source = document.getElementById(SOURCE_ID);
-            if (!source) return;
+            const anchor = source || document.querySelector('#mission_general_info, #missionH1, h1');
+            if (!anchor) return;
             let box = document.getElementById(BOX_ID);
             if (!box) {
                 box = document.createElement('div');
@@ -1036,14 +1125,22 @@
                     ctx.set('collapsed', collapsed);
                     box.classList.toggle('collapsed', collapsed);
                 });
-                source.insertAdjacentElement('afterend', box);
+                anchor.insertAdjacentElement('afterend', box);
             }
             box.classList.toggle('collapsed', collapsed);
 
             // Nachladen ohne zu warten; bei neuen Daten einmal neu aufbauen
             loadTypeNames().then(ok => { if (ok) schedule(); });
-            const required = readRequired(source);
             const vehicles = collectVehicles();
+            const anyAtSite = vehicles.some(v => v.state === 'atSite');
+            let required = gameTextShown(source) ? readRequired(source) : [];
+            // Noch nichts vor Ort und kein Spieltext: Bedarf laut Einsatzhilfe (nicht in "seen" merken, Namen weichen ab)
+            let mode = 'game';
+            let help = null;
+            if (!required.length && !anyAtSite) {
+                help = helpRequired();
+                mode = help ? 'help' : (help === null ? 'nohelp' : 'loading');
+            }
             const unknownOwn = vehicles.filter(v => !v.typeId && v.state !== 'atSite').map(v => v.id);
             loadOwnTypes(unknownOwn).then(ok => { if (ok) schedule(); });
 
@@ -1051,12 +1148,18 @@
             const KEY = 'lssAbgleichReq_' + missionId;
             let seen = [];
             try { seen = JSON.parse(sessionStorage.getItem(KEY) || '[]'); } catch (e) { /* ignorieren */ }
-            required.forEach(r => { if (!seen.includes(r.name)) seen.push(r.name); });
-            try { sessionStorage.setItem(KEY, JSON.stringify(seen)); } catch (e) { /* ignorieren */ }
-            const rows = seen.map(n => {
-                const r = required.find(x => x.name === n);
-                return { name: n, missing: r ? r.missing : 0, driving: 0, atSite: 0, sel: 0 };
-            });
+            let rows;
+            if (mode === 'help') {
+                required = help.rows;
+                rows = help.rows.map(r => ({ name: r.name, missing: r.missing, note: r.note, driving: 0, atSite: 0, sel: 0 }));
+            } else {
+                required.forEach(r => { if (!seen.includes(r.name)) seen.push(r.name); });
+                try { sessionStorage.setItem(KEY, JSON.stringify(seen)); } catch (e) { /* ignorieren */ }
+                rows = seen.map(n => {
+                    const r = required.find(x => x.name === n);
+                    return { name: n, missing: r ? r.missing : 0, driving: 0, atSite: 0, sel: 0 };
+                });
+            }
             const extra = assign(rows, vehicles);
 
             // Wie im LSSM: "Fehlt" = Spieltext (Eingetroffene sind dort schon abgezogen, Anfahrende nicht).
@@ -1081,13 +1184,13 @@
                 const pct = n => Math.min(100, (n / total) * 100).toFixed(1);
                 const unit = isHorse(r) ? '<span class="unit" title="Zählt Pferde nach Transportkapazität: klein 2, groß 4, Anhänger 2, Zugfahrzeug 0">Pferde</span>' : '';
                 const sub = !r.list.length ? ''
-                    : isHorse(r)
-                        ? `<div class="sub" title="${esc(groupNames(r.list, true))}">${esc(horseSummary(r.list))}</div>`
-                        : `<div class="sub">${esc(groupNames(r.list, false))}</div>`;
-                const wrn = r.trailerWarn ? '<div class="sub wrn">⚠ Anhänger ohne Zugfahrzeug gewählt</div>' : '';
+                    : `<div class="sub" title="${esc(groupNames(r.list, true))}">${esc(groupNames(r.list, false, isHorse(r)))}</div>`;
+                const note = r.note ? `<div class="sub">mind. 1 · ${esc(r.note)}</div>` : '';
+                const lone = r.list.filter(e => e.v.noTractor).length;
+                const wrn = lone ? `<div class="sub wrn">⚠ ${lone} Anhänger ohne erkanntes Zugfahrzeug</div>` : '';
                 return `<tr class="${rest || r.missing ? '' : 'done'}">
                     <td>
-                        <div class="nm">${esc(r.name)}${unit}</div>${sub}${wrn}
+                        <div class="nm">${esc(r.name)}${unit}</div>${note}${sub}${wrn}
                         <div class="bar"><i class="a" style="width:${pct(r.atSite)}%"></i><i class="d" style="width:${pct(r.driving)}%"></i><i class="s" style="width:${pct(r.sel)}%"></i></div>
                     </td>
                     <td class="n">${num(r.missing, 'miss')}</td>
@@ -1112,14 +1215,27 @@
                 : (ticked && !vehicles.some(v => v.state === 'sel') ? `⚠ ${ticked} Haken gesetzt, aber keine Fahrzeug-Checkbox erkannt` : '');
             const extraOpen = extra.filter(e => e.v.state !== 'atSite');
 
+            // Status ohne Tabelle: wirklich erledigt nur, wenn schon etwas vor Ort ist
+            const pending = {
+                loading: 'Bedarf wird aus der Einsatzhilfe geladen …',
+                nohelp:  'Noch kein Fahrzeug vor Ort – das Spiel nennt den Bedarf erst nach dem ersten Eintreffen (Einsatzhilfe nicht ladbar).',
+            }[mode];
+            const emptyMsg = pending
+                ? `<div class="foot">${esc(pending)}</div>`
+                : '<div class="okmsg">✓ Nichts fehlt mehr.</div>';
             const chips = rows.length ? [
+                mode === 'help' ? '<span class="chip prog" title="Noch kein Fahrzeug vor Ort: Bedarf laut Einsatzhilfe">Prognose</span>' : '',
                 `<span class="chip ${totalMissing ? 'miss' : 'ok'}">${totalMissing} fehlen</span>`,
                 sum('driving') ? `<span class="chip drv">${sum('driving')} Anfahrt</span>` : '',
                 sum('atSite') ? `<span class="chip">${sum('atSite')} vor Ort</span>` : '',
                 sum('sel') ? `<span class="chip sel">${sum('sel')} gewählt</span>` : '',
                 `<span class="chip ${restTotal ? 'miss' : 'ok'}">Rest ${restTotal}</span>`,
                 horseRows.length ? `<span class="chip hrs" title="Pferde zählen nach Transportkapazität">🐴 Rest ${horseRest}</span>` : '',
-            ].join('') : '<span class="chip ok">Nichts fehlt</span>';
+            ].join('') : (pending ? '<span class="chip">Bedarf offen</span>' : '<span class="chip ok">Nichts fehlt</span>');
+            const helpNote = mode === 'help'
+                ? `<div class="foot">Noch kein Fahrzeug vor Ort: Bedarf laut Einsatzhilfe (Grundbedarf ohne Patienten).${
+                    help.chances.length ? ' Mögliche Nachforderung: ' + esc(help.chances.map(c => `${c.name} ${c.pct} %`).join(', ')) + '.' : ''}</div>`
+                : '';
 
             box.innerHTML = `
                 <div class="hd" title="Klicken zum Ein-/Ausklappen">
@@ -1127,17 +1243,18 @@
                     <span class="tg">${collapsed ? '▸' : '▾'}</span>
                 </div>
                 <div class="bd">
-                    ${rows.length && !required.length ? '<div class="okmsg">✓ Nichts fehlt mehr.</div>' : ''}
+                    ${rows.length && !required.length && mode === 'game' ? '<div class="okmsg">✓ Nichts fehlt mehr.</div>' : ''}
                     ${rows.length ? `
                     <div class="cols">
                         <div>${tableHtml(rows.slice(0, split))}</div>
                         ${split < rows.length ? `<div>${tableHtml(rows.slice(split))}</div>` : ''}
-                    </div>` : '<div class="okmsg">✓ Nichts fehlt mehr.</div>'}
+                    </div>` : emptyMsg}
+                    ${helpNote}
                     ${extraOpen.length ? `<div class="foot">Ohne passende Anforderung: ${esc(groupNames(extraOpen, false))}</div>` : ''}
                     ${warn ? `<div class="warn">${esc(warn)}</div>` : ''}
                 </div>
             `;
-            if (HIDE_ORIGINAL) source.style.display = 'none';
+            if (HIDE_ORIGINAL && source) source.style.display = 'none';
         } catch (e) {
             ctx.error('Fehler beim Aufbau', e);
         } finally {
@@ -1153,7 +1270,7 @@
         const src = document.getElementById(SOURCE_ID);
         return [
             document.querySelectorAll('input[type="checkbox"]:checked').length,
-            src ? src.textContent : '',
+            src ? src.textContent + (src.style.display || '') + src.className : '',
             document.querySelectorAll('a[href^="/vehicles/"]').length,
         ].join('|');
     }
