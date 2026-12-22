@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.10.8
+// @version      2.3.11.0
 // @author       christiand1975 (Grisu)
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen)
@@ -119,7 +119,7 @@
     // ======================================================================
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
-    const VERSION = '2.3.10.8';      // muss zur @version im Header passen
+    const VERSION = '2.3.11.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -631,7 +631,7 @@
     register({
         id: 'fahrzeug-abgleich',
         name: 'Fahrzeug-Abgleich',
-        description: 'Zeigt pro Anforderung: fehlt / Anfahrt / vor Ort / gewählt.',
+        description: 'Zeigt pro Anforderung: fehlt / Anfahrt / vor Ort / gewählt. Polizeipferde nach Transportkapazität, Zugfahrzeuge und Anhänger werden erkannt.',
         where: 'Einsatzfenster',
         match: loc => loc.pathname.startsWith('/missions/'),
 
@@ -660,8 +660,21 @@
         { req: /gw-?gefahrgut/i,         veh: /^GW-?Gefahrgut/i },
         { req: /schlauch/i,              veh: /^(GW-?Schlauch|SW)/i },
         { req: /streifenwagen|fustw/i,   veh: /^(Streifenwagen|FuStW)(?!.*(DGL|Dienstgruppen))/i },
-        { req: /wasserwerfer/i,      veh: /^(WaWe|Wasserwerfer)/i },
+        { req: /wasserwerfer/i,          veh: /^(WaWe|Wasserwerfer)/i },
         { req: /löschfahrzeug|loeschfahrzeug|\blf\b|hlf/i, veh: /^(LF|HLF|TLF|TSF|KLF|MLF|StLF)/i },
+    ];
+
+    // Reiterstaffel (eigenes Gebäude und BePo-Erweiterung), Typ-IDs und Kapazität laut LSSM-API:
+    //   134 Pferdetransporter klein: 2 Pferde · 135 Pferdetransporter groß: 4 Pferde
+    //   136 Anh Pferdetransport: 2 Pferde (braucht ein Zugfahrzeug) · 137 Zugfahrzeug Pferdetransport: 0 Pferde, zieht nur
+    // Eine Anforderung "Polizeipferde" zählt Pferde, nicht Fahrzeuge.
+    const HORSE_CAP = { 134: 2, 135: 4, 136: 2, 137: 0 };
+    const HORSE_TRACTOR = 137;
+    const HORSE_NAMES = [
+        [/^pferdetransporter\s+klein/i, 134],
+        [/^pferdetransporter\s+gro(ß|ss)/i, 135],
+        [/^anh(\.|änger|aenger)?\s*pferdetransport/i, 136],
+        [/^zugfahrzeug\s+pferdetransport/i, 137],
     ];
 
     // <pure>
@@ -669,6 +682,21 @@
     const splitItems = t => t.split(/,(?![^(]*\))/).map(s => s.trim()).filter(Boolean);
     const fold = s => s.toLowerCase().replace(/ä/g,'a').replace(/ö/g,'o').replace(/ü/g,'u').replace(/ß/g,'ss')
         .replace(/[^a-z0-9]+/g, ' ').trim();
+
+    // Art einer Anforderungszeile: 'horses' (zählt Pferde), 'horseVehicles' (zählt Transporter) oder null (normal)
+    function rowKind(name) {
+        const n = String(name);
+        if (/pferdetransport|reiterstaffel/i.test(n)) return 'horseVehicles';
+        if (/pferde?n?\b/i.test(n)) return 'horses';
+        return null;
+    }
+
+    // Reiterstaffel-Typ eines Fahrzeugs (über Typ-ID, sonst über den Namen), sonst null
+    function horseType(v) {
+        if (v.typeId != null && HORSE_CAP[v.typeId] !== undefined) return Number(v.typeId);
+        for (const [rx, id] of HORSE_NAMES) if (rx.test(String(v.name || '').trim())) return id;
+        return null;
+    }
 
     function parseRequired(text) {
         text = text.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
@@ -678,7 +706,13 @@
         return splitItems(list).map(item => {
             const m = item.match(/^(\d+)\s*x?\s+(.+)$/i);
             return m ? { missing: +m[1], name: m[2].trim() } : { missing: 1, name: item };
-        });
+        }).filter(r => r.name && !/^fehlende\b/i.test(r.name));
+    }
+
+    // Pferde-Anforderung irgendwo im Text (steht je nach Einsatz nicht im Fahrzeug-Block)
+    function parseHorses(text) {
+        const m = String(text).replace(/\u00a0/g, ' ').match(/(\d+)\s*x?\s*((?:Polizei)?pferde?n?)\b/i);
+        return m ? { missing: +m[1], name: m[2] } : null;
     }
 
     // Wie gut passt ein Fahrzeugtyp zu einer Anforderung? 3 = exakt, 2 = Regel, 1 = Namensähnlichkeit, 0 = nein
@@ -688,7 +722,7 @@
         if (a === b) return 3;
         for (const r of RULES) if (r.req.test(req)) return r.veh.test(veh) ? 2 : 0;
         if (b.startsWith(a + ' ')) return 1;                                              // "wasserwerfer" ~ "wasserwerfer 10000"
-        if (a.startsWith(b) && /^(e|er|en|n|s)$/.test(a.slice(b.length))) return 1;       // Plural: Polizeipferde ~ Polizeipferd
+        if (a.startsWith(b) && /^(e|er|en|n|s)$/.test(a.slice(b.length))) return 1;       // Plural
         return 0;
     }
     const score = (req, veh) => {
@@ -709,74 +743,132 @@
         { veh: /^HLF/i, covers: [/^(löschfahrzeug|loeschfahrzeug|lf\b)/i, /^(rüstwagen|ruestwagen|rw\b)/i] },
     ];
 
-    // Jedes Fahrzeug genau einer Anforderung zuordnen (beste Übereinstimmung), danach Ersatz-Regeln anwenden
+    // Jedes Fahrzeug einer Anforderung zuordnen. Einträge sind { v, w }: w = wie viel das Fahrzeug zur Zeile beiträgt
+    // (normal 1, bei Pferden die Transportkapazität, beim Zugfahrzeug 0 = nur Begleitung).
     function assign(rows, vehicles) {
         const extra = [];
-        rows.forEach(r => { r.list = []; });
+        rows.forEach(r => { r.list = []; r.kind = rowKind(r.name); });
+        const normalRows = rows.filter(r => !r.kind);
+
         vehicles.forEach(v => {
+            const ht = horseType(v);
+            if (ht !== null) {
+                const r = rows.find(x => x.kind === 'horses') || rows.find(x => x.kind === 'horseVehicles');
+                if (r) {
+                    const w = r.kind === 'horses' ? HORSE_CAP[ht] : (ht === HORSE_TRACTOR ? 0 : 1);
+                    r.list.push({ v, w });
+                } else {
+                    extra.push({ v, w: 1 });
+                }
+                return;
+            }
             const multi = MULTI.find(m => m.veh.test(v.name));
             if (multi) {                                   // zählt in allen passenden Zeilen
                 let any = false;
-                rows.forEach(r => {
-                    if (multi.covers.some(rx => rx.test(r.name)) || score(r.name, v.name) > 0) { r.list.push(v); any = true; }
+                normalRows.forEach(r => {
+                    if (multi.covers.some(rx => rx.test(r.name)) || score(r.name, v.name) > 0) { r.list.push({ v, w: 1 }); any = true; }
                 });
-                if (!any) extra.push(v);
+                if (!any) extra.push({ v, w: 1 });
                 return;
             }
-            let best = -1, bs = 0;
-            rows.forEach((r, i) => { const sc = score(r.name, v.name); if (sc > bs) { bs = sc; best = i; } });
-            if (best > -1) rows[best].list.push(v); else extra.push(v);
+            let best = null, bs = 0;
+            normalRows.forEach(r => { const sc = score(r.name, v.name); if (sc > bs) { bs = sc; best = r; } });
+            if (best) best.list.push({ v, w: 1 }); else extra.push({ v, w: 1 });
         });
 
         // Bereits eingetroffene Fahrzeuge zieht das Spiel selbst ab, nur Anfahrt/Auswahl zählt hier
-        const counted = r => r.list.filter(v => v.state !== 'atSite').length;
+        const counted = r => r.list.filter(e => e.v.state !== 'atSite').reduce((s, e) => s + e.w, 0);
         SUBSTITUTES.forEach(sub => {
-            rows.forEach(target => {
+            normalRows.forEach(target => {
                 if (!sub.covers.test(target.name)) return;
                 let need = Math.max(0, target.missing - counted(target));
-                const move = (from, v) => { from.splice(from.indexOf(v), 1); target.list.push(v); need--; };
+                const move = (from, e) => { from.splice(from.indexOf(e), 1); target.list.push(e); need--; };
 
                 // 1) Fahrzeuge ohne eigene Anforderung
-                extra.filter(v => v.state !== 'atSite' && sub.veh.test(v.name)).forEach(v => { if (need > 0) move(extra, v); });
+                extra.filter(e => e.v.state !== 'atSite' && sub.veh.test(e.v.name)).forEach(e => { if (need > 0) move(extra, e); });
 
                 // 2) Überschuss aus anderen Zeilen (über deren eigenen Bedarf hinaus)
-                rows.forEach(o => {
+                normalRows.forEach(o => {
                     if (o === target || need <= 0) return;
                     let spare = counted(o) - o.missing;
-                    o.list.filter(v => v.state !== 'atSite' && sub.veh.test(v.name)).forEach(v => {
-                        if (spare > 0 && need > 0) { move(o.list, v); spare--; }
+                    o.list.filter(e => e.v.state !== 'atSite' && sub.veh.test(e.v.name)).forEach(e => {
+                        if (spare > 0 && need > 0) { move(o.list, e); spare--; }
                     });
                 });
             });
         });
 
-        // Zähler aus den zugeordneten Fahrzeugen bilden
+        // Zähler aus den zugeordneten Fahrzeugen bilden (gewichtet)
         rows.forEach(r => {
-            r.driving = r.list.filter(v => v.state === 'driving').length;
-            r.atSite  = r.list.filter(v => v.state === 'atSite').length;
-            r.sel     = r.list.filter(v => v.state === 'sel').length;
+            const sum = st => r.list.filter(e => e.v.state === st).reduce((s, e) => s + e.w, 0);
+            r.driving = sum('driving');
+            r.atSite  = sum('atSite');
+            r.sel     = sum('sel');
+            // Anhänger ohne Zugfahrzeug in derselben Gruppe? (nur Hinweis)
+            const trailers = r.list.filter(e => horseType(e.v) === 136 && e.v.state !== 'atSite').length;
+            const tractors = r.list.filter(e => [134, 135, 137].includes(horseType(e.v)) && e.v.state !== 'atSite').length;
+            r.trailerWarn = trailers > tractors;
         });
         return extra;
     }
+
+    // Kurzfassung für die Pferde-Zeile: "1× Transporter groß · 1× Anhänger · 1× Zugfahrzeug"
+    const HORSE_SHORT = { 134: 'Transporter klein', 135: 'Transporter groß', 136: 'Anhänger', 137: 'Zugfahrzeug' };
+    function horseSummary(entries) {
+        const m = new Map();
+        entries.forEach(e => { const t = horseType(e.v); m.set(t, (m.get(t) || 0) + 1); });
+        return [135, 134, 136, 137].filter(t => m.has(t)).map(t => `${m.get(t)}× ${HORSE_SHORT[t]}`).join(' · ');
+    }
+
+    // "2× HLF 20 · 1× LF 10" – Fahrzeuge einer Liste nach Typ gruppiert
+    function groupNames(entries, withWeight) {
+        const m = new Map();
+        entries.forEach(e => {
+            const k = e.v.name || '?';
+            const g = m.get(k) || { n: 0, w: e.w };
+            g.n++;
+            m.set(k, g);
+        });
+        return [...m].map(([name, g]) => {
+            let s = `${g.n}× ${name}`;
+            if (withWeight) s += g.w ? ` (je ${g.w})` : ' (zieht Anhänger)';
+            return s;
+        }).join(' · ');
+    }
     // </pure>
 
-    // ---------- Daten (alles aus dem HTML, keine API nötig) ----------
+    // ---------- Daten ----------
     const missionId = (location.pathname.match(/\/missions\/(\d+)/) || [])[1];
-
     const looksLikeType = t => !!t && !/^[\d.,:\s]+\s*(km|m|min|h)?$/i.test(t);
+    const isVehicleHref = h => /^\/vehicles\/\d+$/.test(h || '');
+    const stripParens = s => s.trim().replace(/^\(|\)$/g, '').trim();
+    const isTypeSmall = s => !s.querySelector('a, button') && /^\(.+\)$/.test(s.textContent.trim());
 
     // Das Spiel zeigt den Typ in Klammern hinter dem Namen: "LAPD 107 - FuStW/8 (FuStW)"
     function typeFromRow(tr) {
         if (!tr) return null;
-        const smalls = [...tr.querySelectorAll('small')]
-            .filter(s => !s.querySelector('a, button') && /^\(.+\)$/.test(s.textContent.trim()));
-        if (smalls.length) return smalls[0].textContent.trim().replace(/^\(|\)$/g, '').trim();
+        const smalls = [...tr.querySelectorAll('small')].filter(isTypeSmall);
+        if (smalls.length) return stripParens(smalls[0].textContent);
         const td = tr.querySelector('td');
         if (!td) return null;
         const c = td.cloneNode(true);
         c.querySelectorAll('.btn-group, .visible-xs, .hidden-xs, a.btn, button').forEach(e => e.remove());
         const m = c.textContent.replace(/\s+/g, ' ').trim().match(/\(([^()]+)\)\s*$/);
         return m ? m[1].trim() : null;
+    }
+
+    // Typ direkt hinter einem bestimmten Fahrzeuglink. Stehen mehrere Fahrzeuge in einer Zeile
+    // (z. B. Zugfahrzeug mit Anhänger), bekam früher jedes den Typ des ersten -> Anhänger als Zugfahrzeug gezählt.
+    function typeNearLink(a) {
+        const tr = a.closest('tr');
+        if (!tr) return null;
+        const links = [...tr.querySelectorAll('a[href^="/vehicles/"]')].filter(x => isVehicleHref(x.getAttribute('href')));
+        if (links.length <= 1) return typeFromRow(tr);
+        const next = links[links.indexOf(a) + 1];
+        const hit = [...tr.querySelectorAll('small')].find(s => isTypeSmall(s) &&
+            (a.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+            (!next || (next.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_PRECEDING)));
+        return hit ? stripParens(hit.textContent) : null;
     }
 
     // Ist ein Element Teil der Anfahrt- oder Vor-Ort-Liste?
@@ -789,56 +881,142 @@
         return null;
     }
 
-    function domSent() {
-        const state = new Map();   // id -> {state, name}
-        document.querySelectorAll('a[href^="/vehicles/"]').forEach(a => {
-            if (a.closest('#' + BOX_ID)) return;
-            const m = a.getAttribute('href').match(/^\/vehicles\/(\d+)$/);
-            if (!m || state.has(m[1])) return;
-            const st = classify(a);
-            if (st) state.set(m[1], { state: st, name: typeFromRow(a.closest('tr')) || '?' });
-        });
-        return state;
-    }
-
     // Typ-Nummer -> Name (LSSM-API über den gemeinsamen Cache, 24 h)
     const typeNames = new Map();
     let typeNamesTry = 0;
     async function loadTypeNames() {
-        if (typeNames.size || Date.now() - typeNamesTry < 60000) return;
+        if (typeNames.size || Date.now() - typeNamesTry < 60000) return false;
         typeNamesTry = Date.now();
         try {
             const data = await ctx.api.lssmVehicles();
             Object.entries(data).forEach(([id, v]) => { if (v && v.caption) typeNames.set(id, v.caption); });
+            return typeNames.size > 0;
         } catch (e) {
-            console.warn('[LSS-Abgleich] Typnamen nicht ladbar:', e);
+            ctx.warn('Typnamen nicht ladbar:', e);
+            return false;
         }
+    }
+
+    // Eigene Fahrzeuge: ID -> Typ-ID aus /api/vehicles. Typen ändern sich nie, daher dauerhaft gemerkt;
+    // neu geladen höchstens einmal am Tag oder alle 10 min, wenn eine unbekannte eigene ID auftaucht.
+    // Damit werden Anhänger und Zugfahrzeuge sicher erkannt, unabhängig davon, wie das Spiel sie anzeigt.
+    let ownTypes = ctx.get('ownTypes', null);   // { t, map }
+    if (!ownTypes || typeof ownTypes.map !== 'object') ownTypes = { t: 0, map: {} };
+    let ownTypesLoading = null;
+    function loadOwnTypes(unknownIds) {
+        const age = Date.now() - (ownTypes.t || 0);
+        const due = age > 24 * 36e5 || (unknownIds.length && age > 10 * 60000);
+        if (!due || ownTypesLoading) return ownTypesLoading || Promise.resolve(false);
+        ownTypesLoading = ctx.api.cached('vehicleTypesById', 10 * 60000, async () => {
+            const list = await ctx.http.json('/api/vehicles');
+            if (!Array.isArray(list)) throw new Error('Unerwartetes Format bei /api/vehicles');
+            const map = {};
+            list.forEach(v => {
+                const t = v.vehicle_type ?? v.vehicle_type_id;
+                if (v.id != null && t != null) map[v.id] = String(t);
+            });
+            return map;
+        }).then(map => {
+            ownTypes = { t: Date.now(), map };
+            ctx.set('ownTypes', ownTypes);
+            return true;
+        }).catch(e => {
+            ownTypes.t = Date.now();   // nach Fehler frühestens in 10 min erneut (bisherige Zuordnung bleibt gültig)
+            ctx.warn('Eigene Fahrzeugliste nicht ladbar:', e);
+            return false;
+        }).finally(() => { ownTypesLoading = null; });
+        return ownTypesLoading;
+    }
+
+    function vehicleOf(id, state, typeId, domName) {
+        typeId = typeId != null && typeId !== '' ? String(typeId) : (ownTypes.map[id] || null);
+        const name = (typeId && typeNames.get(typeId)) || (looksLikeType(domName) ? domName : null) || '?';
+        return { id: String(id), state, typeId, name };
+    }
+
+    function domSent() {
+        const out = new Map();   // id -> vehicle
+        document.querySelectorAll('a[href^="/vehicles/"]').forEach(a => {
+            if (a.closest('#' + BOX_ID)) return;
+            const m = a.getAttribute('href').match(/^\/vehicles\/(\d+)$/);
+            if (!m || out.has(m[1])) return;
+            const st = classify(a);
+            if (st) out.set(m[1], vehicleOf(m[1], st, null, typeNearLink(a)));
+        });
+        return out;
     }
 
     // Angehakte, noch nicht alarmierte Fahrzeuge
     function selectedVehicles() {
         return [...document.querySelectorAll('input.vehicle_checkbox:checked, input[type="checkbox"][name="vehicle_ids[]"]:checked')]
             .map(cb => {
-                const tid = cb.getAttribute('vehicle_type_id');
-                const t = (tid && typeNames.get(tid)) || cb.getAttribute('vehicle_type') ||
-                    cb.getAttribute('vehicle_type_caption') || typeFromRow(cb.closest('tr'));
-                return { id: String(cb.value || ''), state: 'sel', name: looksLikeType(t) ? t : '?' };
+                const domName = cb.getAttribute('vehicle_type') || cb.getAttribute('vehicle_type_caption') || typeFromRow(cb.closest('tr'));
+                return vehicleOf(String(cb.value || ''), 'sel', cb.getAttribute('vehicle_type_id'), domName);
             });
     }
 
     function readRequired(source) {
         const block = source.querySelector('[data-requirement-type="vehicles"]');
-        return parseRequired((block || source).textContent);
+        const list = parseRequired((block || source).textContent);
+        if (!list.some(r => rowKind(r.name) === 'horses')) {
+            const h = parseHorses(source.textContent);
+            if (h) list.push(h);
+        }
+        return list;
     }
 
     function collectVehicles() {
-        const out = [];
-        domSent().forEach((v, id) => out.push({ id, state: v.state, name: v.name }));
-        return out.concat(selectedVehicles());
+        const sent = domSent();
+        const out = [...sent.values()];
+        selectedVehicles().forEach(v => { if (!sent.has(v.id)) out.push(v); });
+        return out;
     }
 
-    // ---------- Rendering ----------
-    let rendering = false, again = false;   // (früher "running" – überdeckte die Toolbox-Map)
+    // ---------- Darstellung ----------
+    const B = '#' + BOX_ID;
+    ctx.addStyle(`
+        ${B} { margin: 8px 0; border: 1px solid rgba(128,128,128,.35); border-radius: 6px; overflow: hidden; font-size: 13px; }
+        ${B} .hd { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 6px 10px; background: rgba(128,128,128,.12); cursor: pointer; user-select: none; }
+        ${B} .hd .t { font-weight: bold; margin-right: 4px; }
+        ${B} .hd .tg { margin-left: auto; opacity: .6; font-size: 11px; }
+        ${B} .chip { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: bold; background: rgba(128,128,128,.22); white-space: nowrap; }
+        ${B} .chip.miss { background: #d9534f; color: #fff; }
+        ${B} .chip.ok   { background: #5cb85c; color: #fff; }
+        ${B} .chip.drv  { background: #5bc0de; color: #fff; }
+        ${B} .chip.sel  { background: #f0ad4e; color: #fff; }
+        ${B} .chip.hrs  { background: #8e6c3a; color: #fff; }
+        ${B}.collapsed .bd { display: none; }
+        ${B} .bd { padding: 4px 10px 8px; }
+        ${B} .cols { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 0 16px; align-items: start; }
+        @media (max-width: 900px) { ${B} .cols { grid-template-columns: 1fr; } }
+        ${B} table { width: 100%; border-collapse: collapse; margin: 4px 0 0; }
+        ${B} th { font-size: 11px; text-transform: uppercase; letter-spacing: .03em; opacity: .7; font-weight: bold;
+                  text-align: left; padding: 4px 6px; border-bottom: 1px solid rgba(128,128,128,.5); }
+        ${B} td { padding: 4px 6px; border-bottom: 1px solid rgba(128,128,128,.15); vertical-align: top; }
+        ${B} td.n, ${B} th.n { text-align: center; width: 1%; padding-left: 4px; padding-right: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+        ${B} td.n { min-width: 34px; }
+        ${B} tr.done td { opacity: .55; }
+        ${B} .nm { font-weight: 600; }
+        ${B} .unit { font-size: 10px; font-weight: normal; opacity: .7; margin-left: 4px; text-transform: uppercase; }
+        ${B} .sub { font-size: 11px; opacity: .7; margin-top: 1px; overflow-wrap: anywhere; }
+        ${B} .sub.wrn { color: #f0ad4e; opacity: 1; }
+        ${B} .bar { display: flex; height: 4px; margin-top: 3px; border-radius: 2px; overflow: hidden; background: rgba(128,128,128,.2); }
+        ${B} .bar i { display: block; height: 100%; }
+        ${B} .bar .a { background: #5cb85c; } ${B} .bar .d { background: #5bc0de; } ${B} .bar .s { background: #f0ad4e; }
+        ${B} .z { opacity: .35; }
+        ${B} .miss { color: #d9534f; font-weight: bold; }
+        ${B} .drv { color: #31b0d5; font-weight: bold; }
+        ${B} .selmark { color: #f0ad4e; font-weight: bold; }
+        ${B} .pill { display: inline-block; min-width: 24px; padding: 0 6px; border-radius: 9px; font-weight: bold; color: #fff; background: #d9534f; }
+        ${B} .pill.ok { background: #5cb85c; }
+        ${B} .foot { font-size: 11px; opacity: .75; padding-top: 6px; }
+        ${B} .warn { color: #f0ad4e; font-size: 12px; padding-top: 4px; }
+        ${B} .okmsg { color: #5cb85c; font-weight: bold; padding: 4px 0; }
+    `);
+
+    let collapsed = !!ctx.get('collapsed', false);
+
+    let rendering = false, again = false;
     let timer = null;
 
     async function render() {
@@ -852,13 +1030,22 @@
             if (!box) {
                 box = document.createElement('div');
                 box.id = BOX_ID;
+                box.addEventListener('click', e => {
+                    if (!e.target.closest('.hd')) return;
+                    collapsed = !collapsed;
+                    ctx.set('collapsed', collapsed);
+                    box.classList.toggle('collapsed', collapsed);
+                });
                 source.insertAdjacentElement('afterend', box);
             }
+            box.classList.toggle('collapsed', collapsed);
 
+            // Nachladen ohne zu warten; bei neuen Daten einmal neu aufbauen
+            loadTypeNames().then(ok => { if (ok) schedule(); });
             const required = readRequired(source);
-            const hadNames = typeNames.size;
-            loadTypeNames().then(() => { if (!hadNames && typeNames.size) schedule(); });   // nicht darauf warten
             const vehicles = collectVehicles();
+            const unknownOwn = vehicles.filter(v => !v.typeId && v.state !== 'atSite').map(v => v.id);
+            loadOwnTypes(unknownOwn).then(ok => { if (ok) schedule(); });
 
             // Anforderungen merken: erfüllte verschwinden aus dem Spieltext, sollen hier aber stehen bleiben (Fehlt 0)
             const KEY = 'lssAbgleichReq_' + missionId;
@@ -870,68 +1057,89 @@
                 const r = required.find(x => x.name === n);
                 return { name: n, missing: r ? r.missing : 0, driving: 0, atSite: 0, sel: 0 };
             });
-            assign(rows, vehicles);
-            const count = st => vehicles.filter(v => v.state === st).length;
-            const totalMissing = rows.reduce((s, r) => s + r.missing, 0);
+            const extra = assign(rows, vehicles);
 
-            // Zwei Spalten nebeneinander (bei wenigen Zeilen oder schmalem Fenster eine)
-            const split = rows.length >= 4 ? Math.ceil(rows.length / 2) : rows.length;
-            const unnamed = vehicles.filter(v => v.state === 'sel' && v.name === '?').length;
-            const ticked = document.querySelectorAll('input[type="checkbox"]:checked').length;
-            const warn = unnamed
-                ? `⚠ ${unnamed} angehakte Fahrzeuge ohne Typnamen (Namensliste von api.lss-manager.de nicht geladen)`
-                : (ticked && !count('sel') ? `⚠ ${ticked} Haken gesetzt, aber keine Fahrzeug-Checkbox erkannt` : '');
             // Wie im LSSM: "Fehlt" = Spieltext (Eingetroffene sind dort schon abgezogen, Anfahrende nicht).
             // Rest = Fehlt - Anfahrt - Gewählt
             const restOf = r => Math.max(0, r.missing - r.driving - r.sel);
-            const uniq = new Set();
-            rows.forEach(r => r.list.forEach(v => uniq.add(v)));          // ein HLF in LF- und RW-Zeile zählt in der Summe einmal
-            const sum = st => [...uniq].filter(v => v.state === st).length;
-            const restTotal = rows.reduce((t, r) => t + restOf(r), 0);
+            const isHorse = r => r.kind === 'horses';
+
+            // Summen über Fahrzeug-Zeilen; Pferde werden getrennt ausgewiesen (andere Einheit)
+            const vehRows = rows.filter(r => !isHorse(r));
+            const horseRows = rows.filter(isHorse);
+            const uniq = new Map();
+            vehRows.forEach(r => r.list.forEach(e => { if (e.w > 0) uniq.set(e.v.id, e.v); }));   // HLF in LF- und RW-Zeile zählt einmal
+            const sum = st => [...uniq.values()].filter(v => v.state === st).length;
+            const totalMissing = vehRows.reduce((s, r) => s + r.missing, 0);
+            const restTotal = vehRows.reduce((t, r) => t + restOf(r), 0);
+            const horseRest = horseRows.reduce((t, r) => t + restOf(r), 0);
+
+            const num = (n, cls) => n ? `<span class="${cls}">${n}</span>` : `<span class="z">0</span>`;
+            const rowHtml = r => {
+                const rest = restOf(r);
+                const total = Math.max(1, r.missing + r.atSite);
+                const pct = n => Math.min(100, (n / total) * 100).toFixed(1);
+                const unit = isHorse(r) ? '<span class="unit" title="Zählt Pferde nach Transportkapazität: klein 2, groß 4, Anhänger 2, Zugfahrzeug 0">Pferde</span>' : '';
+                const sub = !r.list.length ? ''
+                    : isHorse(r)
+                        ? `<div class="sub" title="${esc(groupNames(r.list, true))}">${esc(horseSummary(r.list))}</div>`
+                        : `<div class="sub">${esc(groupNames(r.list, false))}</div>`;
+                const wrn = r.trailerWarn ? '<div class="sub wrn">⚠ Anhänger ohne Zugfahrzeug gewählt</div>' : '';
+                return `<tr class="${rest || r.missing ? '' : 'done'}">
+                    <td>
+                        <div class="nm">${esc(r.name)}${unit}</div>${sub}${wrn}
+                        <div class="bar"><i class="a" style="width:${pct(r.atSite)}%"></i><i class="d" style="width:${pct(r.driving)}%"></i><i class="s" style="width:${pct(r.sel)}%"></i></div>
+                    </td>
+                    <td class="n">${num(r.missing, 'miss')}</td>
+                    <td class="n">${num(r.driving, 'drv')}</td>
+                    <td class="n">${num(r.atSite, '')}</td>
+                    <td class="n">${num(r.sel, 'selmark')}</td>
+                    <td class="n"><span class="pill ${rest ? '' : 'ok'}">${rest || '✓'}</span></td>
+                </tr>`;
+            };
             const tableHtml = list => `
                 <table>
-                    <thead><tr><th>Fahrzeug</th><th class="n">Fehlt</th><th class="n">Anfahrt</th><th class="n">Vor Ort</th><th class="n">Gewählt</th><th class="n">Rest</th></tr></thead>
-                    <tbody>
-                        ${list.map(r => `<tr>
-                            <td>${esc(r.name)}</td>
-                            <td class="n miss">${r.missing}</td>
-                            <td class="n">${r.driving}</td>
-                            <td class="n">${r.atSite}</td>
-                            <td class="n ${r.sel ? 'selmark' : ''}">${r.sel}</td>
-                            <td class="n ${restOf(r) ? 'miss' : 'ok'}">${restOf(r)}</td>
-                        </tr>`).join('')}
-                    </tbody>
+                    <thead><tr><th>Anforderung</th><th class="n">Fehlt</th><th class="n">Anfahrt</th><th class="n">Vor Ort</th><th class="n">Gewählt</th><th class="n">Rest</th></tr></thead>
+                    <tbody>${list.map(rowHtml).join('')}</tbody>
                 </table>`;
 
+            // Zwei Spalten nebeneinander (bei wenigen Zeilen oder schmalem Fenster eine)
+            const split = rows.length >= 4 ? Math.ceil(rows.length / 2) : rows.length;
+            const unnamed = vehicles.filter(v => v.name === '?' && v.state !== 'atSite').length;
+            const ticked = document.querySelectorAll('input[type="checkbox"]:checked').length;
+            const warn = unnamed
+                ? `⚠ ${unnamed} Fahrzeuge ohne erkannten Typ (Typliste von api.lss-manager.de oder /api/vehicles noch nicht geladen)`
+                : (ticked && !vehicles.some(v => v.state === 'sel') ? `⚠ ${ticked} Haken gesetzt, aber keine Fahrzeug-Checkbox erkannt` : '');
+            const extraOpen = extra.filter(e => e.v.state !== 'atSite');
+
+            const chips = rows.length ? [
+                `<span class="chip ${totalMissing ? 'miss' : 'ok'}">${totalMissing} fehlen</span>`,
+                sum('driving') ? `<span class="chip drv">${sum('driving')} Anfahrt</span>` : '',
+                sum('atSite') ? `<span class="chip">${sum('atSite')} vor Ort</span>` : '',
+                sum('sel') ? `<span class="chip sel">${sum('sel')} gewählt</span>` : '',
+                `<span class="chip ${restTotal ? 'miss' : 'ok'}">Rest ${restTotal}</span>`,
+                horseRows.length ? `<span class="chip hrs" title="Pferde zählen nach Transportkapazität">🐴 Rest ${horseRest}</span>` : '',
+            ].join('') : '<span class="chip ok">Nichts fehlt</span>';
+
             box.innerHTML = `
-                <style>
-                    #${BOX_ID} .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; align-items: start; }
-                    @media (max-width: 900px) { #${BOX_ID} .cols { grid-template-columns: 1fr; } }
-                    #${BOX_ID} table { width: 100%; margin: 8px 0 0; }
-                    #${BOX_ID} th, #${BOX_ID} td { padding: 3px 8px; }
-                    #${BOX_ID} th { border-bottom: 2px solid #888; text-align: left; }
-                    #${BOX_ID} td.n, #${BOX_ID} th.n { text-align: center; width: 58px; white-space: nowrap; }
-                    #${BOX_ID} tbody tr:nth-child(odd) { background: rgba(128,128,128,.15); }
-                    #${BOX_ID} .miss { color: #d9534f; font-weight: bold; }
-                    #${BOX_ID} .ok { color: #5cb85c; font-weight: bold; }
-                    #${BOX_ID} .selmark { color: #f0ad4e; font-weight: bold; }
-                    #${BOX_ID} .warn { color: #f0ad4e; font-size: 12px; margin: 2px 0 6px; }
-                    #${BOX_ID} .ver { color: #888; font-size: 10px; text-align: right; }
-                    #${BOX_ID} .sum { margin: 6px 0 8px; padding: 4px 8px; border-top: 2px solid #888; font-weight: bold; }
-                </style>
-                ${rows.length && !required.length ? '<div class="ok">Nichts fehlt mehr.</div>' : ''}
-                ${rows.length ? `
-                <div class="cols">
-                    <div>${tableHtml(rows.slice(0, split))}</div>
-                    ${split < rows.length ? `<div>${tableHtml(rows.slice(split))}</div>` : ''}
+                <div class="hd" title="Klicken zum Ein-/Ausklappen">
+                    <span class="t">Fahrzeug-Abgleich</span>${chips}
+                    <span class="tg">${collapsed ? '▸' : '▾'}</span>
                 </div>
-                <div class="sum">Summe: <span class="miss">${totalMissing} fehlen</span> · ${sum('driving')} Anfahrt · ${sum('atSite')} vor Ort · ${sum('sel')} gewählt · <span class="${restTotal ? 'miss' : 'ok'}">Rest ${restTotal}</span></div>`
-                : `<div class="ok">Nichts fehlt mehr.</div>`}
-                ${warn ? `<div class="warn">${esc(warn)}</div>` : ''}
+                <div class="bd">
+                    ${rows.length && !required.length ? '<div class="okmsg">✓ Nichts fehlt mehr.</div>' : ''}
+                    ${rows.length ? `
+                    <div class="cols">
+                        <div>${tableHtml(rows.slice(0, split))}</div>
+                        ${split < rows.length ? `<div>${tableHtml(rows.slice(split))}</div>` : ''}
+                    </div>` : '<div class="okmsg">✓ Nichts fehlt mehr.</div>'}
+                    ${extraOpen.length ? `<div class="foot">Ohne passende Anforderung: ${esc(groupNames(extraOpen, false))}</div>` : ''}
+                    ${warn ? `<div class="warn">${esc(warn)}</div>` : ''}
+                </div>
             `;
             if (HIDE_ORIGINAL) source.style.display = 'none';
         } catch (e) {
-            console.error('[LSS-Abgleich] Fehler beim Aufbau', e);
+            ctx.error('Fehler beim Aufbau', e);
         } finally {
             rendering = false;
             if (again) { again = false; schedule(); }
