@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.11.2
+// @version      2.3.12.3
 // @author       christiand1975 (Grisu)
 // @homepageURL  https://github.com/christiand1975/scripts
-// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen)
+// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen)
 // @match        https://www.leitstellenspiel.de/*
 // @run-at       document-idle
 // @updateURL    https://raw.githubusercontent.com/christiand1975/scripts/main/lss-toolbox.user.js
@@ -28,6 +28,8 @@
  *  - Ausbildungs-Mausschoner: Jan (jxn_30), v2026.06.04+1326
  *  - Zentrale Einstellungen: Neuschrieb, Idee und Vorlage [LSS] Central Settings (jxn_30)
  *  - MissionShare: Herkunft wird geklärt
+ *  - Fahrzeuge umbenennen: Idee und Platzhalter nach dem Umbenennen-Modul des
+ *    LSS-Manager V3/V4 (LSS-Manager-Team, github.com/LSS-Manager), Umsetzung eigenständig
  *  - @require API-Speicher: https://greasyfork.org/scripts/516844
  *  - Fahrzeugtypen und Gebäudedaten: LSSM-API (api.lss-manager.de)
  *
@@ -54,6 +56,12 @@
  *      Modul 11 Ausbildungs-Mausschoner (v2026.06.04+1326)
  *      Modul 12 Zentrale Einstellungen (Neuschrieb auf Basis von [LSS] Central Settings)
  *  - Modul 4 MissionShare: Lizenz und Autor noch zu klären.
+ *  - Modul 13 Fahrzeuge umbenennen: Funktionsidee und Platzhalter-Namen ({old}, {vehicleType},
+ *      {tagging} …) stammen aus dem Umbenennen-Modul des LSS-Manager V3/V4. Der LSS-Manager steht
+ *      unter CC BY-NC-SA 4.0 (Namensnennung, nicht kommerziell, Weitergabe unter gleichen Bedingungen).
+ *      Übernommen sind nur Idee und Platzhalter-Namen, damit vorhandene Vorlagen weiter funktionieren;
+ *      der Code ist eigenständig geschrieben. Sollte doch Code aus dem LSS-Manager übernommen werden,
+ *      gilt für diese Teile CC BY-NC-SA 4.0.
  *  - Eigene Module (1, 2, 3, 5, 7, 8): siehe oben, Lizenz noch offen.
  *  - @require API-Speicher (greasyfork.org/scripts/516844): Lizenz siehe dort.
  *
@@ -119,7 +127,7 @@
     // ======================================================================
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
-    const VERSION = '2.3.11.2';      // muss zur @version im Header passen
+    const VERSION = '2.3.12.3';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -544,13 +552,19 @@
                 background:rgba(0,0,0,.5); display:none; align-items:center; justify-content:center; }
             #lsstb-overlay.open { display:flex; }
             #lsstb-panel { background:#222; color:#eee; border:1px solid #555; border-radius:6px;
-                padding:12px 16px; width:360px; max-width:92vw; max-height:80vh; overflow:auto;
+                padding:12px 16px; width:780px; max-width:94vw; max-height:90vh; overflow:auto;
                 font:13px sans-serif; }
-            #lsstb-panel .lsstb-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; }
-            #lsstb-panel h4 { margin:0; font-size:14px; color:#eee; }
+            #lsstb-panel .lsstb-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:4px 14px; }
+            @media (max-width: 640px) { #lsstb-panel .lsstb-grid { grid-template-columns:1fr; } }
+            #lsstb-panel .lsstb-head { position:relative; display:flex; align-items:center; justify-content:center; margin-bottom:8px; min-height:24px; }
+            #lsstb-panel h4 { margin:0; font-size:14px; color:#eee; text-align:center; }
+            #lsstb-panel .lsstb-head .lsstb-x { position:absolute; right:0; top:50%; transform:translateY(-50%); }
             #lsstb-panel .lsstb-x { background:none; border:none; color:#aaa; font-size:20px; line-height:1; cursor:pointer; padding:0 4px; }
             #lsstb-panel .lsstb-x:hover { color:#fff; }
-            #lsstb-panel label { display:block; padding:5px 0; cursor:pointer; font-weight:normal; margin:0; }
+            #lsstb-panel label { display:block; padding:6px 8px; cursor:pointer; font-weight:normal; margin:0;
+                border:1px solid #333; border-radius:4px; background:#262626; }
+            #lsstb-panel label:hover { background:#2e2e2e; border-color:#444; }
+            #lsstb-panel label.on { border-color:#3c6e3c; }
             #lsstb-panel small { color:#999; display:block; margin-left:22px; line-height:1.3; }
             #lsstb-panel .lsstb-foot { margin-top:8px; padding-top:6px; border-top:1px solid #444; color:#888; font-size:11px; }
         `;
@@ -564,7 +578,7 @@
         const head = document.createElement('div');
         head.className = 'lsstb-head';
         const title = document.createElement('h4');
-        title.textContent = 'LSS Toolbox – Module';
+        title.textContent = '– LSS Toolbox –';
         const closeBtn = document.createElement('button');
         closeBtn.type = 'button';
         closeBtn.className = 'lsstb-x';
@@ -573,13 +587,21 @@
         head.append(title, closeBtn);
         panel.append(head);
 
-        modules.forEach(mod => {
+        // Module in zwei Spalten, damit die Liste ohne Scrollen passt
+        const grid = document.createElement('div');
+        grid.className = 'lsstb-grid';
+        panel.append(grid);
+        // alphabetisch nach Anzeigename (nur die Anzeige; Startreihenfolge der Module bleibt unverändert)
+        const byName = [...modules].sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id, 'de', { sensitivity: 'base' }));
+        byName.forEach(mod => {
             const label = document.createElement('label');
             const cb = document.createElement('input');
             cb.type = 'checkbox';
             cb.checked = isEnabled(mod);
+            label.classList.toggle('on', cb.checked);
             cb.addEventListener('change', () => {
                 store.set('enabled.' + mod.id, cb.checked);
+                label.classList.toggle('on', cb.checked);
                 cb.checked ? startModule(mod) : stopModule(mod);
             });
             label.append(cb, ' ', mod.name || mod.id);
@@ -589,7 +611,7 @@
                 s.textContent = info;
                 label.append(s);
             }
-            panel.append(label);
+            grid.append(label);
         });
 
         const foot = document.createElement('div');
@@ -8123,6 +8145,537 @@
             ctx.onCleanup(() => { closeModal(); triggerLi.remove(); });
         },
     });
+    // ======================================================================
+    // MODUL 13: Fahrzeuge umbenennen
+    // Herkunft: Idee und Platzhalter-Namen nach dem Umbenennen-Modul des LSS-Manager V3/V4
+    //   (LSS-Manager-Team, https://github.com/LSS-Manager, Lizenz CC BY-NC-SA 4.0). Danke!
+    //   Der Code hier ist eigenständig geschrieben; übernommen sind nur Idee und Platzhalter-Namen.
+    // Fahrzeuge einer Wache oder Leitstelle nach Vorlage umbenennen, mit Vorschau, Gegenprobe und Rückgängig.
+    // Vorlagen aus dem LSS-Manager V3 ({old}, {vehicleType}, {tagging} …) funktionieren unverändert.
+    // Einstellungen liegen wie im Einzel-Script unter "lssToolbox_rename", vorhandene Vorlagen bleiben also erhalten.
+    // ======================================================================
+    register({
+        id: 'fahrzeuge-umbenennen',
+        name: 'Fahrzeuge umbenennen',
+        description: 'Fahrzeuge einer Wache oder Leitstelle nach Vorlage umbenennen, mit Vorschau und Rückgängig.',
+        where: 'Wachen- und Leitstellenseite',
+        match: loc => /^\/buildings\/\d+\/?$/.test(loc.pathname),
+
+        init(ctx) {
+            // ---------------------------------------------------------------- Konfiguration
+            const STORE_KEY = 'lssToolbox_rename';
+            const MIN_LEN = 2;
+            const MAX_LEN = 150;
+            const DELAY_MS = 250;          // Pause zwischen zwei Fahrzeugen
+            const MAX_ERRORS_IN_ROW = 3;   // danach bricht das Speichern ab
+            const DISPATCH_TYPE = 7;       // Gebäudetyp Leitstelle
+
+            // Typnamen nach Typ-ID (Index = ID). Neue Typen ohne Eintrag kommen aus der LSSM-Typliste.
+            const TYPES = (
+                'LF 20|LF 10|DLK 23|ELW 1|RW|GW-A|LF 8/6|LF 20/16|LF 10/6|LF 16-TS|' +
+                'GW-Öl|GW-L2-Wasser|GW-Messtechnik|SW 1000|SW 2000|SW 2000-Tr|SW-Kats|TLF 2000|TLF 3000|TLF 8/8|' +
+                'TLF 8/18|TLF 16/24-Tr|TLF 16/25|TLF 16/45|TLF 20/40|TLF 20/40-SL|TLF 16|GW-Gefahrgut|RTW|NEF|' +
+                'HLF 20|RTH|FuStW|GW-Höhenrettung|ELW 2|leBefKw|MTW|TSF-W|KTW|GKW|' +
+                'MTW-TZ|MzGW (FGr N)|LKW K 9|BRmG R|Anh DLE|MLW 5|WLF|AB-Rüst|AB-Atemschutz|AB-Öl|' +
+                'GruKw|FüKW (Polizei)|GefKw|Dekon-P|AB-Dekon-P|KdoW-LNA|KdoW-OrgL|FwK|KTW Typ B|ELW 1 (SEG)|' +
+                'GW-San|Polizeihubschrauber|AB-Schlauch|GW-Taucher|GW-Wasserrettung|LKW 7 Lkr 19 tm|Anh MzB|Anh SchlB|Anh MzAB|Tauchkraftwagen|' +
+                'MZB|AB-MZB|WaWe 10|GRTW|NAW|FLF|Rettungstreppe|AB-Gefahrgut|AB-Einsatzleitung|SEK - ZF|' +
+                'SEK - MTF|MEK - ZF|MEK - MTF|GW-Werkfeuerwehr|ULF mit Löscharm|TM 50|Turbolöscher|TLF 4000|KLF|MLF|' +
+                'HLF 10|Rettungshundefahrzeug|Anh Hund|MTW-O|DHuFüKW|Polizeimotorrad|Außenlastbehälter (allgemein)|ITW|Zivilstreifenwagen||' +
+                'MLW 4|Anh SwPu|Anh 7|FuStW (DGL)|GW-L1|GW-L2|MTF-L|LF-L|AB-L|MzGW SB|' +
+                'NEA50|NEA50|NEA200|NEA200|GW-Lüfter|Anh Lüfter|AB-Lüfter|AB-Tank|Kleintankwagen|AB-Lösch|' +
+                'Tankwagen|GTLF|LKW 7 Lbw (FGr E)|LKW 7 Lbw (FGr WP)|MTW-OV|MTW-Tr UL|MTF Drohne|GW-UAS|ELW Drohne|ELW 2 Drohne|' +
+                'GW-Bt|Bt-Kombi|FKH|Bt LKW|Pferdetransporter klein|Pferdetransporter groß|Anh Pferdetransport|Zugfahrzeug Pferdetransport|GW-Verpflegung|GW-Küche|' +
+                'MTW-Verpflegung|FKH|AB-Küche|Anh Schlauch|FüKW (THW)|FüKomKW|Anh FüLa|FmKW|MTW-FGr K|GW-Bergrettung (NEF)|' +
+                'GW-Bergrettung|ELW Bergrettung|ATV|Hundestaffel (Bergrettung)|Schneefahrzeug|Anh Höhenrettung (Bergrettung)|Polizeihubschrauber mit verbauter Winde|RTH Winde|GW-Höhenrettung (Bergrettung)|Seenotrettungskreuzer|' +
+                'Seenotrettungsboot|Hubschrauber (Seenotrettung)|RW-Schiene|HLF Schiene|AB-Schiene|LauKw|PTLF 4000|SLF|Anh Sonderlöschmittel|AB-Sonderlöschmittel|' +
+                'AB-Wasser/Schaum|GW-TeSi|LKW Technik (Notstrom)|MTW-TeSi|Anh TeSi|Anh NEA 50|LKW 7 Lbw (FGr Log-V)|MTW-FGr Log-V|Anh 12 Lbw (FGr Log-V)|AB-NEA50|' +
+                'AB-NEA200|MzGW (FGr BrB)|Mobilkran|Anh Plattform (FGr BrB)|FuStW (AP)|GW-Tierrettung|Anh Tierrettung|TLF 3000 W|TLF 5000 W|GTLF 10000 W|' +
+                'GW-Waldbrand|Anh Waldbrand|AB-Waldbrand|ITH'
+            ).split('|');
+
+            const PLACEHOLDERS = {
+                kuerzel: 'Eigenes Kürzel für den Fahrzeugtyp',
+                typ: 'Fahrzeugtyp',
+                nr: 'Zähler je Typ und Wache',
+                nr2: 'Zähler zweistellig (01, 02 …)',
+                nrroem: 'Zähler in römischen Zahlen',
+                wache: 'Name der Wache',
+                wachenalias: 'Eigener Alias der Wache',
+                leitstelle: 'Name der Leitstelle',
+                leitstellenalias: 'Eigener Alias der Leitstelle',
+                alt: 'Bisheriger Name',
+                id: 'Fahrzeug-ID',
+            };
+
+            // Vorlagen aus dem LSS-Manager V3 funktionieren damit unverändert.
+            const SYNONYMS = {
+                old: 'alt',
+                vehicleType: 'typ',
+                tagging: 'kuerzel',
+                stationName: 'wache',
+                stationAlias: 'wachenalias',
+                dispatch: 'leitstelle',
+                dispatchAlias: 'leitstellenalias',
+                number: 'nr',
+                numberRoman: 'nrroem',
+            };
+
+            // ---------------------------------------------------------------- Speicher
+            const loadStore = () => {
+                let saved = {};
+                try { saved = JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch { saved = {}; }
+                const s = Object.assign({ template: '{kuerzel} {nr}', start: 1, singleWithout: false, types: {}, buildings: {}, undo: null }, saved);
+                if (!s.types || typeof s.types !== 'object') s.types = {};
+                if (!s.buildings || typeof s.buildings !== 'object') s.buildings = {};
+                if (!Array.isArray(s.undo) || !s.undo.length) s.undo = null;
+                return s;
+            };
+            const store = loadStore();
+            const persist = () => {
+                try { localStorage.setItem(STORE_KEY, JSON.stringify(store)); return true; } catch { return false; }
+            };
+
+            // ---------------------------------------------------------------- Namenslogik
+            const lssmNames = new Map();   // Typ-ID -> Name aus der LSSM-Typliste (Rückfall für neue Typen)
+            const typeName = v => TYPES[v.vehicle_type] || lssmNames.get(String(v.vehicle_type)) ||
+                v.vehicle_type_caption || `Typ ${v.vehicle_type}`;
+            const clean = s => String(s).replace(/\s+/g, ' ').trim();
+
+            function toRoman(n) {
+                const map = [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'],
+                    [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']];
+                let out = '';
+                for (const [value, sign] of map) while (n >= value) { out += sign; n -= value; }
+                return out;
+            }
+
+            function unknownPlaceholders(template) {
+                return [...template.matchAll(/{([^{}]*)}/g)]
+                    .map(m => m[1])
+                    .filter(key => !Object.hasOwn(PLACEHOLDERS, key) && !Object.hasOwn(SYNONYMS, key));
+            }
+
+            /** Liefert für jedes Fahrzeug { id, vehicle, old, name, error }. Ändert nichts. */
+            function buildNames(vehicles, buildings, cfg) {
+                const groups = new Map();
+                for (const v of [...vehicles].sort((a, b) => a.id - b.id)) {
+                    const key = `${v.building_id}/${v.vehicle_type}`;
+                    if (!groups.has(key)) groups.set(key, []);
+                    groups.get(key).push(v.id);
+                }
+                const start = Math.max(0, parseInt(cfg.start, 10) || 0);
+
+                return vehicles.map(v => {
+                    const group = groups.get(`${v.building_id}/${v.vehicle_type}`);
+                    const nr = cfg.singleWithout && group.length === 1 ? null : start + group.indexOf(v.id);
+                    const station = buildings.get(v.building_id);
+                    const dispatch = buildings.get(station?.leitstelle_building_id);
+                    const values = {
+                        id: v.id,
+                        alt: v.caption,
+                        typ: typeName(v),
+                        kuerzel: cfg.types[v.vehicle_type] || typeName(v),
+                        wache: station?.caption ?? '',
+                        wachenalias: cfg.buildings[station?.id] || station?.caption || '',
+                        leitstelle: dispatch?.caption ?? '',
+                        leitstellenalias: cfg.buildings[dispatch?.id] || dispatch?.caption || '',
+                        nr: nr ?? '',
+                        nr2: nr === null ? '' : String(nr).padStart(2, '0'),
+                        nrroem: nr === null ? '' : toRoman(nr),
+                    };
+                    const name = clean(
+                        cfg.template.replace(/{([^{}]*)}/g, (match, key) => values[SYNONYMS[key] ?? key] ?? match)
+                    );
+                    const error =
+                        name.length > MAX_LEN ? `zu lang (${name.length}/${MAX_LEN})` : name.length < MIN_LEN ? 'zu kurz' : '';
+                    return { id: v.id, vehicle: v, old: v.caption, name, error };
+                });
+            }
+
+            // ---------------------------------------------------------------- Zugriff aufs Spiel
+            const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+            async function request(url, init = {}) {
+                const res = await ctx.http.request(url, { cache: 'no-store', ...init });
+                if (res.redirected && /\/users\/sign_in/.test(res.url)) throw new Error('nicht eingeloggt');
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                return res;
+            }
+
+            async function loadData(buildingId) {
+                ctx.api.lssmVehicles()
+                    .then(d => Object.entries(d || {}).forEach(([id, t]) => { if (t && t.caption) lssmNames.set(id, t.caption); }))
+                    .catch(() => { /* nur Rückfall, nicht nötig */ });
+                const list = await ctx.api.buildings({ force: true });
+                const buildings = new Map(list.map(b => [b.id, b]));
+                const building = buildings.get(buildingId);
+                if (!building) throw new Error('Das ist keines deiner Gebäude.');
+                return { building, buildings, vehicles: await loadVehicles(building, buildings) };
+            }
+
+            async function loadVehicles(building, buildings) {
+                const read = async url => {
+                    const d = await (await request(url)).json();
+                    if (!Array.isArray(d)) throw new Error('Unerwartetes Format bei ' + url);
+                    return d;
+                };
+                if (building.building_type !== DISPATCH_TYPE) return read(`/api/buildings/${building.id}/vehicles`);
+                const all = await read('/api/vehicles');
+                return all.filter(v => buildings.get(v.building_id)?.leitstelle_building_id === building.id);
+            }
+
+            /** Holt das Formular des Spiels, trägt den Namen ein und schickt es unverändert ab. */
+            async function saveName(vehicleId, name) {
+                const html = await (await request(`/vehicles/${vehicleId}/editName`)).text();
+                const doc = new DOMParser().parseFromString(html, 'text/html');
+                const input = doc.querySelector(`[name="vehicle[caption]"], #vehicle_new_name_${vehicleId}`);
+                const form = input?.closest('form');
+                if (!form) throw new Error('Formular nicht gefunden');
+                input.value = name;
+
+                const headers = {
+                    'X-Requested-With': 'XMLHttpRequest',
+                    Accept: 'text/javascript, text/html, */*;q=0.5',
+                };
+                const token = document.querySelector('meta[name="csrf-token"]')?.content;
+                if (token) headers['X-CSRF-Token'] = token;
+                await request(form.getAttribute('action') || `/vehicles/${vehicleId}`, {
+                    method: 'POST',
+                    headers,
+                    body: new URLSearchParams(new FormData(form)),
+                });
+            }
+
+            // ---------------------------------------------------------------- Oberfläche
+            function h(tag, props = {}, ...children) {
+                const el = Object.assign(document.createElement(tag), props);
+                el.append(...children);
+                return el;
+            }
+
+            ctx.addStyle(`
+.ltr{--bg:#fff;--fg:#222;--mut:#666;--line:#d5d5d5;--soft:#f4f4f4;--bad:#b3261e;
+ width:min(960px,96vw);max-height:92vh;padding:0;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);font-size:14px}
+body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;--bad:#ff8a80}
+.ltr[open]{display:flex;flex-direction:column}
+.ltr::backdrop{background:rgba(0,0,0,.5)}
+.ltr header,.ltr footer{display:flex;gap:8px;align-items:center;padding:10px 14px;flex-wrap:wrap}
+.ltr header{border-bottom:1px solid var(--line)}.ltr footer{border-top:1px solid var(--line)}
+.ltr header strong,.ltr .ltr-status{flex:1;min-width:0}
+.ltr main{padding:12px 14px;overflow:auto;flex:1;min-height:0}
+.ltr input[type=text],.ltr input[type=number],.ltr select{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:4px;padding:5px 8px;font:inherit}
+.ltr .ltr-tpl{width:100%;font-family:monospace}
+.ltr .ltr-row{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;margin:8px 0}
+.ltr label{font-weight:normal;margin:0;display:inline-flex;gap:6px;align-items:center}
+.ltr input[type=checkbox]{margin:0}.ltr input[type=number]{width:70px}
+.ltr .ltr-chip{background:var(--soft);color:var(--fg);border:1px solid var(--line);border-radius:4px;padding:2px 7px;font-family:monospace;font-size:12px;cursor:pointer}
+.ltr details{margin:8px 0}.ltr summary{cursor:pointer;display:list-item}
+.ltr .ltr-alias{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:6px 16px;padding:8px 0}
+.ltr .ltr-alias label{display:grid;grid-template-columns:1fr 130px}
+.ltr .ltr-alias input{width:100%}
+.ltr table{width:100%;border-collapse:collapse}
+.ltr th,.ltr td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.ltr td:first-child,.ltr th:first-child{width:28px}.ltr td:last-child{width:130px}
+.ltr .ltr-mut{color:var(--mut)}.ltr .ltr-bad{color:var(--bad)}`);
+
+            let dialog = null;
+            let abortRun = null;   // bricht ein laufendes Speichern ab (beim Ausschalten des Moduls)
+
+            async function open(buildingId) {
+                if (dialog) return;
+
+                const title = h('strong', { textContent: 'Fahrzeuge umbenennen' });
+                const closeBtn = h('button', { type: 'button', className: 'btn btn-default btn-sm', textContent: 'Schließen' });
+                const main = h('main', {}, 'Lade Fahrzeuge …');
+                const dlg = h('dialog', { className: 'ltr' }, h('header', {}, title, closeBtn), main);
+                dialog = dlg;
+                let busy = false;
+                closeBtn.onclick = () => !busy && dlg.close();
+                dlg.addEventListener('cancel', e => busy && e.preventDefault());
+                dlg.addEventListener('close', () => {
+                    dlg.remove();
+                    if (dialog === dlg) dialog = null;
+                });
+                // Tastenkürzel des Spiels (und anderer Module) sollen beim Tippen nicht auslösen
+                for (const type of ['keydown', 'keyup', 'keypress']) dlg.addEventListener(type, e => e.stopPropagation());
+                document.body.append(dlg);
+                dlg.showModal();
+
+                let data;
+                try {
+                    data = await loadData(buildingId);
+                } catch (err) {
+                    main.replaceChildren(h('p', { className: 'ltr-bad', textContent: `Laden fehlgeschlagen: ${err.message}` }));
+                    return;
+                }
+                if (dialog !== dlg) return;
+                title.textContent = `Fahrzeuge umbenennen: ${data.building.caption}`;
+                if (!data.vehicles.length) return main.replaceChildren('Hier gibt es keine Fahrzeuge.');
+
+                // --- Eingaben
+                const excluded = new Set();
+                const results = new Map(); // id -> Text nach dem Speichern
+                let rows = [];
+
+                const tpl = h('input', { type: 'text', className: 'ltr-tpl', value: store.template });
+                tpl.setAttribute('aria-label', 'Namensvorlage');
+                const chips = Object.entries(PLACEHOLDERS).map(([key, info]) =>
+                    h('button', {
+                        type: 'button',
+                        className: 'ltr-chip',
+                        textContent: `{${key}}`,
+                        title: info,
+                        onclick() {
+                            tpl.setRangeText(`{${key}}`, tpl.selectionStart, tpl.selectionEnd, 'end');
+                            tpl.focus();
+                            changed();
+                        },
+                    })
+                );
+                const start = h('input', { type: 'number', min: 0, value: store.start });
+                const single = h('input', { type: 'checkbox', checked: store.singleWithout });
+                const present = new Map(data.vehicles.map(v => [v.vehicle_type, typeName(v)]));
+                const typesSorted = [...present].sort((a, b) => a[1].localeCompare(b[1], 'de'));
+                const filter = h('select', {}, new Option('Alle Typen', ''), ...typesSorted.map(([id, n]) => new Option(n, id)));
+
+                const aliasInput = (label, target, id) =>
+                    h('label', {}, label, h('input', {
+                        type: 'text',
+                        value: target[id] ?? '',
+                        placeholder: label,
+                        oninput() {
+                            if (this.value.trim()) target[id] = this.value.trim();
+                            else delete target[id];
+                            changed();
+                        },
+                    }));
+                const usedBuildings = new Map();
+                for (const v of data.vehicles) {
+                    const station = data.buildings.get(v.building_id);
+                    const dispatch = data.buildings.get(station?.leitstelle_building_id);
+                    for (const b of [dispatch, station]) if (b) usedBuildings.set(b.id, b);
+                }
+
+                const preview = h('div');
+                const status = h('span', { className: 'ltr-status' });
+                status.setAttribute('role', 'status');
+                const undoBtn = h('button', { type: 'button', className: 'btn btn-default btn-sm' });
+                const stopBtn = h('button', { type: 'button', className: 'btn btn-danger btn-sm', textContent: 'Stopp', hidden: true });
+                const saveBtn = h('button', { type: 'button', className: 'btn btn-success btn-sm' });
+
+                const controls = h('fieldset', { style: 'border:0;padding:0;margin:0;min-width:0' },
+                    tpl,
+                    h('div', { className: 'ltr-row', style: 'gap:6px' }, ...chips),
+                    h('div', { className: 'ltr-row' },
+                        h('label', {}, 'Zähler ab', start),
+                        h('label', {}, single, 'Einzelne Fahrzeuge ohne Nummer'),
+                        h('label', {}, 'Nur', filter)
+                    ),
+                    h('details', {}, h('summary', { textContent: 'Kürzel für Fahrzeugtypen' }),
+                        h('div', { className: 'ltr-alias' }, ...typesSorted.map(([id, n]) => aliasInput(n, store.types, id)))),
+                    h('details', {}, h('summary', { textContent: 'Aliase für Wachen und Leitstelle' }),
+                        h('div', { className: 'ltr-alias' }, ...[...usedBuildings.values()].map(b => aliasInput(b.caption, store.buildings, b.id)))),
+                    preview
+                );
+                main.replaceChildren(controls);
+                dlg.append(h('footer', {}, status, undoBtn, stopBtn, saveBtn));
+
+                // --- Vorschau
+                const selected = () => rows.filter(r => !r.error && !excluded.has(r.id));
+
+                function updateButtons() {
+                    const n = selected().length;
+                    saveBtn.textContent = n === 1 ? '1 Fahrzeug umbenennen' : `${n} Fahrzeuge umbenennen`;
+                    saveBtn.disabled = busy || !n;
+                    undoBtn.hidden = !store.undo?.length;
+                    undoBtn.textContent = `Letzte Umbenennung rückgängig (${store.undo?.length ?? 0})`;
+                    undoBtn.disabled = closeBtn.disabled = controls.disabled = busy;
+                    stopBtn.hidden = !busy;
+                }
+
+                function render() {
+                    const unknown = unknownPlaceholders(store.template);
+                    const all = unknown.length || !store.template
+                        ? []
+                        : buildNames(data.vehicles, data.buildings, store).filter(
+                            r => !filter.value || r.vehicle.vehicle_type === Number(filter.value)
+                        );
+                    rows = all.filter(r => r.name !== r.old);
+                    if (unknown.length) {
+                        preview.replaceChildren(h('p', {
+                            className: 'ltr-bad',
+                            textContent: `Unbekannter Platzhalter: ${unknown.map(k => `{${k}}`).join(', ')}`,
+                        }));
+                    } else {
+                        const selectable = rows.filter(r => !r.error);
+                        const toggleAll = h('input', {
+                            type: 'checkbox',
+                            checked: selectable.some(r => !excluded.has(r.id)),
+                            disabled: !selectable.length,
+                            onchange() {
+                                for (const r of selectable) this.checked ? excluded.delete(r.id) : excluded.add(r.id);
+                                render();
+                            },
+                        });
+                        toggleAll.setAttribute('aria-label', 'Alle auswählen');
+                        const body = rows.map(r => {
+                            const box = h('input', {
+                                type: 'checkbox',
+                                checked: !r.error && !excluded.has(r.id),
+                                disabled: !!r.error,
+                                onchange() {
+                                    this.checked ? excluded.delete(r.id) : excluded.add(r.id);
+                                    updateButtons();
+                                },
+                            });
+                            box.setAttribute('aria-label', `${r.old} umbenennen`);
+                            r.cell = h('td', { textContent: r.error || results.get(r.id) || '', className: r.error || results.has(r.id) ? 'ltr-bad' : '' });
+                            return h('tr', {}, h('td', {}, box), h('td', { textContent: r.old }), h('td', { textContent: r.name }), r.cell);
+                        });
+                        const same = all.length - rows.length;
+                        preview.replaceChildren(
+                            h('p', { className: 'ltr-mut', textContent: `${rows.length} Änderungen, ${same} Fahrzeuge heißen schon richtig.` }),
+                            ...(rows.length
+                                ? [h('table', {},
+                                    h('thead', {}, h('tr', {}, h('th', {}, toggleAll), h('th', { textContent: 'Alt' }), h('th', { textContent: 'Neu' }), h('th'))),
+                                    h('tbody', {}, ...body))]
+                                : [])
+                        );
+                    }
+                    updateButtons();
+                }
+
+                let timer;
+                function changed() {
+                    store.template = tpl.value.trim();
+                    store.start = Math.max(0, parseInt(start.value, 10) || 0);
+                    store.singleWithout = single.checked;
+                    // Bis die Vorschau stimmt, darf nicht gespeichert werden.
+                    saveBtn.disabled = true;
+                    clearTimeout(timer);
+                    timer = setTimeout(() => {
+                        persist();
+                        results.clear();
+                        render();
+                    }, 200);
+                }
+                tpl.oninput = start.oninput = single.onchange = filter.onchange = changed;
+
+                // --- Speichern
+                async function run(jobs, isUndo) {
+                    if (busy || !jobs.length) return;
+                    let stop = false;
+                    let errorsInRow = 0;
+                    const sent = [];
+                    busy = true;
+                    results.clear();
+                    stopBtn.disabled = false;
+                    stopBtn.onclick = () => {
+                        stop = true;
+                        stopBtn.disabled = true;
+                    };
+                    abortRun = () => { stop = true; };
+                    updateButtons();
+                    const warnUnload = e => e.preventDefault();
+                    window.addEventListener('beforeunload', warnUnload);
+
+                    const previousUndo = store.undo ?? [];
+                    try {
+                        for (const [i, job] of jobs.entries()) {
+                            if (stop) break;
+                            status.textContent = `${i + 1} von ${jobs.length}: ${job.name}`;
+                            // Vor dem Absenden merken, damit Rückgängig auch nach einem Absturz geht
+                            if (!isUndo) {
+                                store.undo = [...sent, job].map(j => ({ id: j.id, name: j.old }));
+                                persist();
+                            }
+                            try {
+                                await saveName(job.id, job.name);
+                                sent.push(job);
+                                errorsInRow = 0;
+                                if (job.cell) job.cell.textContent = '✓';
+                            } catch (err) {
+                                results.set(job.id, err.message);
+                                if (job.cell) Object.assign(job.cell, { textContent: err.message, className: 'ltr-bad' });
+                                if (++errorsInRow >= MAX_ERRORS_IN_ROW) break;
+                            }
+                            await sleep(DELAY_MS);
+                        }
+
+                        // Gegenprobe: Was steht jetzt wirklich im Spiel?
+                        let confirmed = null;
+                        const sentIds = new Set(sent.map(j => j.id));
+                        status.textContent = 'Prüfe Ergebnis …';
+                        try {
+                            data.vehicles = await loadVehicles(data.building, data.buildings);
+                            const now = new Map(data.vehicles.map(v => [v.id, v.caption]));
+                            confirmed = 0;
+                            for (const job of sent) {
+                                // Rückgängig kann Fahrzeuge anderer Wachen betreffen
+                                if (!now.has(job.id) || clean(now.get(job.id)) === clean(job.name)) confirmed++;
+                                else results.set(job.id, 'nicht übernommen');
+                            }
+                        } catch {
+                            for (const v of data.vehicles) if (sentIds.has(v.id)) v.caption = jobs.find(j => j.id === v.id).name;
+                        }
+
+                        if (isUndo) store.undo = previousUndo.filter(u => !sentIds.has(u.id));
+                        else store.undo = sent.length ? sent.map(j => ({ id: j.id, name: j.old })) : previousUndo;
+                        if (!store.undo.length) store.undo = null;
+                        persist();
+
+                        const done = confirmed ?? sent.length;
+                        status.textContent =
+                            `${done} von ${jobs.length} umbenannt` +
+                            (confirmed === null ? ' (Gegenprobe fehlgeschlagen)' : '') +
+                            (stop ? ', gestoppt' : errorsInRow >= MAX_ERRORS_IN_ROW ? ', nach mehreren Fehlern abgebrochen' : '') +
+                            '. Die Seite zeigt die neuen Namen nach dem Neuladen.';
+                    } finally {
+                        window.removeEventListener('beforeunload', warnUnload);
+                        abortRun = null;
+                        busy = false;
+                        if (dialog === dlg) {
+                            const msg = status.textContent;
+                            render();
+                            status.textContent = msg;
+                        }
+                    }
+                }
+
+                saveBtn.onclick = () => run(selected(), false);
+                undoBtn.onclick = () => run((store.undo ?? []).map(u => ({ ...u })), true);
+                render();
+                tpl.focus();
+            }
+
+            // ---------------------------------------------------------------- Einbindung
+            const buildingId = Number(location.pathname.match(/^\/buildings\/(\d+)\/?$/)?.[1]);
+            function ensureButton() {
+                if (document.getElementById('ltr-open')) return;
+                const anchor = document.querySelector('h1') || document.querySelector('#vehicle_table');
+                if (!buildingId || !anchor || !document.querySelector('#vehicle_table, #tab_vehicle')) return;
+                const btn = h('button', {
+                    id: 'ltr-open',
+                    type: 'button',
+                    className: 'btn btn-default btn-xs',
+                    textContent: 'Fahrzeuge umbenennen',
+                    onclick: () => open(buildingId),
+                });
+                btn.style.marginLeft = '6px';
+                anchor.tagName === 'H1' ? anchor.after(btn) : anchor.before(btn);
+            }
+            ensureButton();
+            ctx.interval(ensureButton, 2000);   // Fahrzeug-Tab kann nachgeladen werden
+
+            ctx.onCleanup(() => {
+                if (abortRun) abortRun();
+                document.getElementById('ltr-open')?.remove();
+                if (dialog) { try { dialog.close(); } catch { /* schon zu */ } dialog?.remove(); dialog = null; }
+            });
+        },
+    });
+
     // ======================================================================
     // NEUES MODUL HINZUFÜGEN – Vorlage (einfach kopieren und ausfüllen):
     //
