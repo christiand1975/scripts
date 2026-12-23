@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.13.1
+// @version      2.3.13.2
 // @author       christiand1975 (Grisu)
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht)
@@ -135,7 +135,7 @@
     // ======================================================================
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
-    const VERSION = '2.3.13.1';      // muss zur @version im Header passen
+    const VERSION = '2.3.13.2';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -1178,6 +1178,10 @@
 
     // Alle Fahrzeuge (unterwegs, vor Ort, angehakt). Hat ein eigener Anhänger ein fest zugeordnetes Zugfahrzeug,
     // das die Seite nicht selbst listet oder anhakt (das Spiel schickt es automatisch mit), wird es ergänzt.
+    // Haken der Spielseite; Häkchen der Toolbox selbst (Startseite, eigene Fenster) zählen nicht mit
+    const pageTicks = () => [...document.querySelectorAll('input[type="checkbox"]:checked')]
+        .filter(cb => !cb.closest('#lsstb-overlay, #lsstb-panel, #' + BOX_ID + ', [id^="lsstb-"], .ltr')).length;
+
     function collectVehicles() {
         const byId = domSent();
         selectedVehicles().forEach(v => { if (!byId.has(v.id)) byId.set(v.id, v); });
@@ -1348,7 +1352,7 @@
             // Zwei Spalten nebeneinander (bei wenigen Zeilen oder schmalem Fenster eine)
             const split = rows.length >= 4 ? Math.ceil(rows.length / 2) : rows.length;
             const unnamed = vehicles.filter(v => v.name === '?' && v.state !== 'atSite').length;
-            const ticked = document.querySelectorAll('input[type="checkbox"]:checked').length;
+            const ticked = pageTicks();
             const warn = unnamed
                 ? `⚠ ${unnamed} Fahrzeuge ohne erkannten Typ (Typliste von api.lss-manager.de oder /api/vehicles noch nicht geladen)`
                 : (ticked && !vehicles.some(v => v.state === 'sel') ? `⚠ ${ticked} Haken gesetzt, aber keine Fahrzeug-Checkbox erkannt` : '');
@@ -1408,7 +1412,7 @@
     function signature() {
         const src = document.getElementById(SOURCE_ID);
         return [
-            document.querySelectorAll('input[type="checkbox"]:checked').length,
+            pageTicks(),
             src ? src.textContent + (src.style.display || '') + src.className : '',
             document.querySelectorAll('a[href^="/vehicles/"]').length,
         ].join('|');
