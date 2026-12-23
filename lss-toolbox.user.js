@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.13.3
+// @version      2.3.14.0
 // @author       christiand1975 (Grisu)
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht)
@@ -135,7 +135,7 @@
     // ======================================================================
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
-    const VERSION = '2.3.13.3';      // muss zur @version im Header passen
+    const VERSION = '2.3.14.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -4356,19 +4356,21 @@
     // MODUL 7: Kauf -> Zuweisungs-Tab
     // Herkunft: eigenes Modul (christiand1975), mit KI-Unterstützung erstellt (Claude, ChatGPT, Gemini).
     // Der Kauf läuft unverändert über die normalen Kauf-Knöpfe des Spiels.
-    //   - Kaufseite: Klickst du bei einem Fahrzeug mit Ausbildungsbedarf auf Kaufen, öffnet sich ein neuer Tab.
-    //     Der Tab wartet auf das neue Fahrzeug und springt dann in dessen Zuweisungsmenü (/vehicles/ID/zuweisung).
+    //   - Kaufseite: Klickst du bei einem Fahrzeug mit Ausbildungsbedarf auf Kaufen, öffnet sich EIN Tab (Warteschlange).
+    //     Weitere Käufe kommen in dieselbe Warteschlange, ohne neuen Tab. Der Tab springt nacheinander in die
+    //     Zuweisungsmenüs (/vehicles/ID/zuweisung); oben steht "Fahrzeug x von n" mit Zurück/Weiter (auch Pfeiltasten).
+    //     Alter Modus "ein Tab pro Fahrzeug" ist auf der Kaufseite wählbar.
     //   - Zuweisungsseite: zeigt nur Personal mit der passenden Ausbildung (Knopf "Alle anzeigen" hebt den Filter auf).
     // Einfügen direkt VOR dem Block "NEUES MODUL HINZUFÜGEN" (alte Version des Moduls "kaufcheck" ersetzen).
     // ======================================================================
     register({
         id: 'kaufcheck',
         name: 'Kauf → Zuweisungs-Tab',
-        description: 'Öffnet nach dem Kauf eines Fahrzeugs mit Ausbildungsbedarf dessen Zuweisungsmenü in einem neuen Tab und zeigt dort nur passendes Personal.',
+        description: 'Nach dem Kauf von Fahrzeugen mit Ausbildungsbedarf: ein Tab mit Warteschlange, der nacheinander die Zuweisungsmenüs öffnet und nur passendes Personal zeigt.',
         where: 'Kaufseite und /vehicles/…/zuweisung',
         match: loc => /^\/buildings\/\d+\/vehicles\/new/.test(loc.pathname)
             || /^\/vehicles\/\d+\/zuweisung/.test(loc.pathname)
-            || (/^\/buildings\/\d+\/?$/.test(loc.pathname) && loc.hash.indexOf('#lsskc-wait=') === 0),
+            || (/^\/buildings\/\d+\/?$/.test(loc.pathname) && (loc.hash.indexOf('#lsskc-wait=') === 0 || loc.hash.indexOf('#lsskc-queue') === 0)),
 
         init(ctx) {
             const path = location.pathname;
@@ -4426,6 +4428,30 @@
             `;
             const mountTarget = () => document.querySelector('.container') || document.body;
 
+            // ── Warteschlange (geteilt zwischen Kauf-Tab und Zuweisungs-Tab über den Speicher) ──
+            // q.items: Käufe in Reihenfolge (nur der Kauf-Tab hängt an)  [{ bid, t, after, req, ts }]
+            // q.state: Fortschritt (nur der Zuweisungs-Tab schreibt)     { vids: {Index: Fahrzeug-ID}, skip: {Index: true}, pos, hb }
+            const Q = {
+                items: () => { const a = ctx.get('q.items', []); return Array.isArray(a) ? a : []; },
+                state: () => Object.assign({ vids: {}, skip: {}, pos: 0, hb: 0 }, ctx.get('q.state', {})),
+                saveState: st => ctx.set('q.state', st),
+                alive: () => Date.now() - (Q.state().hb || 0) < 8000,          // Zuweisungs-Tab meldet sich alle 2 s
+                beat: () => { const st = Q.state(); st.hb = Date.now(); Q.saveState(st); },
+                clear: () => { ctx.set('q.items', []); ctx.set('q.state', { vids: {}, skip: {}, pos: 0, hb: 0 }); },
+            };
+            const queueUrl = (bid) => '/buildings/' + bid + '#lsskc-queue';
+            const assignUrl = (vid, pos) => '/vehicles/' + vid + '/zuweisung#lsskc-q=' + pos;
+            // Zu einer Position springen: Fahrzeug bekannt -> direkt ins Zuweisungsmenü, sonst Wartetab (sucht es)
+            function gotoPos(pos) {
+                const items = Q.items();
+                if (pos < 0 || pos >= items.length) return false;
+                const st = Q.state();
+                st.pos = pos; st.hb = Date.now(); Q.saveState(st);
+                const vid = st.vids[pos];
+                location.replace(vid ? assignUrl(vid, pos) : queueUrl(items[pos].bid));
+                return true;
+            }
+
 
             // ══ Kaufseite: beim Kauf einen Wartetab öffnen ═══════════════════════
             function initBuyPage() {
@@ -4458,8 +4484,10 @@
                 box.id = 'lss-kaufcheck';
                 box.className = 'lsskc-bar';
                 box.innerHTML = `
-                    <b>🎓 Zuweisungs-Tab nach dem Kauf</b> <small>v0.4</small>
-                    <label style="margin-left:12px"><input type="checkbox" id="lss-kc-open"> beim Kauf eines Fahrzeugs mit Ausbildungsbedarf neuen Tab öffnen</label>
+                    <b>🎓 Zuweisungs-Tab nach dem Kauf</b> <small>v0.5</small>
+                    <label style="margin-left:12px"><input type="checkbox" id="lss-kc-open"> beim Kauf eines Fahrzeugs mit Ausbildungsbedarf Zuweisung öffnen</label>
+                    <label>als <select id="lss-kc-mode" style="color:#222">
+                        <option value="queue">ein Tab mit Warteschlange</option><option value="tabs">ein Tab pro Fahrzeug</option></select></label>
                     <div class="lsskc-info" id="lss-kc-info">Lade …</div>`;
                 const anchor = document.getElementById('lss-ausbildungscheck');
                 if (anchor) anchor.insertAdjacentElement('afterend', box);
@@ -4467,12 +4495,17 @@
                 const open = box.querySelector('#lss-kc-open');
                 open.checked = ctx.get('open', true);
                 open.addEventListener('change', e => { ctx.set('open', e.target.checked); if (e.target.checked) refreshMax(); });
+                const modeSel = box.querySelector('#lss-kc-mode');
+                modeSel.value = ctx.get('mode', 'queue');
+                modeSel.addEventListener('change', e => ctx.set('mode', e.target.value));
                 const info = t => { const el = box.querySelector('#lss-kc-info'); if (el) el.textContent = t; };
                 let lastEvent = '';
                 function updateInfo(ev) {
                     if (ev) lastEvent = ev;
                     const links = [...document.querySelectorAll('a[href]')].filter(isBuyLink).length;
-                    info('Typliste: ' + (typesCache ? Object.keys(typesCache).length + ' Typen' : 'nicht geladen') +
+                    const qn = Q.items().length;
+                    info((modeSel.value === 'queue' && qn ? 'Warteschlange: ' + qn + ' Fahrzeuge' + (Q.alive() ? ' (Tab offen)' : ' (Tab geschlossen)') + ' · ' : '') +
+                        'Typliste: ' + (typesCache ? Object.keys(typesCache).length + ' Typen' : 'nicht geladen') +
                         ' · Fahrzeuge der Wache: ' + (maxId === null ? 'nicht geladen' : idCount + ' (höchste ID ' + maxId + ')') +
                         ' · Kauf-Links erkannt: ' + links + (lastEvent ? ' · ' + lastEvent : ''));
                 }
@@ -4494,13 +4527,100 @@
                     if (!reqs.length) return;
                     if (maxId === null) { updateInfo('Fahrzeugliste noch nicht geladen – kein Tab geöffnet'); return; }
                     const payload = { t: tid, after: maxId, req: reqs, ts: Date.now() };
+                    const what = 'Typ ' + tid + ': ' + reqs.map(r => r.need + '× ' + r.name).join(', ');
+                    if (modeSel.value === 'queue') {
+                        // Warteschlange: nur beim ersten Kauf einen Tab öffnen, danach nur anhängen
+                        const items = Q.items();
+                        const last = items.length ? items[items.length - 1].ts : 0;
+                        const alive = Q.alive();
+                        // Tab zu und letzte Käufe älter als 30 min (oder alles erledigt): neue Warteschlange beginnen
+                        const st = Q.state();
+                        const allDone = items.length && st.pos >= items.length - 1 && st.vids[items.length - 1];
+                        if (!alive && (!items.length || Date.now() - last > 30 * 60000 || allDone)) Q.clear();
+                        const list = Q.items();
+                        list.push({ bid: buildingId, ...payload });
+                        ctx.set('q.items', list);
+                        if (alive) { updateInfo('zur Warteschlange hinzugefügt (' + list.length + ') – ' + what); return; }
+                        const s2 = Q.state(); s2.hb = Date.now(); Q.saveState(s2);   // gilt als offen, bis der Tab sich selbst meldet
+                        const w = window.open(queueUrl(buildingId), '_blank');      // synchron im Klick (Popup-Blocker)
+                        if (!w) { const s3 = Q.state(); s3.hb = 0; Q.saveState(s3); }
+                        updateInfo(w ? 'Warteschlangen-Tab geöffnet (' + list.length + ') – ' + what
+                                     : 'Popup blockiert – bitte Popups für leitstellenspiel.de erlauben');
+                        return;
+                    }
                     const url = '/buildings/' + buildingId + '#lsskc-wait=' + encodeURIComponent(JSON.stringify(payload));
                     const w = window.open(url, '_blank');       // synchron im Klick, damit der Popup-Blocker nicht eingreift
-                    updateInfo(w ? 'Tab geöffnet (Typ ' + tid + ': ' + reqs.map(r => r.need + '× ' + r.name).join(', ') + ')'
+                    updateInfo(w ? 'Tab geöffnet (' + what + ')'
                                  : 'Popup blockiert – bitte Popups für leitstellenspiel.de erlauben');
                 }, true);
 
                 ctx.onCleanup(() => box.remove());
+            }
+
+            // ══ Warteschlange: Fahrzeug der aktuellen Position suchen und ins Zuweisungsmenü springen ══
+            function initQueueWaitPage() {
+                const ov = document.createElement('div');
+                ov.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#1a1a2e;color:#e8eaf6;' +
+                    'padding:14px 18px;font:15px sans-serif;border-bottom:3px solid #3d3d7a;text-align:center';
+                document.body.appendChild(ov);
+                ctx.onCleanup(() => ov.remove());
+                const say = t => { ov.textContent = t; };
+                Q.beat();
+                ctx.interval(() => Q.beat(), 2000);
+
+                let pos = Q.state().pos || 0;
+                let t0 = Date.now(), busy = false, done = false, timer = null, delay = 1500;
+                const claims = () => {
+                    const c = ctx.get('claimed', {});
+                    Object.keys(c).forEach(k => { if (Date.now() - c[k] > 3600e3) delete c[k]; });
+                    return c;
+                };
+                async function poll() {
+                    if (busy || done || !alive) return;
+                    busy = true;
+                    try {
+                        const items = Q.items();
+                        if (!items.length) { done = true; say('Warteschlange ist leer. Du kannst diesen Tab schließen.'); return; }
+                        if (pos >= items.length) { say('✔ Alle ' + items.length + ' Fahrzeuge bearbeitet. Warte auf weitere Käufe … (Tab kann geschlossen werden)'); return; }
+                        const it = items[pos];
+                        const st = Q.state();
+                        if (st.vids[pos]) { done = true; location.replace(assignUrl(st.vids[pos], pos)); return; }
+                        say('⏳ Fahrzeug ' + (pos + 1) + ' von ' + items.length + ': warte auf das neue Fahrzeug … (benötigt: ' +
+                            it.req.map(r => r.need + '× ' + r.name).join(', ') + ')');
+                        if (Date.now() - t0 > 180000) {
+                            // nicht gefunden (Kauf abgebrochen?): überspringen und mit dem nächsten weitermachen
+                            const s2 = Q.state(); s2.skip[pos] = true; s2.pos = pos + 1; Q.saveState(s2);
+                            pos++; t0 = Date.now(); delay = 1500;
+                            return;
+                        }
+                        const list = await loadVehicles(it.bid, 1000);
+                        const c = claims();
+                        const taken = new Set(Object.values(Q.state().vids).map(String));
+                        const fresh = list.filter(v => Number(v.id) > Number(it.after) && !c[String(v.id)] && !taken.has(String(v.id))
+                            && (typeOf(v) === undefined || String(typeOf(v)) === String(it.t)))
+                            .sort((a, b) => Number(a.id) - Number(b.id));
+                        if (!fresh.length) return;
+                        const v = fresh[0];
+                        const again = claims();
+                        if (again[String(v.id)]) return;
+                        again[String(v.id)] = Date.now();
+                        ctx.set('claimed', again);
+                        const s3 = Q.state(); s3.vids[pos] = v.id; s3.pos = pos; Q.saveState(s3);
+                        done = true;
+                        say('✔ Fahrzeug ' + (pos + 1) + ' von ' + items.length + ' gefunden – öffne die Zuweisung …');
+                        location.replace(assignUrl(v.id, pos));
+                    } catch (e) { say('Fehler beim Warten: ' + e.message + ' (neuer Versuch …)'); }
+                    finally { busy = false; }
+                }
+                const loop = () => {
+                    if (!alive || done) return;
+                    poll().finally(() => {
+                        delay = Math.min(Math.round(delay * 1.3), 6000);
+                        if (alive && !done) timer = setTimeout(loop, delay);
+                    });
+                };
+                timer = setTimeout(loop, 300);
+                ctx.onCleanup(() => clearTimeout(timer));
             }
 
             // ══ Wartetab: wartet auf das neue Fahrzeug und springt ins Zuweisungsmenü ══
@@ -4583,6 +4703,14 @@
                 const log = t => { logEl.style.display = 'block'; logEl.textContent += t + '\n'; logEl.scrollTop = logEl.scrollHeight; };
 
                 let reqs = hashJson('#lsskc=');
+                // Warteschlangen-Modus: Position aus "#lsskc-q=N", Anforderung aus der Warteschlange
+                const qm = location.hash.match(/^#lsskc-q=(\d+)/);
+                const qPos = qm ? Number(qm[1]) : null;
+                if (qPos !== null) {
+                    const it = Q.items()[qPos];
+                    if (it && Array.isArray(it.req)) reqs = it.req;
+                    initQueueBar(qPos);
+                }
                 if (!Array.isArray(reqs)) {
                     // Seite direkt geöffnet (ohne Wartetab): Anforderung über Fahrzeugtyp ermitteln
                     try {
@@ -4677,8 +4805,80 @@
                 });
             }
 
+            // Leiste "Fahrzeug x von n" mit Zurück / Weiter / Beenden; Pfeiltasten blättern in der Warteschlange
+            function initQueueBar(pos) {
+                ctx.addStyle(`
+                    #lss-kq-bar { position:sticky; top:0; z-index:1001; display:flex; align-items:center; gap:8px; flex-wrap:wrap;
+                        background:#1f3b1f; color:#e8f5e9; border:1px solid #2e6b2e; border-radius:10px; padding:8px 14px; margin:0 0 8px;
+                        font:14px 'Segoe UI',sans-serif; }
+                    #lss-kq-bar b { font-size:15px; }
+                    #lss-kq-bar .kq-sp { flex:1; }
+                    #lss-kq-bar .kq-hint { font-size:11px; opacity:.75; }
+                `);
+                const bar = document.createElement('div');
+                bar.id = 'lss-kq-bar';
+                bar.innerHTML = `<b id="lss-kq-pos"></b><span id="lss-kq-msg" class="kq-hint"></span><span class="kq-sp"></span>
+                    <button type="button" class="btn btn-sm btn-default" id="lss-kq-prev">◀ Zurück</button>
+                    <button type="button" class="btn btn-sm btn-success" id="lss-kq-next">Weiter ▶</button>
+                    <button type="button" class="btn btn-sm btn-default" id="lss-kq-end" title="Warteschlange leeren">Beenden</button>
+                    <span class="kq-hint">Pfeiltasten ← → blättern</span>`;
+                (document.querySelector('#iframe-inside-container') || mountTarget()).prepend(bar);
+                ctx.onCleanup(() => bar.remove());
+                const $ = id => bar.querySelector('#' + id);
+                let ended = false;
+                function update() {
+                    if (ended) return;
+                    const n = Q.items().length;
+                    const st = Q.state();
+                    const skipped = Object.keys(st.skip || {}).length;
+                    $('lss-kq-pos').textContent = 'Fahrzeug ' + (pos + 1) + ' von ' + n;
+                    $('lss-kq-prev').disabled = pos <= 0;
+                    const last = pos >= n - 1;
+                    $('lss-kq-next').textContent = last ? 'Fertig ✓' : 'Weiter ▶';
+                    $('lss-kq-msg').textContent = skipped ? '(' + skipped + ' nicht gefunden, übersprungen)' : '';
+                }
+                function next() {
+                    if (ended) return;
+                    const n = Q.items().length;
+                    if (pos < n - 1) { gotoPos(pos + 1); return; }
+                    // letztes Fahrzeug: fertig – neue Käufe würden später "Weiter" wieder freigeben
+                    const st = Q.state(); st.pos = n; Q.saveState(st);
+                    $('lss-kq-pos').textContent = '✔ Fertig – alle ' + n + ' Fahrzeuge bearbeitet';
+                    $('lss-kq-msg').textContent = 'Du kannst diesen Tab schließen. Neue Käufe erscheinen hier, solange er offen ist.';
+                    $('lss-kq-next').disabled = true;
+                    const wait = setInterval(() => {
+                        if (!alive) { clearInterval(wait); return; }
+                        if (Q.items().length > n) { clearInterval(wait); gotoPos(n); }
+                    }, 2000);
+                }
+                function prev() { if (!ended && pos > 0) gotoPos(pos - 1); }
+                $('lss-kq-next').addEventListener('click', next);
+                $('lss-kq-prev').addEventListener('click', prev);
+                $('lss-kq-end').addEventListener('click', () => {
+                    Q.clear();
+                    ended = true;
+                    $('lss-kq-pos').textContent = 'Warteschlange beendet';
+                    $('lss-kq-msg').textContent = 'Du kannst diesen Tab schließen.';
+                    ['lss-kq-prev', 'lss-kq-next', 'lss-kq-end'].forEach(id => { $(id).disabled = true; });
+                });
+                // Vor dem Personalzuweiser abfangen (der blättert sonst durch alle Fahrzeuge der Wache)
+                ctx.on(window, 'keydown', e => {
+                    if (ended || e.ctrlKey || e.altKey || e.metaKey) return;
+                    const t = e.target;
+                    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+                    if (e.code !== 'ArrowRight' && e.code !== 'ArrowLeft') return;
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    if (e.code === 'ArrowRight') next(); else prev();
+                }, true);
+                update();
+                ctx.interval(() => { if (!ended) { Q.beat(); update(); } }, 2000);
+                Q.beat();
+            }
+
             if (/^\/buildings\/\d+\/vehicles\/new/.test(path)) initBuyPage();
             else if (/^\/vehicles\/\d+\/zuweisung/.test(path)) initAssignPage();
+            else if (location.hash.indexOf('#lsskc-queue') === 0) initQueueWaitPage();
             else initWaitPage();
         },
     });
