@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.13.2
+// @version      2.3.13.3
 // @author       christiand1975 (Grisu)
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht)
@@ -135,7 +135,7 @@
     // ======================================================================
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
-    const VERSION = '2.3.13.2';      // muss zur @version im Header passen
+    const VERSION = '2.3.13.3';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -1170,6 +1170,26 @@
     }
 
     // Steht im Spieltext schon etwas? (vor dem ersten Eintreffen ist er leer oder ausgeblendet)
+    // Eigener Betreuungs-Kasten des Spiels: "340 Betroffene und 0 Einsatzkräfte müssen versorgt werden …
+    // Benötigte Betreuungs- und Verpflegungsausstattung: 2". Dort steht die fertig berechnete Zahl.
+    function readCareBox() {
+        const rx = /Benötigte\s+Betreuungs-\s*und\s+Verpflegungsausstattung\s*:?\s*(\d+)/i;
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+            acceptNode: n => /Verpflegungsausstattung/i.test(n.nodeValue) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP,
+        });
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+            const el = n.parentElement;
+            if (!el || el.closest('#' + BOX_ID + ', [id^="lsstb-"], #' + SOURCE_ID)) continue;
+            const block = el.closest('.alert, div, p, li, td') || el;
+            const text = block.textContent.replace(/\s+/g, ' ');
+            const m = text.match(rx);
+            if (!m) continue;
+            const aff = text.match(/(\d[\d.]*)\s+Betroffene\s+und\s+(\d[\d.]*)\s+Einsatzkr/i);
+            return { need: Number(m[1]), note: aff ? `laut Spiel: ${aff[1]} Betroffene, ${aff[2]} Einsatzkräfte` : 'laut Spiel' };
+        }
+        return null;
+    }
+
     function gameTextShown(source) {
         if (!source || !source.textContent.trim()) return false;
         if (source.classList.contains('hidden')) return false;
@@ -1283,6 +1303,8 @@
             if (!required.length && !anyAtSite) {
                 help = helpRequired();
                 mode = help ? 'help' : (help === null ? 'nohelp' : 'loading');
+                // Einsatzhilfe nicht ladbar, aber der Betreuungs-Kasten ist da: wenigstens den anzeigen
+                if (mode === 'nohelp' && readCareBox()) { help = { rows: [], chances: [] }; mode = 'help'; }
             }
             const unknownOwn = vehicles.filter(v => !v.typeId && v.state !== 'atSite').map(v => v.id);
             loadOwnTypes(unknownOwn).then(ok => { if (ok) schedule(); });
@@ -1294,7 +1316,14 @@
             let rows;
             if (mode === 'help') {
                 required = help.rows;
-                rows = help.rows.map(r => ({ name: r.name, missing: r.missing, note: r.note, driving: 0, atSite: 0, sel: 0 }));
+                rows = help.rows.map(r => ({ name: r.name, missing: r.missing, note: r.note ? 'mind. 1 · ' + r.note : '', driving: 0, atSite: 0, sel: 0 }));
+                // Betreuung: Zahl aus dem Betreuungs-Kasten des Spiels statt "1 pro 250 …"
+                const care = readCareBox();
+                if (care) {
+                    const r = rows.find(x => rowKind(x.name) === 'care');
+                    if (r) { r.missing = care.need; r.note = care.note; }
+                    else rows.push({ name: 'Betreuungs- und Verpflegungsausstattung', missing: care.need, note: care.note, driving: 0, atSite: 0, sel: 0 });
+                }
             } else {
                 required.forEach(r => { if (!seen.includes(r.name)) seen.push(r.name); });
                 try { sessionStorage.setItem(KEY, JSON.stringify(seen)); } catch (e) { /* ignorieren */ }
@@ -1328,7 +1357,7 @@
                 const unit = isHorse(r) ? '<span class="unit" title="Zählt Pferde nach Transportkapazität: klein 2, groß 4, Anhänger 2, Zugfahrzeug 0">Pferde</span>' : '';
                 const sub = !r.list.length ? ''
                     : `<div class="sub" title="${esc(groupNames(r.list, true))}">${esc(groupNames(r.list, false, isHorse(r)))}</div>`;
-                const note = r.note ? `<div class="sub">mind. 1 · ${esc(r.note)}</div>` : '';
+                const note = r.note ? `<div class="sub">${esc(r.note)}</div>` : '';
                 const lone = r.list.filter(e => e.v.noTractor).length;
                 const wrn = lone ? `<div class="sub wrn">⚠ ${lone} Anhänger ohne erkanntes Zugfahrzeug</div>` : '';
                 return `<tr class="${rest || r.missing ? '' : 'done'}">
