@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.12.3
+// @version      2.3.13.0
 // @author       christiand1975 (Grisu)
 // @homepageURL  https://github.com/christiand1975/scripts
-// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen)
+// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht)
 // @match        https://www.leitstellenspiel.de/*
 // @run-at       document-idle
 // @updateURL    https://raw.githubusercontent.com/christiand1975/scripts/main/lss-toolbox.user.js
@@ -30,6 +30,8 @@
  *  - MissionShare: Herkunft wird geklärt
  *  - Fahrzeuge umbenennen: Idee und Platzhalter nach dem Umbenennen-Modul des
  *    LSS-Manager V3/V4 (LSS-Manager-Team, github.com/LSS-Manager), Umsetzung eigenständig
+ *  - Statuszähler und Statusübersicht: Idee nach Statuszähler und Dashboard des
+ *    LSS-Manager V4 (LSS-Manager-Team, github.com/LSS-Manager), Umsetzung eigenständig
  *  - @require API-Speicher: https://greasyfork.org/scripts/516844
  *  - Fahrzeugtypen und Gebäudedaten: LSSM-API (api.lss-manager.de)
  *
@@ -62,6 +64,10 @@
  *      Übernommen sind nur Idee und Platzhalter-Namen, damit vorhandene Vorlagen weiter funktionieren;
  *      der Code ist eigenständig geschrieben. Sollte doch Code aus dem LSS-Manager übernommen werden,
  *      gilt für diese Teile CC BY-NC-SA 4.0.
+ *  - Modul 14 Statuszähler, Modul 15 Statusübersicht: Idee nach "Statuszähler" und der Statusübersicht
+ *      im "Dashboard" des LSS-Manager V4 (CC BY-NC-SA 4.0). Übernommen sind nur Idee und Aufbau
+ *      (Status-Kästchen über dem Funk, Tabelle Fahrzeugtyp × Status mit Fahrzeuglisten); der Code
+ *      ist eigenständig geschrieben, LSSM-Code ist nicht enthalten.
  *  - Eigene Module (1, 2, 3, 5, 7, 8): siehe oben, Lizenz noch offen.
  *  - @require API-Speicher (greasyfork.org/scripts/516844): Lizenz siehe dort.
  *
@@ -127,7 +133,7 @@
     // ======================================================================
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
-    const VERSION = '2.3.12.3';      // muss zur @version im Header passen
+    const VERSION = '2.3.13.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -8673,6 +8679,579 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
                 document.getElementById('ltr-open')?.remove();
                 if (dialog) { try { dialog.close(); } catch { /* schon zu */ } dialog?.remove(); dialog = null; }
             });
+        },
+    });
+
+    // ======================================================================
+    // GEMEINSAM: Fahrzeugbestand mit Live-Status (für Statuszähler und Statusübersicht)
+    // Lädt /api/vehicles einmal und hält den Status danach über die Funkmeldungen des Spiels
+    // (window.radioMessage) aktuell. Alle 10 min wird zur Sicherheit neu geladen.
+    // ======================================================================
+    const STATUSES = [1, 2, 3, 4, 5, 6, 7, 9];
+    const STATUS_TEXT = {
+        1: 'Einsatzbereit über Funk', 2: 'Einsatzbereit auf Wache', 3: 'Alarmiert / auf Anfahrt',
+        4: 'Am Einsatzort', 5: 'Sprechwunsch', 6: 'Nicht einsatzbereit', 7: 'Patient aufgenommen',
+        9: 'Warten auf Transport / Zielort',
+    };
+    const Fleet = (() => {
+        const vehicles = new Map();      // id -> { id, caption, vehicle_type, vehicle_type_caption, fms_real, fms_show, building_id, target_type, target_id }
+        const subs = new Set();
+        let loadedAt = 0, loading = null, hookWrapper = null, hookActive = false, hookOrig = null;
+        let notifyTimer = null, reloadTimer = null, refreshTimer = null;
+
+        const pick = v => ({
+            id: v.id, caption: v.caption, vehicle_type: v.vehicle_type, vehicle_type_caption: v.vehicle_type_caption || '',
+            fms_real: Number(v.fms_real), fms_show: Number(v.fms_show ?? v.fms_real),
+            building_id: v.building_id, target_type: v.target_type || null, target_id: v.target_id || null,
+        });
+        function notify() {
+            if (notifyTimer) return;
+            notifyTimer = setTimeout(() => { notifyTimer = null; subs.forEach(cb => { try { cb(); } catch (e) { console.error('[LSS-Toolbox] Fleet', e); } }); }, 250);
+        }
+        function load(force) {
+            if (loading) return loading;
+            if (!force && loadedAt && Date.now() - loadedAt < 60000) return Promise.resolve(vehicles);
+            loading = http.json('/api/vehicles').then(list => {
+                if (!Array.isArray(list)) throw new Error('Unerwartetes Format bei /api/vehicles');
+                vehicles.clear();
+                list.forEach(v => vehicles.set(v.id, pick(v)));
+                loadedAt = Date.now();
+                notify();
+                return vehicles;
+            }).finally(() => { loading = null; });
+            return loading;
+        }
+        // Funkmeldung eines eigenen Fahrzeugs: Status und Ziel übernehmen; unbekanntes Fahrzeug -> bald neu laden
+        function onRadio(m) {
+            if (!m || m.type !== 'vehicle_fms' || (window.user_id && m.user_id !== window.user_id)) return;
+            const v = vehicles.get(m.id);
+            if (!v) {
+                if (!reloadTimer) reloadTimer = setTimeout(() => { reloadTimer = null; load(true).catch(() => {}); }, 30000);
+                return;
+            }
+            v.fms_real = Number(m.fms_real);
+            v.fms_show = Number(m.fms ?? m.fms_real);
+            if (m.caption) v.caption = m.caption;
+            v.target_type = m.target_building_id ? 'building' : (m.mission_id ? 'mission' : null);
+            v.target_id = m.target_building_id || m.mission_id || null;
+            notify();
+        }
+        function hook() {
+            hookActive = true;
+            if (hookWrapper && window.radioMessage === hookWrapper) return;
+            if (typeof window.radioMessage !== 'function') return;   // noch nicht da -> nächster Versuch
+            hookOrig = window.radioMessage;
+            const orig = hookOrig;
+            hookWrapper = function (m) {
+                if (hookActive) { try { onRadio(m); } catch (e) { console.error('[LSS-Toolbox] Funk', e); } }
+                return orig.apply(this, arguments);
+            };
+            window.radioMessage = hookWrapper;
+        }
+        function unhook() {
+            hookActive = false;   // Wrapper bleibt ggf. in der Kette (andere Scripte), tut dann aber nichts
+            if (hookWrapper && window.radioMessage === hookWrapper) { window.radioMessage = hookOrig; hookWrapper = null; }
+        }
+        return {
+            vehicles, load,
+            // Anmelden: lädt bei Bedarf, hängt sich an den Funk; Rückgabe = Abmelden
+            subscribe(cb) {
+                subs.add(cb);
+                if (subs.size === 1) {
+                    hook();
+                    refreshTimer = setInterval(() => { hook(); if (!document.hidden && Date.now() - loadedAt > 10 * 60000) load(true).catch(() => {}); }, 30000);
+                }
+                load().catch(e => console.warn('[LSS-Toolbox] Fahrzeuge nicht ladbar:', e));
+                return () => {
+                    subs.delete(cb);
+                    if (!subs.size) { unhook(); clearInterval(refreshTimer); refreshTimer = null; }
+                };
+            },
+            // Status lokal setzen (nach erfolgreichem Umschalten), bis die Funkmeldung kommt
+            setLocal(id, fms) { const v = vehicles.get(id); if (v) { v.fms_real = fms; v.fms_show = fms; notify(); } },
+            counts() {
+                const c = Object.fromEntries(STATUSES.map(s => [s, 0]));
+                vehicles.forEach(v => { if (c[v.fms_show] !== undefined) c[v.fms_show]++; });
+                return c;
+            },
+            get loaded() { return loadedAt > 0; },
+        };
+    })();
+    // Statusübersicht für einen Status öffnen (vom Statuszähler aus); 0 = Übersicht
+    const openStatusOverview = status => window.dispatchEvent(new CustomEvent('lsstb:status-overview', { detail: { status } }));
+
+    // ======================================================================
+    // MODUL 14: Statuszähler
+    // Herkunft: Idee nach dem "Statuszähler" des LSS-Manager V3/V4 (LSS-Manager-Team,
+    //   https://github.com/LSS-Manager, Lizenz CC BY-NC-SA 4.0). Danke! Der Code hier ist eigenständig geschrieben.
+    // ======================================================================
+    register({
+        id: 'status-zaehler',
+        name: 'Statuszähler',
+        description: 'Zeigt über dem Funk, wie viele Fahrzeuge in welchem Status sind. Klick auf einen Status öffnet die Fahrzeugliste.',
+        where: 'Hauptseite (Funk)',
+        match: loc => IS_TOP && (loc.pathname === '/' || loc.pathname === ''),
+
+        init(ctx) {
+            const ID = 'lsstb-statuscounter';
+            const cfg = () => Object.assign({ hideZero: false, percent: false, blinkOnlyGt0: true }, ctx.get('cfg', {}));
+
+            ctx.addStyle(`
+                #${ID} { display:flex; flex-wrap:wrap; align-items:center; gap:3px; width:100%; margin-top:.4em; }
+                #${ID} .building_list_fms { cursor:pointer; margin:0; }
+                #${ID} .building_list_fms.lsstb-noblink { background-image:none; animation:none; }
+                #${ID} .lsstb-sc-gear { margin-left:auto; cursor:pointer; opacity:.6; font-size:13px; padding:0 4px; user-select:none; }
+                #${ID} .lsstb-sc-gear:hover { opacity:1; }
+                #${ID} .lsstb-sc-pct { font-weight:normal; opacity:.85; margin-left:3px; }
+                #${ID}-menu { position:absolute; z-index:10050; background:#222; color:#eee; border:1px solid #555; border-radius:4px;
+                    padding:6px 10px; font-size:12px; box-shadow:0 2px 8px rgba(0,0,0,.4); }
+                #${ID}-menu label { display:block; font-weight:normal; margin:3px 0; cursor:pointer; white-space:nowrap; }
+            `);
+
+            let box = null;
+            function ensureBox() {
+                if (box && document.body.contains(box)) return box;
+                const heading = document.getElementById('radio_panel_heading');
+                if (!heading) return null;
+                box = document.createElement('div');
+                box.id = ID;
+                box.addEventListener('click', e => {
+                    const b = e.target.closest('[data-status]');
+                    if (b) { openStatusOverview(Number(b.dataset.status)); return; }
+                    if (e.target.closest('.lsstb-sc-gear')) toggleMenu(e.target);
+                });
+                heading.append(box);
+                return box;
+            }
+
+            function render() {
+                const el = ensureBox();
+                if (!el) return;
+                const c = cfg();
+                const counts = Fleet.counts();
+                const total = Fleet.vehicles.size || 1;
+                el.textContent = '';
+                if (!Fleet.loaded) {
+                    el.append(Object.assign(document.createElement('small'), { textContent: 'Statuszähler lädt …' }));
+                    return;
+                }
+                STATUSES.forEach(s => {
+                    const n = counts[s] || 0;
+                    if (c.hideZero && !n) return;
+                    const b = document.createElement('span');
+                    b.className = `building_list_fms building_list_fms_${s}`;
+                    if (s === 5 && c.blinkOnlyGt0 && !n) b.classList.add('lsstb-noblink');
+                    b.dataset.status = s;
+                    b.title = `Status ${s}: ${STATUS_TEXT[s]} – ${n.toLocaleString('de-DE')} Fahrzeuge (Klick: Liste)`;
+                    b.textContent = n.toLocaleString('de-DE');
+                    if (c.percent) {
+                        const p = document.createElement('span');
+                        p.className = 'lsstb-sc-pct';
+                        p.textContent = `(${(n / total * 100).toLocaleString('de-DE', { maximumFractionDigits: 1 })} %)`;
+                        b.append(p);
+                    }
+                    el.append(b);
+                });
+                const gear = document.createElement('span');
+                gear.className = 'lsstb-sc-gear';
+                gear.title = 'Einstellungen Statuszähler';
+                gear.textContent = '⚙';
+                el.append(gear);
+            }
+
+            function toggleMenu(anchor) {
+                const old = document.getElementById(ID + '-menu');
+                if (old) { old.remove(); return; }
+                const c = cfg();
+                const menu = document.createElement('div');
+                menu.id = ID + '-menu';
+                [['hideZero', 'Status ohne Fahrzeuge ausblenden'], ['percent', 'Prozente anzeigen'], ['blinkOnlyGt0', 'S5 nur blinken, wenn Fahrzeuge in S5']]
+                    .forEach(([k, label]) => {
+                        const l = document.createElement('label');
+                        const cb = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !!c[k] });
+                        cb.addEventListener('change', () => { const n = cfg(); n[k] = cb.checked; ctx.set('cfg', n); render(); });
+                        l.append(cb, ' ', label);
+                        menu.append(l);
+                    });
+                const r = anchor.getBoundingClientRect();
+                menu.style.top = (window.scrollY + r.bottom + 4) + 'px';
+                menu.style.left = Math.max(4, window.scrollX + r.right - 260) + 'px';
+                document.body.append(menu);
+            }
+            ctx.on(document, 'click', e => {
+                const menu = document.getElementById(ID + '-menu');
+                if (menu && !menu.contains(e.target) && !e.target.closest('.lsstb-sc-gear')) menu.remove();
+            });
+
+            const unsub = Fleet.subscribe(render);
+            render();
+            ctx.interval(() => { if (!box || !document.body.contains(box)) render(); }, 3000);   // Funkbereich kann neu aufgebaut werden
+            ctx.onCleanup(() => {
+                unsub();
+                document.getElementById(ID)?.remove();
+                document.getElementById(ID + '-menu')?.remove();
+            });
+        },
+    });
+
+    // ======================================================================
+    // MODUL 15: Statusübersicht (Fahrzeugtyp × Status, mit Fahrzeuglisten)
+    // Herkunft: Idee nach der "Statusübersicht" im Dashboard des LSS-Manager V4 (LSS-Manager-Team,
+    //   https://github.com/LSS-Manager, Lizenz CC BY-NC-SA 4.0). Danke! Der Code hier ist eigenständig geschrieben.
+    // ======================================================================
+    register({
+        id: 'status-uebersicht',
+        name: 'Statusübersicht',
+        description: 'Tabelle Fahrzeugtyp × Status mit Suche und Sortierung; jede Zahl öffnet die Fahrzeugliste (Fahrzeuge anklickbar, S2/S6 umschaltbar).',
+        where: 'Hauptseite (Spielmenü und Statuszähler)',
+        match: loc => IS_TOP && (loc.pathname === '/' || loc.pathname === ''),
+
+        init(ctx) {
+            const OV = 'lsstb-so';
+            const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+            const fmt = n => Number(n).toLocaleString('de-DE');
+            const typeNames = new Map();
+            const buildingNames = new Map();
+            let unsub = null;
+            let overlay = null;
+            // Ansicht: { view: 'table' } oder { view: 'list', type: Typ-ID|null, status: 0|1..9 }
+            let state = { view: 'table', search: '', sort: 'title', dir: 1, listSearch: '', listSort: 'caption', listDir: 1, selected: new Set() };
+            let busy = false;
+
+            ctx.addStyle(`
+                #${OV} { position:fixed; inset:0; z-index:9990; background:rgba(0,0,0,.55); display:flex; align-items:center; justify-content:center; }
+                #${OV}.lsstb-so-low { z-index:900; }
+                #${OV} .so-box { background:#fff; color:#222; width:96vw; height:94vh; border-radius:6px; display:flex; flex-direction:column; overflow:hidden;
+                    font-size:13px; box-shadow:0 4px 24px rgba(0,0,0,.5); }
+                body.dark #${OV} .so-box { background:#2b2b2b; color:#ddd; }
+                #${OV} .so-head { display:flex; align-items:center; gap:10px; padding:10px 14px; border-bottom:1px solid rgba(128,128,128,.35); flex-wrap:wrap; }
+                #${OV} .so-head h3 { margin:0; font-size:16px; flex:1; min-width:180px; }
+                #${OV} .so-head input[type=search] { width:240px; max-width:50vw; padding:4px 8px; border:1px solid rgba(128,128,128,.5); border-radius:4px; background:transparent; color:inherit; }
+                #${OV} .so-x { background:none; border:0; font-size:22px; line-height:1; cursor:pointer; color:inherit; opacity:.7; padding:0 4px; }
+                #${OV} .so-x:hover { opacity:1; }
+                #${OV} .so-body { flex:1; overflow:auto; padding:0 14px 14px; }
+                #${OV} table { width:100%; border-collapse:collapse; }
+                #${OV} th { position:sticky; top:0; z-index:1; background:#f2f2f2; padding:6px 6px; text-align:center; white-space:nowrap; cursor:pointer; user-select:none;
+                    border-bottom:2px solid rgba(128,128,128,.5); }
+                body.dark #${OV} th { background:#333; }
+                #${OV} th.l, #${OV} td.l { text-align:left; }
+                #${OV} th .so-arrow { opacity:.6; font-size:10px; margin-left:3px; }
+                #${OV} td { padding:4px 6px; border-bottom:1px solid rgba(128,128,128,.18); text-align:center; font-variant-numeric:tabular-nums; }
+                #${OV} tbody tr:hover td { background:rgba(128,128,128,.08); }
+                #${OV} tfoot td { position:sticky; bottom:0; background:#f2f2f2; font-weight:bold; border-top:2px solid rgba(128,128,128,.5); }
+                body.dark #${OV} tfoot td { background:#333; }
+                #${OV} .so-n { display:inline-block; min-width:34px; padding:1px 6px; border-radius:3px; cursor:pointer; }
+                #${OV} .so-n:hover { background:rgba(51,122,183,.18); text-decoration:underline; }
+                #${OV} .so-z { opacity:.3; }
+                #${OV} .so-type { cursor:pointer; font-weight:600; }
+                #${OV} .so-type:hover { text-decoration:underline; }
+                #${OV} .so-sub { font-size:11px; opacity:.65; font-weight:normal; margin-left:4px; }
+                #${OV} th .building_list_fms { margin:0; cursor:pointer; }
+                #${OV} .so-dist { display:flex; height:10px; border-radius:5px; overflow:hidden; margin:10px 0 4px; background:rgba(128,128,128,.2); }
+                #${OV} .so-dist i { display:block; height:100%; cursor:pointer; }
+                #${OV} .so-legend { display:flex; flex-wrap:wrap; gap:4px 12px; font-size:12px; opacity:.85; margin-bottom:8px; }
+                #${OV} .so-legend span { cursor:pointer; }
+                #${OV} .so-bar { display:flex; align-items:center; gap:8px; padding:8px 0; flex-wrap:wrap; }
+                #${OV} .so-bar .so-info { opacity:.75; }
+                #${OV} .building_list_fms.so-toggle { cursor:pointer; }
+                #${OV} .building_list_fms.so-fixed { cursor:default; }
+                #${OV} .so-act a { margin-right:3px; }
+                #${OV} .so-muted { opacity:.6; }
+                #${OV} .so-msg { padding:20px; text-align:center; opacity:.8; }
+            `);
+            // Farben wie die Status-Kästchen des Spiels (für den Verteilungsbalken)
+            const COLOR = { 1: '#5a97f3', 2: '#77dc81', 3: '#f3d470', 4: '#f58558', 5: '#ff0000', 6: '#000000', 7: '#ff8600', 9: '#f3d470' };
+
+            async function loadNames() {
+                if (!typeNames.size) {
+                    try {
+                        const d = await ctx.api.lssmVehicles();
+                        Object.entries(d || {}).forEach(([id, t]) => { if (t && t.caption) typeNames.set(Number(id), t.caption); });
+                    } catch (e) { ctx.warn('Typnamen nicht ladbar', e); }
+                }
+                try {
+                    const bl = await ctx.api.buildings();
+                    buildingNames.clear();
+                    (bl || []).forEach(b => buildingNames.set(b.id, b.caption));
+                } catch (e) { ctx.warn('Gebäude nicht ladbar', e); }
+            }
+            const typeName = t => typeNames.get(Number(t)) || `Typ ${t}`;
+
+            // ---------- Fenster ----------
+            function open(initial) {
+                if (!overlay) {
+                    overlay = document.createElement('div');
+                    overlay.id = OV;
+                    overlay.innerHTML = `<div class="so-box">
+                        <div class="so-head"><h3></h3><input type="search" placeholder="Suchen …"><button class="so-x" title="Schließen (Esc)">×</button></div>
+                        <div class="so-body"></div></div>`;
+                    overlay.addEventListener('click', onClick);
+                    overlay.querySelector('input[type=search]').addEventListener('input', e => {
+                        if (state.view === 'table') state.search = e.target.value; else state.listSearch = e.target.value;
+                        render();
+                    });
+                    overlay.addEventListener('change', onChange);
+                    // Tastenkürzel des Spiels beim Tippen nicht auslösen
+                    ['keydown', 'keyup', 'keypress'].forEach(t => overlay.addEventListener(t, e => { if (e.key !== 'Escape') e.stopPropagation(); }));
+                    document.body.append(overlay);
+                    unsub = Fleet.subscribe(() => render());
+                    loadNames().then(render);
+                }
+                if (initial) Object.assign(state, initial);
+                render();
+            }
+            function close() {
+                if (busy) return;
+                if (unsub) { unsub(); unsub = null; }
+                overlay?.remove();
+                overlay = null;
+                state.selected.clear();
+            }
+            function showTable() { Object.assign(state, { view: 'table', listSearch: '' }); state.selected.clear(); render(); }
+            function showList(type, status) { Object.assign(state, { view: 'list', type, status, listSearch: '', listSort: 'caption', listDir: 1 }); state.selected.clear(); render(); }
+
+            // Links im Spiel-Fenster (Lightbox) öffnen; die Übersicht tritt so lange in den Hintergrund
+            function openInGame(href) {
+                if (typeof window.lightboxOpen === 'function') {
+                    overlay.classList.add('lsstb-so-low');
+                    window.lightboxOpen(href);
+                    const t = setInterval(() => {
+                        const lb = document.getElementById('lightbox_box');
+                        const visible = lb && lb.offsetParent !== null && getComputedStyle(lb).display !== 'none';
+                        if (!visible) { clearInterval(t); overlay?.classList.remove('lsstb-so-low'); }
+                    }, 500);
+                } else {
+                    window.open(href, '_blank');
+                }
+            }
+
+            // ---------- Daten ----------
+            function grouped() {
+                const types = new Map();   // typ -> { type, title, sub, fms: {s: [v]}, all: [v] }
+                Fleet.vehicles.forEach(v => {
+                    let g = types.get(v.vehicle_type);
+                    if (!g) {
+                        g = { type: v.vehicle_type, title: typeName(v.vehicle_type), fms: Object.fromEntries(STATUSES.map(s => [s, []])), all: [] };
+                        types.set(v.vehicle_type, g);
+                    }
+                    g.all.push(v);
+                    (g.fms[v.fms_show] || (g.fms[v.fms_show] = [])).push(v);
+                });
+                return [...types.values()];
+            }
+            function listVehicles() {
+                let list = [...Fleet.vehicles.values()];
+                if (state.type != null) list = list.filter(v => v.vehicle_type === state.type);
+                if (state.status) list = list.filter(v => v.fms_show === state.status);
+                return list;
+            }
+            const target = v => {
+                if (!v.target_type || !v.target_id) return { text: '', href: '' };
+                if (v.target_type === 'mission') {
+                    const cap = document.querySelector(`#mission_caption_${v.target_id}`)?.textContent.trim();
+                    return { text: cap || `Einsatz ${v.target_id}`, href: `/missions/${v.target_id}` };
+                }
+                return { text: buildingNames.get(v.target_id) || `Gebäude ${v.target_id}`, href: `/buildings/${v.target_id}` };
+            };
+
+            // ---------- Darstellung ----------
+            const arrow = (key, cur, dir) => key === cur ? `<span class="so-arrow">${dir > 0 ? '▲' : '▼'}</span>` : '';
+            function render() {
+                if (!overlay) return;
+                const body = overlay.querySelector('.so-body');
+                const title = overlay.querySelector('.so-head h3');
+                const search = overlay.querySelector('input[type=search]');
+                const scroll = body.scrollTop;
+                if (!Fleet.loaded) { title.textContent = 'Statusübersicht'; body.innerHTML = '<div class="so-msg">Fahrzeuge werden geladen …</div>'; return; }
+                if (state.view === 'table') {
+                    title.textContent = `Statusübersicht – ${fmt(Fleet.vehicles.size)} Fahrzeuge`;
+                    if (document.activeElement !== search) search.value = state.search;
+                    body.innerHTML = tableHtml();
+                } else {
+                    const what = state.type != null ? typeName(state.type) : 'Alle Fahrzeuge';
+                    const st = state.status ? ` · Status ${state.status} (${STATUS_TEXT[state.status]})` : '';
+                    title.textContent = `${what}${st}`;
+                    if (document.activeElement !== search) search.value = state.listSearch;
+                    body.innerHTML = listHtml();
+                }
+                body.scrollTop = scroll;
+            }
+
+            function tableHtml() {
+                const q = state.search.trim().toLowerCase();
+                let rows = grouped().filter(g => !q || g.title.toLowerCase().includes(q) || String(g.type) === q);
+                const val = g => state.sort === 'title' ? g.title.toLowerCase() : state.sort === 'sum' ? g.all.length : (g.fms[state.sort] || []).length;
+                rows.sort((a, b) => { const x = val(a), y = val(b); return (x < y ? -1 : x > y ? 1 : 0) * state.dir || a.title.localeCompare(b.title, 'de'); });
+                const sums = Object.fromEntries(STATUSES.map(s => [s, rows.reduce((t, g) => t + (g.fms[s] || []).length, 0)]));
+                const total = rows.reduce((t, g) => t + g.all.length, 0);
+                const cell = (n, type, s) => n
+                    ? `<span class="so-n" data-list="${type ?? ''}" data-status="${s}" title="Fahrzeuge anzeigen">${fmt(n)}</span>`
+                    : '<span class="so-z">0</span>';
+                const dist = STATUSES.filter(s => sums[s]).map(s =>
+                    `<i style="width:${(sums[s] / (total || 1) * 100).toFixed(2)}%;background:${COLOR[s]}" data-list="" data-status="${s}" title="Status ${s}: ${fmt(sums[s])} (${(sums[s] / (total || 1) * 100).toLocaleString('de-DE', { maximumFractionDigits: 1 })} %)"></i>`).join('');
+                const legend = STATUSES.filter(s => sums[s]).map(s =>
+                    `<span data-list="" data-status="${s}"><b style="color:${COLOR[s]}">■</b> S${s} ${(sums[s] / (total || 1) * 100).toLocaleString('de-DE', { maximumFractionDigits: 1 })} %</span>`).join('');
+                return `
+                    <div class="so-dist">${dist}</div><div class="so-legend">${legend}</div>
+                    <table>
+                        <thead><tr>
+                            <th class="l" data-sort="title">Fahrzeugtyp${arrow('title', state.sort, state.dir)}</th>
+                            ${STATUSES.map(s => `<th data-sort="${s}" title="Status ${s}: ${STATUS_TEXT[s]}"><span class="building_list_fms building_list_fms_${s}">${s}</span>${arrow(s, state.sort, state.dir)}</th>`).join('')}
+                            <th data-sort="sum">Summe${arrow('sum', state.sort, state.dir)}</th>
+                        </tr></thead>
+                        <tbody>${rows.map(g => `<tr>
+                            <td class="l"><span class="so-type" data-list="${g.type}" data-status="0" title="Alle Fahrzeuge dieses Typs">${esc(g.title)}</span></td>
+                            ${STATUSES.map(s => `<td>${cell((g.fms[s] || []).length, g.type, s)}</td>`).join('')}
+                            <td>${cell(g.all.length, g.type, 0)}</td>
+                        </tr>`).join('') || `<tr><td colspan="${STATUSES.length + 2}" class="so-msg">Kein Fahrzeugtyp passt zur Suche.</td></tr>`}</tbody>
+                        <tfoot><tr>
+                            <td class="l">Summe${q ? ' (gefiltert)' : ''}</td>
+                            ${STATUSES.map(s => `<td>${cell(sums[s], '', s)}</td>`).join('')}
+                            <td>${cell(total, '', 0)}</td>
+                        </tr></tfoot>
+                    </table>`;
+            }
+
+            function listHtml() {
+                const q = state.listSearch.trim().toLowerCase();
+                let list = listVehicles().map(v => ({ v, type: typeName(v.vehicle_type), building: buildingNames.get(v.building_id) || '', tgt: target(v) }));
+                if (q) list = list.filter(r => [r.v.caption, r.type, r.v.vehicle_type_caption, r.building, r.tgt.text, r.v.id].join(' ').toLowerCase().includes(q));
+                const key = { caption: r => (r.v.caption || '').toLowerCase(), type: r => r.type.toLowerCase(), fms: r => r.v.fms_show,
+                    building: r => r.building.toLowerCase(), target: r => r.tgt.text.toLowerCase() }[state.listSort] || (r => r.v.id);
+                list.sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * state.listDir || a.v.id - b.v.id; });
+                // Auswahl auf sichtbare Fahrzeuge begrenzen
+                const visible = new Set(list.map(r => r.v.id));
+                [...state.selected].forEach(id => { if (!visible.has(id)) state.selected.delete(id); });
+                const toggleable = list.filter(r => r.v.fms_real === 2 || r.v.fms_real === 6);
+                const sel = state.selected.size;
+                const selIds = [...state.selected];
+                const sel2 = selIds.filter(id => Fleet.vehicles.get(id)?.fms_real === 2).length;
+                const sel6 = selIds.filter(id => Fleet.vehicles.get(id)?.fms_real === 6).length;
+                const allOn = toggleable.length > 0 && toggleable.every(r => state.selected.has(r.v.id));
+                const th = (k, label) => `<th class="l" data-lsort="${k}">${label}${arrow(k, state.listSort, state.listDir)}</th>`;
+                return `
+                    <div class="so-bar">
+                        <button class="btn btn-default btn-xs" data-act="back">← Zur Übersicht</button>
+                        <span class="so-info">${fmt(list.length)} Fahrzeuge${sel ? ` · ${sel} ausgewählt` : ''}</span>
+                        ${sel ? `<button class="btn btn-default btn-xs" data-act="to6" ${sel2 ? '' : 'disabled'} title="Ausgewählte Fahrzeuge aus Status 2 außer Dienst stellen">${sel2} → Status 6</button>
+                                 <button class="btn btn-default btn-xs" data-act="to2" ${sel6 ? '' : 'disabled'} title="Ausgewählte Fahrzeuge aus Status 6 wieder in Dienst stellen">${sel6} → Status 2</button>
+                                 <button class="btn btn-link btn-xs" data-act="clearsel">Auswahl aufheben</button>` : ''}
+                        <span class="so-info" id="lsstb-so-progress"></span>
+                    </div>
+                    <table>
+                        <thead><tr>
+                            <th title="Alle in Status 2/6 auswählen"><input type="checkbox" data-selall ${allOn ? 'checked' : ''} ${toggleable.length ? '' : 'disabled'}></th>
+                            ${th('caption', 'Fahrzeug')}${th('type', 'Typ')}
+                            <th>Aktionen</th>
+                            <th data-lsort="fms">Status${arrow('fms', state.listSort, state.listDir)}</th>
+                            ${th('building', 'Wache')}${th('target', 'Ziel')}
+                        </tr></thead>
+                        <tbody>${list.map(({ v, type, building, tgt }) => {
+                            const canToggle = v.fms_real === 2 || v.fms_real === 6;
+                            return `<tr>
+                                <td><input type="checkbox" data-sel="${v.id}" ${state.selected.has(v.id) ? 'checked' : ''} ${canToggle ? '' : 'disabled title="Nur Fahrzeuge in Status 2 oder 6"'}></td>
+                                <td class="l"><a href="/vehicles/${v.id}" data-game="1">${esc(v.caption)}</a></td>
+                                <td class="l">${esc(type)}${v.vehicle_type_caption ? `<span class="so-sub">(${esc(v.vehicle_type_caption)})</span>` : ''}</td>
+                                <td class="so-act">
+                                    <a href="/vehicles/${v.id}/edit" data-game="1" class="btn btn-default btn-xs" title="Bearbeiten">✏</a>
+                                    <a href="/vehicles/${v.id}/zuweisung" data-game="1" class="btn btn-default btn-xs" title="Personal zuweisen">👥</a>
+                                </td>
+                                <td><span class="building_list_fms building_list_fms_${v.fms_real} ${canToggle ? 'so-toggle' : 'so-fixed'}" ${canToggle ? `data-toggle="${v.id}" title="Klick: auf Status ${v.fms_real === 2 ? 6 : 2} setzen"` : `title="${esc(STATUS_TEXT[v.fms_show] || '')}"`}>${v.fms_show}</span></td>
+                                <td class="l">${building ? `<a href="/buildings/${v.building_id}" data-game="1">${esc(building)}</a>` : `<span class="so-muted">${v.building_id}</span>`}</td>
+                                <td class="l">${tgt.href ? `<a href="${tgt.href}" data-game="1">${esc(tgt.text)}</a>` : ''}</td>
+                            </tr>`;
+                        }).join('') || '<tr><td colspan="7" class="so-msg">Keine Fahrzeuge.</td></tr>'}</tbody>
+                    </table>`;
+            }
+
+            // ---------- Aktionen ----------
+            async function setFms(ids, to) {
+                if (busy || !ids.length) return;
+                busy = true;
+                const prog = () => overlay?.querySelector('#lsstb-so-progress');
+                let ok = 0, fail = 0;
+                for (const id of ids) {
+                    if (!overlay) break;
+                    const p = prog(); if (p) p.textContent = `Setze Status ${to}: ${ok + fail + 1} / ${ids.length} …`;
+                    try {
+                        const r = await ctx.http.request(`/vehicles/${id}/set_fms/${to}`);
+                        if (!r.ok) throw new Error('HTTP ' + r.status);
+                        Fleet.setLocal(id, to);
+                        ok++;
+                    } catch (e) { fail++; ctx.warn('Status setzen fehlgeschlagen', id, e); }
+                    if (ids.length > 1) await new Promise(r => setTimeout(r, 150));
+                }
+                busy = false;
+                state.selected.clear();
+                render();
+                const p = prog(); if (p) p.textContent = `${ok} auf Status ${to} gesetzt${fail ? `, ${fail} fehlgeschlagen` : ''}.`;
+            }
+
+            function onClick(e) {
+                if (e.target === overlay) { close(); return; }
+                if (e.target.closest('.so-x')) { close(); return; }
+                const a = e.target.closest('a[data-game]');
+                if (a) { e.preventDefault(); openInGame(a.getAttribute('href')); return; }
+                const tog = e.target.closest('[data-toggle]');
+                if (tog) { const v = Fleet.vehicles.get(Number(tog.dataset.toggle)); if (v) setFms([v.id], v.fms_real === 2 ? 6 : 2); return; }
+                const lst = e.target.closest('[data-list]');
+                if (lst) { showList(lst.dataset.list === '' ? null : Number(lst.dataset.list), Number(lst.dataset.status) || 0); return; }
+                const srt = e.target.closest('[data-sort]');
+                if (srt) { const k = /^\d+$/.test(srt.dataset.sort) ? Number(srt.dataset.sort) : srt.dataset.sort;
+                    state.dir = state.sort === k ? -state.dir : (k === 'title' ? 1 : -1); state.sort = k; render(); return; }
+                const ls = e.target.closest('[data-lsort]');
+                if (ls) { const k = ls.dataset.lsort; state.listDir = state.listSort === k ? -state.listDir : 1; state.listSort = k; render(); return; }
+                const act = e.target.closest('[data-act]');
+                if (act) {
+                    const ids = [...state.selected];
+                    if (act.dataset.act === 'back') showTable();
+                    else if (act.dataset.act === 'clearsel') { state.selected.clear(); render(); }
+                    else if (act.dataset.act === 'to6') setFms(ids.filter(id => Fleet.vehicles.get(id)?.fms_real === 2), 6);
+                    else if (act.dataset.act === 'to2') setFms(ids.filter(id => Fleet.vehicles.get(id)?.fms_real === 6), 2);
+                }
+            }
+            function onChange(e) {
+                const t = e.target;
+                if (t.matches('[data-sel]')) { const id = Number(t.dataset.sel); t.checked ? state.selected.add(id) : state.selected.delete(id); render(); }
+                else if (t.matches('[data-selall]')) {
+                    listVehicles().filter(v => v.fms_real === 2 || v.fms_real === 6).forEach(v => { t.checked ? state.selected.add(v.id) : state.selected.delete(v.id); });
+                    // Suche berücksichtigen: render() entfernt nicht sichtbare wieder
+                    render();
+                }
+            }
+            ctx.on(document, 'keydown', e => {
+                if (e.key !== 'Escape' || !overlay || overlay.classList.contains('lsstb-so-low')) return;
+                if (state.view === 'list') showTable(); else close();
+            });
+            ctx.on(window, 'lsstb:status-overview', e => {
+                const s = Number(e.detail?.status) || 0;
+                open(s ? { view: 'list', type: null, status: s, listSearch: '', listSort: 'caption', listDir: 1 } : { view: 'table' });
+            });
+
+            // ---------- Menüeintrag (unter dem Toolbox-Eintrag) ----------
+            function ensureMenu() {
+                if (document.getElementById('lsstb-so-menu')) return;
+                const after = document.getElementById('lsstb-menu-item');
+                if (!after) return;
+                const li = after.cloneNode(false);
+                li.id = 'lsstb-so-menu';
+                const a = document.createElement('a');
+                a.href = '#';
+                a.className = (document.getElementById('lsstb-menu-link')?.className) || '';
+                a.textContent = '📊 Statusübersicht';
+                a.addEventListener('click', e => { e.preventDefault(); open({ view: 'table' }); });
+                li.append(a);
+                after.after(li);
+            }
+            ensureMenu();
+            ctx.interval(ensureMenu, 2000);
+
+            ctx.onCleanup(() => {
+                busy = false;
+                close();
+                document.getElementById('lsstb-so-menu')?.remove();
+            });
+            return { open };
         },
     });
 
