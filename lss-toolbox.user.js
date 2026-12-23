@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.13.0
+// @version      2.3.13.1
 // @author       christiand1975 (Grisu)
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht)
@@ -30,6 +30,8 @@
  *  - MissionShare: Herkunft wird geklärt
  *  - Fahrzeuge umbenennen: Idee und Platzhalter nach dem Umbenennen-Modul des
  *    LSS-Manager V3/V4 (LSS-Manager-Team, github.com/LSS-Manager), Umsetzung eigenständig
+ *  - Fahrzeug-Abgleich: Zuordnung Anforderungstext -> Fahrzeugtypen abgeglichen mit dem
+ *    LSS-Manager V4 (Modul extendedCallWindow, LSS-Manager-Team, CC BY-NC-SA 4.0)
  *  - Statuszähler und Statusübersicht: Idee nach Statuszähler und Dashboard des
  *    LSS-Manager V4 (LSS-Manager-Team, github.com/LSS-Manager), Umsetzung eigenständig
  *  - @require API-Speicher: https://greasyfork.org/scripts/516844
@@ -133,7 +135,7 @@
     // ======================================================================
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
-    const VERSION = '2.3.13.0';      // muss zur @version im Header passen
+    const VERSION = '2.3.13.1';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -735,11 +737,110 @@
         return g ? g.key : null;
     }
 
-    // Typ-ID eines Fahrzeugs (bekannt oder über den Namen), sonst null
+    // Typ-ID eines Fahrzeugs: bekannt (eigene Fahrzeuge, Checkbox) oder über den Typnamen (Verbandsfahrzeuge), sonst null
+    const typeIdByName = new Map();   // gefalteter LSSM-Typname -> Typ-ID (wird beim Laden der Typliste gefüllt)
     function vehType(v) {
         if (v.typeId != null && v.typeId !== '') return Number(v.typeId);
+        const byName = typeIdByName.get(fold(String(v.name || '')));
+        if (byName != null) return byName;
         for (const [rx, id] of TYPE_BY_NAME) if (rx.test(String(v.name || '').trim())) return id;
         return null;
+    }
+
+    // Anforderungstext -> Fahrzeugtyp-IDs, die dafür zählen. Jedes Fahrzeug zählt in JEDER Zeile, deren Liste
+    // seinen Typ enthält (wie im Spiel: ein HLF erfüllt "Löschfahrzeug" und "Rüstwagen" zugleich).
+    // Abgeglichen mit der Zuordnung im LSS-Manager V4 (Modul extendedCallWindow, LSS-Manager-Team, CC BY-NC-SA 4.0),
+    // ergänzt um die Kurzformen der Einsatzhilfe ("GW-A", "GW-Mess" …).
+    const LF = [0, 1, 6, 7, 8, 9, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 30, 37, 87, 88, 89, 90, 107, 119, 121, 163, 166, 167, 187, 188, 189];
+    const REQ_TYPES = [
+        [['Löschfahrzeug (LF)', 'Löschfahrzeuge (LF)', 'Löschfahrzeug', 'Löschfahrzeuge'], LF],
+        [['Feuerlöschpumpe (z. B. LF)', 'Feuerlöschpumpen (z. B. LF)', 'Feuerlöschpumpe', 'Feuerlöschpumpen'], [...LF.filter(x => x !== 166 && x !== 167), 101, 102]],
+        [['Löschfahrzeug oder Rüstwagen', 'Löschfahrzeuge oder Rüstwagen'], [...LF, 4, 47, 162]],
+        [['Löschfahrzeug, Rüstwagen oder Gerätewagen Öl'], [...LF, 4, 47, 162, 10, 49]],
+        [['Rüstwagen oder HLF', 'Rüstwagen'], [4, 30, 39, 47, 90, 162, 163]],
+        [['Drehleiter (DLK 23)', 'Drehleitern (DLK 23)', 'Drehleiter', 'Drehleitern'], [2, 85]],
+        [['ELW 1'], [3, 34, 78, 128, 129]],
+        [['ELW 2'], [34, 78, 129]],
+        [['ELW 1 (SEG)'], [59]],
+        [['GW-Atemschutz', 'GW-A'], [5, 48]],
+        [['GW-Öl'], [10, 49]],
+        [['GW-Gefahrgut'], [27, 77]],
+        [['GW-Messtechnik', 'GW-Mess'], [12]],
+        [['GW-Höhenrettung'], [33, 155, 158]],
+        [['GW-Taucher'], [63, 69]],
+        [['GW-Werkfeuerwehr'], [83]],
+        [['GW-San'], [60]],
+        [['Schlauchwagen (GW-L2 Wasser, SW 1000, SW 2000 oder Ähnliches)', 'Schlauchwagen (GW-L2 Wasser oder SW)', 'Schlauchwagen', 'Schlauchwagen (GW-L2 Wasser, SW 1000, SW 2000 o.Ä.)'],
+            [11, 13, 14, 15, 16, 62, 101, 102, 143, 190, 191, 192]],
+        [['Schmutzwasserpumpe', 'Schmutzwasserpumpen'], [101, 102]],
+        [['Flugfeldlöschfahrzeug', 'Flugfeldlöschfahrzeuge'], [75]],
+        [['Rettungstreppe', 'Rettungstreppen'], [76]],
+        [['Teleskopmast', 'Teleskopmasten'], [85]],
+        [['Turbolöscher'], [86]],
+        [['ULF mit Löscharm'], [84]],
+        [['FwK', 'Mobilkran', 'Mobilkräne'], [57, 182]],
+        [['Dekon-P'], [53, 54]],
+        [['Lüfter'], [114, 115, 116]],
+        [['Drohneneinheit', 'Drohneneinheiten'], [125, 126, 127, 128, 129]],
+        [['Boot', 'Boote'], [66, 67, 68, 70, 71]],
+        [['Anhänger Drucklufterzeugung'], [44]],
+        [['Außenlastbehälter', 'Außenlastbehälter (allgemein)'], [96]],
+        [['GW-Waldbrand'], [190, 191, 192]],
+        [['TLF-W'], [187, 188, 189]],
+        [['GW-Tierrettung'], [185, 186]],
+        // Rettungsdienst
+        [['RTW'], [28, 74, 97]],
+        [['RTW oder KTW oder KTW-B'], [28, 38, 58, 74, 97]],
+        [['Rettungshundestaffel', 'Rettungshundestaffeln'], [91, 92]],
+        [['Bt-Kombi', 'Bt-Kombis'], [131]],
+        // Polizei
+        [['FuStW', 'Funkstreifenwagen'], [32, 103]],
+        [['Funkstreifenwagen oder Polizeimotorrad', 'Funkstreifenwagen oder Polizeimotorräder'], [32, 95, 103]],
+        [['Funkstreifenwagen oder Zivilstreifenwagen'], [32, 98, 103]],
+        [['Funkstreifenwagen oder Zivilstreifenwagen oder Polizeimotorrad', 'Funkstreifenwagen oder Zivilstreifenwagen oder Polizeimotorräder'], [32, 95, 98, 103]],
+        [['Funkstreifenwagen (Dienstgruppenleitung)', 'FuStW (DGL)'], [103]],
+        [['FuStW (AP)'], [184]],
+        [['Zivilstreifenwagen'], [98]],
+        [['Polizeimotorrad', 'Polizeimotorräder'], [95]],
+        [['Polizeihubschrauber'], [61, 156]],
+        [['GruKw', 'Gruppenkraftwagen (GruKw)'], [50]],
+        [['FüKW (Polizei)', 'FüKW'], [51]],
+        [['GefKw', 'Gefangenenkraftwagen (GefKw)'], [52]],
+        [['leBefKw'], [35]],
+        [['Wasserwerfer'], [72]],
+        [['SEK-Fahrzeug', 'SEK-Fahrzeuge'], [79, 80]],
+        [['MEK-Fahrzeug', 'MEK-Fahrzeuge'], [81, 82]],
+        [['DHuFüKW'], [94]],
+        [['LauKw'], [165]],
+        // THW
+        [['Fahrzeug des THW (MzKW oder GKW)'], [39, 41]],
+        [['Gerätekraftwagen (GKW)', 'GKW'], [39]],
+        [['THW-Einsatzleitung (MTW-TZ)', 'MTW-TZ'], [40]],
+        [['MzGW (FGr N)'], [41]],
+        [['LKW Kipper (LKW K 9)', 'LKW K 9'], [42]],
+        [['Radlader (BRmG R)', 'BRmG R'], [43]],
+        [['MzGW SB'], [109]],
+        [['NEA50'], [110, 111, 112, 113, 175, 179]],
+        [['NEA200'], [112, 113, 180]],
+        [['FüKW (THW)'], [144]], [['FüKomKW'], [145]], [['Anh FüLa'], [146]], [['FmKW'], [147]], [['MTW FGr K', 'MTW-FGr K'], [148]],
+        [['MzGW (FGr BrB)'], [181]], [['Anh Plattform (FGr BrB)'], [183]],
+        [['GW-TeSi'], [171]], [['MTW-TeSi'], [173]], [['Anh TeSi'], [174]],
+        // Berg-, See- und Bahnrettung
+        [['ATV'], [152]], [['ELW Bergrettung'], [151]], [['GW-Bergrettung'], [149, 150]],
+        [['Höhenrettung (Bergrettung)'], [155, 158]], [['Hubschrauber mit Winde'], [156, 157]],
+        [['Bergrettungsfahrzeug', 'Bergrettungsfahrzeuge'], [149, 150, 151, 152, 158]],
+        [['Schneefahrzeug', 'Schneefahrzeuge'], [154]],
+        [['Seenotrettungsboot', 'Seenotrettungsboote'], [160]], [['Seenotrettungskreuzer'], [159]],
+        [['Seenotrettungsboot oder Seenotrettungskreuzer', 'Seenotrettungsboote oder Seenotrettungskreuzer'], [159, 160]],
+        [['Hubschrauber (Seenotrettung)'], [161]],
+        [['Bahnrettungsfahrzeug', 'Bahnrettungsfahrzeuge'], [162, 163, 164]],
+    ];
+    const REQ_INDEX = new Map();
+    REQ_TYPES.forEach(([texts, ids]) => texts.forEach(t => REQ_INDEX.set(fold(t), new Set(ids))));
+    // Typ-IDs für eine Anforderung (exakt, sonst ohne Klammerzusatz), sonst null = Namenssuche
+    function reqTypes(name) {
+        const f = fold(name);
+        return REQ_INDEX.get(f) || REQ_INDEX.get(fold(String(name).replace(/\s*\([^()]*\)\s*$/, ''))) || null;
     }
 
     function parseRequired(text) {
@@ -791,35 +892,45 @@
     // (normal 1, bei Pferden die Transportkapazität, 0 = fährt nur mit).
     function assign(rows, vehicles) {
         const extra = [];
-        rows.forEach(r => { r.list = []; r.kind = rowKind(r.name); });
+        rows.forEach(r => { r.list = []; r.kind = rowKind(r.name); r.ids = r.kind ? null : reqTypes(r.name); });
         const normalRows = rows.filter(r => !r.kind);
         const groupRows = rows.filter(r => r.kind);
+        const tableRows = normalRows.filter(r => r.ids);
+        const nameRows = normalRows.filter(r => !r.ids);   // unbekannte Anforderungen: Namenssuche wie bisher
 
         vehicles.forEach(v => {
             // Gruppen-Fahrzeug? Eine ausdrücklich genannte Anforderung genau dieses Typs hat Vorrang.
             const t = vehType(v);
-            if (t !== null && !normalRows.some(r => score(r.name, v.name) === 3)) {
+            const exactRow = t !== null && tableRows.some(r => r.ids.has(t) && r.ids.size === 1);
+            if (t !== null && !exactRow && !normalRows.some(r => score(r.name, v.name) === 3)) {
                 const r = groupRows.find(x => groupOf(x.kind).w[t] !== undefined);
                 if (r) { r.list.push({ v, w: groupOf(r.kind).w[t] }); return; }
             }
+            // Typ bekannt und in der Zuordnungstabelle: in jeder passenden Zeile zählen
+            if (t !== null) {
+                const hits = tableRows.filter(r => r.ids.has(t));
+                if (hits.length) { hits.forEach(r => r.list.push({ v, w: 1 })); return; }
+                if (tableRows.length && !nameRows.length) { extra.push({ v, w: 1 }); return; }
+            }
+            const candidates = t !== null ? nameRows : normalRows;   // ohne Typ: auch Tabellenzeilen per Name prüfen
             const multi = MULTI.find(m => m.veh.test(v.name));
             if (multi) {                                   // zählt in allen passenden Zeilen
                 let any = false;
-                normalRows.forEach(r => {
+                candidates.forEach(r => {
                     if (multi.covers.some(rx => rx.test(r.name)) || score(r.name, v.name) > 0) { r.list.push({ v, w: 1 }); any = true; }
                 });
                 if (!any) extra.push({ v, w: 1 });
                 return;
             }
             let best = null, bs = 0;
-            normalRows.forEach(r => { const sc = score(r.name, v.name); if (sc > bs) { bs = sc; best = r; } });
+            candidates.forEach(r => { const sc = score(r.name, v.name); if (sc > bs) { bs = sc; best = r; } });
             if (best) best.list.push({ v, w: 1 }); else extra.push({ v, w: 1 });
         });
 
         // Bereits eingetroffene Fahrzeuge zieht das Spiel selbst ab, nur Anfahrt/Auswahl zählt hier
         const counted = r => r.list.filter(e => e.v.state !== 'atSite').reduce((s, e) => s + e.w, 0);
         SUBSTITUTES.forEach(sub => {
-            normalRows.forEach(target => {
+            nameRows.forEach(target => {   // Tabellenzeilen kennen ihre Ersatztypen schon
                 if (!sub.covers.test(target.name)) return;
                 let need = Math.max(0, target.missing - counted(target));
                 const move = (from, e) => { from.splice(from.indexOf(e), 1); target.list.push(e); need--; };
@@ -923,7 +1034,7 @@
         try {
             const data = await ctx.api.lssmVehicles();
             Object.entries(data).forEach(([id, v]) => {
-                if (v && v.caption) typeNames.set(id, v.caption);
+                if (v && v.caption) { typeNames.set(id, v.caption); typeIdByName.set(fold(v.caption), Number(id)); }
                 if (v && v.isTrailer && Array.isArray(v.tractiveVehicles)) trailerTractors.set(id, v.tractiveVehicles.map(String));
             });
             return typeNames.size > 0;
