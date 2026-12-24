@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.14.0
+// @version      2.3.15.0
 // @author       christiand1975 (Grisu)
 // @homepageURL  https://github.com/christiand1975/scripts
-// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht)
+// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter)
 // @match        https://www.leitstellenspiel.de/*
 // @run-at       document-idle
 // @updateURL    https://raw.githubusercontent.com/christiand1975/scripts/main/lss-toolbox.user.js
@@ -21,7 +21,7 @@
  *
  * QUELLEN UND AUTOREN DER MODULE (Details jeweils beim Modul)
  *  - Eigene Module: Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht,
- *    Massenausbau, Kauf -> Zuweisungs-Tab, Einstellungsphase-Automat
+ *    Massenausbau, Kauf -> Zuweisungs-Tab, Einstellungsphase-Automat, Wachen-Ausstatter
  *  - Lehrgangszuweiser: neu aufgebaut, Grundidee [LSS] Schooling Assigner (BOS-Ernie)
  *  - Personalzuweiser: BOS-Ernie / leeSalami (v2.6.8)
  *  - Personalbeschaffer: BOS-Ernie, angepasst (Grisu)
@@ -70,7 +70,7 @@
  *      im "Dashboard" des LSS-Manager V4 (CC BY-NC-SA 4.0). Übernommen sind nur Idee und Aufbau
  *      (Status-Kästchen über dem Funk, Tabelle Fahrzeugtyp × Status mit Fahrzeuglisten); der Code
  *      ist eigenständig geschrieben, LSSM-Code ist nicht enthalten.
- *  - Eigene Module (1, 2, 3, 5, 7, 8): siehe oben, Lizenz noch offen.
+ *  - Eigene Module (1, 2, 3, 5, 7, 8, 16): siehe oben, Lizenz noch offen.
  *  - @require API-Speicher (greasyfork.org/scripts/516844): Lizenz siehe dort.
  *
  * ---------------------------------------------------------------------------
@@ -135,7 +135,7 @@
     // ======================================================================
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
-    const VERSION = '2.3.14.0';      // muss zur @version im Header passen
+    const VERSION = '2.3.15.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -9594,6 +9594,1042 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
                 busy = false;
                 close();
                 document.getElementById('lsstb-so-menu')?.remove();
+            });
+            return { open };
+        },
+    });
+
+    // ======================================================================
+    // MODUL 16: Wachen-Ausstatter (Vorlage -> Zielwachen -> fehlende Fahrzeuge abklicken)
+    // Herkunft: eigenes Modul (christiand1975), mit KI-Unterstützung erstellt (Claude). Stand: Einzel-Script v1.4.0.
+    // Grundregeln (bitte beim Weiterbauen beibehalten):
+    //   - Jeder Kauf braucht einen eigenen, echten Klick: keine Schleife, keine Warteschlange, kein "Alles kaufen".
+    //   - Klicks während eines laufenden Kaufs oder der Pause (mind. 1 s) verfallen, sie werden nicht nachgeholt.
+    //   - Es wird nur der Credits-Link benutzt, den die Marktseite des Spiels selbst anbietet, nie Coins.
+    //   - Ein fehlgeschlagener Kauf wird nie automatisch wiederholt.
+    // ======================================================================
+    register({
+        id: 'wachen-ausstatter',
+        name: 'Wachen-Ausstatter',
+        description: 'Fahrzeuge einer Vorlage-Wache für andere Wachen nachkaufen: ein Klick pro Fahrzeug, mit Kostenvorschau und Liste der nötigen Ausbildungen.',
+        where: 'Hauptseite (Spielmenü)',
+        match: loc => IS_TOP && (loc.pathname === '/' || loc.pathname === ''),
+
+        init(ctx) {
+            const CFG = {
+                buyPauseMs: 1000, // Mindestabstand zwischen zwei Käufen
+                buyJitterMs: 300, // zufälliger Aufschlag
+                readPauseMs: 400, // Abstand zwischen reinen Abfragen
+                blockedMs: 60000, // Pause, wenn der Server "429 zu viele Anfragen" meldet
+                calcMax: 100, // höchstens so viele Wachen je Kostenberechnung abfragen
+            };
+
+            // Kleinwachen zählen zur gleichen Art wie die große Wache
+            const SMALL = { 18: 0, 19: 6, 20: 2 };
+            // Schulen, Krankenhäuser, Leitstellen usw. haben keine kaufbaren Fahrzeuge
+            const NO_VEHICLES = new Set([1, 3, 4, 7, 8, 10, 14, 16, 27]);
+            const TYPE_NAMES = {
+                0: 'Feuerwache',
+                2: 'Rettungswache',
+                5: 'Rettungshubschrauber-Station',
+                6: 'Polizeiwache',
+                9: 'THW',
+                11: 'Bereitschaftspolizei',
+                12: 'SEG',
+                13: 'Polizeihubschrauberstation',
+                15: 'Wasserrettung',
+                17: 'Polizei-Sondereinheiten',
+                21: 'Rettungshundestaffel',
+                22: 'Großer Komplex',
+                23: 'Kleiner Komplex',
+                24: 'Reiterstaffel',
+                25: 'Bergrettungswache',
+                26: 'Seenotrettungswache',
+                28: 'Hubschrauberstation (Seenotrettung)',
+                29: 'Autobahnpolizei',
+            };
+
+            const S = {
+                loaded: false,
+                view: 'source',
+                buildings: [],
+                byId: new Map(),
+                counts: new Map(), // nur bereits geöffnete Wachen: Wachen-ID -> Map(Fahrzeugtyp -> Anzahl)
+                names: {},
+                prices: {}, // Listenpreise, nur für die Vorschau; gekauft wird zum Marktpreis
+                staff: {}, // Fahrzeugtyp -> LSSM-Daten, nur für Typen mit Ausbildungsbedarf
+                training: {}, // Fahrzeug-ID -> { b: Wache, t: Typ, n: Name, max, done }
+                trainGroup: 'course',
+                calc: 0, // Kennung der laufenden Kostenberechnung, 0 = keine
+                credits: null,
+                source: null,
+                wanted: new Map(), // Fahrzeugtyp -> Soll-Anzahl
+                srcFilter: { dispatch: '', text: '' },
+                dstFilter: { dispatch: '', text: '' },
+                dstSort: 'staffDesc',
+                targets: new Set(),
+                queue: [],
+                pos: 0,
+                market: null, // Map(Fahrzeugtyp -> { href, method, price, enabled })
+                stationState: 'idle', // idle | loading | ready | error
+                busy: false,
+                pauseUntil: 0,
+                message: null,
+                bought: 0,
+                spent: 0,
+            };
+
+            /* ---------- Hilfen ---------- */
+
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
+            const fmt = n => Number(n).toLocaleString('de-DE');
+            const kindOf = b => SMALL[b.building_type] ?? b.building_type;
+            const isSmall = b => b.small_building === true || b.building_type in SMALL;
+            const kindName = b =>
+                (TYPE_NAMES[kindOf(b)] ?? `Gebäudetyp ${b.building_type}`) +
+                (isSmall(b) ? ' (klein)' : '');
+            const nameOf = t => S.names[t] ?? `Fahrzeugtyp ${t}`;
+            const byName = (a, b) =>
+                a.caption.localeCompare(b.caption, 'de', { numeric: true });
+
+            // Sortierung der Zielwachen; bei Gleichstand zählt der jeweils andere Wert, dann der Name
+            const staff = b => b.personal_count ?? 0;
+            const level = b => b.level ?? 0;
+            // Welche Ausbildung zählt, wenn ein Typ (z. B. NEF) in mehreren Organisationen vorkommt
+            const ORG = {
+                0: 'Feuerwehr', 2: 'Rettungsdienst', 5: 'Rettungsdienst', 6: 'Polizei', 9: 'THW',
+                11: 'Polizei', 12: 'Rettungsdienst', 13: 'Polizei', 17: 'Polizei', 24: 'Polizei', 29: 'Polizei',
+                26: 'Wasserrettung', 28: 'Wasserrettung',
+            };
+            const SORTS = {
+                staffDesc: ['Personal: meiste zuerst', (a, b) => staff(b) - staff(a) || level(b) - level(a)],
+                staffAsc: ['Personal: wenigste zuerst', (a, b) => staff(a) - staff(b) || level(a) - level(b)],
+                levelDesc: ['Ausbaustufe: höchste zuerst', (a, b) => level(b) - level(a) || staff(b) - staff(a)],
+                levelAsc: ['Ausbaustufe: niedrigste zuerst', (a, b) => level(a) - level(b) || staff(a) - staff(b)],
+                name: ['Name', () => 0],
+            };
+            const bySort = (a, b) => SORTS[S.dstSort][1](a, b) || byName(a, b);
+
+            function h(tag, props, ...kids) {
+                const el = document.createElement(tag);
+                for (const [k, v] of Object.entries(props ?? {})) {
+                    if (v === undefined || v === null || v === false) continue;
+                    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+                    else if (k === 'class') el.className = v;
+                    else if (k in el && k !== 'list') el[k] = v;
+                    else el.setAttribute(k, v === true ? '' : v);
+                }
+                el.append(...kids.flat().filter(x => x !== null && x !== undefined && x !== false));
+                return el;
+            }
+
+            // Gespeichertes liegt im Modul-Speicher der Toolbox. Stände des früheren Einzel-Scripts einmalig übernehmen.
+            const readStore = () => ctx.get('state', null) ?? {};
+            const writeStore = patch => ctx.set('state', { ...readStore(), ...patch });
+            if (ctx.get('state', null) === null) {
+                let old = {};
+                try { old = JSON.parse(localStorage.getItem('lssWachenAusstatter')) ?? {}; } catch (e) { /* nichts zu übernehmen */ }
+                const { source, training, dstSort } = old;
+                ctx.set('state', { source, training, dstSort });
+            }
+
+            /* ---------- Anfragen: immer nacheinander, nie parallel ---------- */
+            // Bewusst nicht über ctx.http: das wiederholt bei 429/503 automatisch. Der Kauf-Link ist ein GET,
+            // und ein Kauf darf hier nie von selbst wiederholt werden.
+
+            let chain = Promise.resolve();
+            let lastRequest = 0;
+
+            function request(url, init) {
+                const run = async () => {
+                    const block = S.pauseUntil - Date.now();
+                    if (S.blocked && block > 0)
+                        throw new Error(
+                            `Der Server bremst gerade. Bitte noch ${Math.ceil(block / 1000)} s warten.`
+                        );
+                    S.blocked = false;
+                    const wait = lastRequest + CFG.readPauseMs - Date.now();
+                    if (wait > 0) await sleep(wait);
+                    try {
+                        const res = await fetch(url, { credentials: 'same-origin', ...init });
+                        if (res.status === 429) {
+                            S.blocked = true;
+                            S.pauseUntil = Date.now() + CFG.blockedMs;
+                            throw new Error('Zu viele Anfragen (429). Eine Minute Pause.');
+                        }
+                        return res;
+                    } finally {
+                        lastRequest = Date.now();
+                    }
+                };
+                const p = chain.then(run);
+                chain = p.catch(() => {});
+                return p;
+            }
+
+            async function getJson(url) {
+                const res = await request(url, { headers: { Accept: 'application/json' } });
+                if (!res.ok) throw new Error(`Abfrage ${url} fehlgeschlagen (${res.status}).`);
+                return res.json();
+            }
+
+            const listOf = data => {
+                const list = Array.isArray(data) ? data : (data?.result ?? []);
+                return Array.isArray(list) ? list : Object.values(list);
+            };
+
+            let namesReady = null;
+            // Namen, Preise und Lehrgänge aus dem gemeinsamen LSSM-Cache der Toolbox
+            async function loadNames() {
+                try {
+                    for (const [id, v] of Object.entries(await ctx.api.lssmVehicles())) {
+                        if (v?.caption) S.names[id] = v.caption;
+                        if (v?.credits > 0) S.prices[id] = v.credits;
+                        if (EDU.requirements(id, v).length) S.staff[id] = v;
+                    }
+                } catch (e) {
+                    namesReady = null; // beim nächsten "Neu laden" erneut versuchen
+                    ctx.warn('Typliste nicht ladbar:', e);
+                }
+            }
+
+            /* ---------- Fahrzeuge mit Ausbildungsbedarf ---------- */
+
+            // Kurzname aus dem Personal -> Name des Lehrgangs, damit derselbe Lehrgang nicht doppelt auftaucht
+            const courseName = n => EDU.EDU_MAP[n] ? n
+                : (Object.keys(EDU.EDU_MAP).find(k => EDU.EDU_MAP[k] === n) ?? n);
+
+            // [{ name, need }]: gleiche Quelle wie Ausbildungscheck und Kauf-Tab (EDU)
+            function coursesFor(type, building) {
+                const typ = S.staff[type];
+                if (!typ) return [];
+                const own = building && ORG[kindOf(building)];
+                const only = typ.schooling?.[own] ? { ...typ, schooling: { [own]: typ.schooling[own] } } : typ;
+                return EDU.requirements(type, only).map(q => ({ name: courseName(q.name), need: q.need }));
+            }
+            const persons = n => `${n} ${n === 1 ? 'Person' : 'Personen'}`;
+            const courseText = (type, b) => {
+                const c = coursesFor(type, b);
+                return c.length ? `Ausbildung: ${c.map(x => x.name).join(', ')}` : '';
+            };
+
+            // Merkt sich Fahrzeuge mit Ausbildungsbedarf, solange zu wenig Personal zugewiesen ist
+            function trackTraining(buildingId, vehicles) {
+                const found = new Set();
+                for (const v of vehicles) {
+                    const courses = coursesFor(v.vehicle_type, S.byId.get(buildingId));
+                    if (!courses.length) continue;
+                    const crew = Math.max(1, S.staff[v.vehicle_type].staff?.min ?? 1, ...courses.map(c => c.need));
+                    if ((v.assigned_personnel_count ?? 0) >= Math.min(crew, v.max_personnel_override || crew)) continue;
+                    found.add(String(v.id));
+                    S.training[v.id] = {
+                        b: buildingId,
+                        t: v.vehicle_type,
+                        n: v.caption ?? '',
+                        done: S.training[v.id]?.done ?? false,
+                    };
+                }
+                // Ohne Typliste ist nichts beurteilbar, dann die gemerkten Fahrzeuge behalten
+                if (!Object.keys(S.staff).length) return;
+                for (const [vid, e] of Object.entries(S.training))
+                    if (e.b === buildingId && !found.has(vid)) delete S.training[vid];
+                writeStore({ training: S.training });
+            }
+            const openTraining = () =>
+                Object.entries(S.training)
+                    .filter(([, e]) => !e.done && S.byId.has(e.b) && S.staff[e.t])
+                    .map(([id, e]) => ({ id, ...e, building: S.byId.get(e.b) }));
+
+            function countTypes(vehicles) {
+                const m = new Map();
+                for (const v of vehicles)
+                    m.set(v.vehicle_type, (m.get(v.vehicle_type) ?? 0) + 1);
+                return m;
+            }
+
+            // Beim Start: genau eine Abfrage, keine Fahrzeuge. Die Gebäude-API kennt keinen
+            // Filter nach Leitstelle, deshalb wird die Antwort später nur im Speicher gefiltert.
+            async function loadAll(force) {
+                S.loaded = false;
+                setBody(h('p', { class: 'center' }, 'Lade Leitstellen …'));
+                namesReady ??= loadNames(); // eigener Server, läuft nebenher
+                try {
+                    S.buildings = await ctx.api.buildings({ force: force === true });
+                    S.byId = new Map(S.buildings.map(b => [b.id, b]));
+                    S.counts.clear();
+                    S.credits = null;
+                    S.loaded = true;
+                    render();
+                } catch (e) {
+                    showError(e, () => loadAll(true));
+                    return;
+                }
+                await namesReady;
+                updateTrainingTab();
+                if (S.view === 'training') render();
+                await loadCredits(); // läuft nach, damit die Auswahl sofort da ist
+                renderCredits();
+                if (S.view === 'targets') targetsUpdate?.();
+            }
+
+            function showError(e, retry, back) {
+                setBody(
+                    h('div', { class: 'center' },
+                        h('p', { class: 'err' }, e.message),
+                        h('button', { class: 'btn', onclick: retry }, 'Erneut versuchen'), ' ',
+                        back && h('button', { class: 'btn', onclick: back }, 'Zurück')
+                    )
+                );
+            }
+
+            async function loadCredits() {
+                try {
+                    const u = await getJson('/api/userinfo');
+                    S.credits = u.credits_user_current ?? null;
+                } catch {
+                    S.credits = null;
+                }
+            }
+
+            /* ---------- Vorlage und Bedarf ---------- */
+
+            // Lädt nur die Fahrzeuge der gewählten Vorlage
+            async function selectSource(building, savedWanted) {
+                setBody(h('p', { class: 'center' }, `Lade Fahrzeuge von ${building.caption} …`));
+                try {
+                    await loadStationCounts(building.id, false);
+                    await namesReady;
+                } catch (e) {
+                    showError(e, () => selectSource(building, savedWanted), render);
+                    return;
+                }
+                S.source = building;
+                S.queue = [];
+                S.targets.clear();
+                S.wanted = new Map(S.counts.get(building.id) ?? []);
+                if (savedWanted)
+                    for (const [t, n] of savedWanted) if (S.wanted.has(t)) S.wanted.set(t, n);
+                saveSource();
+                render();
+            }
+            function saveSource() {
+                writeStore({ source: { id: S.source.id, wanted: [...S.wanted] } });
+            }
+
+            // Liste der fehlenden Fahrzeuge: [{ type, have, want, missing }]
+            function needOf(id) {
+                const have = S.counts.get(id) ?? new Map();
+                return [...S.wanted]
+                    .filter(([, want]) => want > 0)
+                    .map(([type, want]) => {
+                        const h = have.get(type) ?? 0;
+                        return { type, have: h, want, missing: Math.max(0, want - h) };
+                    })
+                    .sort((a, b) => nameOf(a.type).localeCompare(nameOf(b.type), 'de', { numeric: true }));
+            }
+            const missingOf = id => needOf(id).reduce((s, n) => s + n.missing, 0);
+
+            // Kosten zum Listenpreis; unknown = Fahrzeuge ohne bekannten Preis
+            function costOf(items) {
+                let credits = 0, count = 0, unknown = 0;
+                for (const [type, n] of items) {
+                    count += n;
+                    if (S.prices[type]) credits += n * S.prices[type];
+                    else unknown += n;
+                }
+                return { credits, count, unknown };
+            }
+            const templateCost = () => costOf(S.wanted);
+            const missingCost = id => costOf(needOf(id).map(n => [n.type, n.missing]));
+
+            /* ---------- Marktseite lesen ---------- */
+
+            function parseMarket(html, id) {
+                const doc = new DOMParser().parseFromString(html, 'text/html');
+                const path = new RegExp(`^/buildings/${id}/vehicle/${id}/(\\d+)/credits$`);
+                const market = new Map();
+                for (const a of doc.querySelectorAll('a[href*="/credits"]')) {
+                    const url = new URL(a.getAttribute('href'), location.origin);
+                    const m = url.origin === location.origin && url.pathname.match(path);
+                    if (!m) continue;
+                    const type = Number(m[1]);
+                    const enabled = !a.classList.contains('disabled') && !a.hasAttribute('disabled');
+                    if (market.get(type)?.enabled) continue; // doppelt gelistet
+                    const price = a.textContent.match(/(\d[\d.,\s]*)\s*Credits/i);
+                    market.set(type, {
+                        href: url.pathname + url.search,
+                        method: (a.dataset.method ?? 'get').toUpperCase(),
+                        price: price ? Number(price[1].replace(/\D/g, '')) : null,
+                        enabled,
+                    });
+                }
+                return market;
+            }
+
+            async function loadStationCounts(id, track = true) {
+                const list = listOf(await getJson(`/api/v2/buildings/${id}/vehicles`));
+                S.counts.set(id, countTypes(list));
+                if (track) {
+                    await namesReady;
+                    trackTraining(id, list);
+                }
+            }
+            async function loadMarket(id) {
+                const res = await request(`/buildings/${id}/vehicles/new`);
+                if (!res.ok) throw new Error(`Fahrzeugmarkt nicht erreichbar (${res.status}).`);
+                return parseMarket(await res.text(), id);
+            }
+
+            async function openStation(pos) {
+                S.pos = pos;
+                S.market = null;
+                S.message = null;
+                S.stationState = 'loading';
+                const id = S.queue[pos];
+                render();
+                try {
+                    await loadCredits(); // Einnahmen aus Einsätzen zwischendurch berücksichtigen
+                    await loadStationCounts(id);
+                    const market = missingOf(id) > 0 ? await loadMarket(id) : null;
+                    if (S.queue[S.pos] !== id) return;
+                    S.market = market;
+                    S.stationState = 'ready';
+                } catch (e) {
+                    if (S.queue[S.pos] !== id) return;
+                    S.stationState = 'error';
+                    S.message = { kind: 'err', text: e.message };
+                }
+                if (S.view === 'buy') render();
+            }
+
+            /* ---------- Kaufen: genau ein Fahrzeug pro echtem Klick ---------- */
+
+            async function buy(event, type) {
+                if (!event.isTrusted) return;
+                if (S.busy || Date.now() < S.pauseUntil || S.stationState !== 'ready') return;
+                const id = S.queue[S.pos];
+                const offer = S.market?.get(type);
+                const need = needOf(id).find(n => n.type === type);
+                if (!offer?.enabled || !need?.missing) return;
+                if (!offer.href.startsWith(`/buildings/${id}/vehicle/`)) return;
+
+                S.busy = true;
+                S.pauseUntil = Date.now() + CFG.buyPauseMs + Math.random() * CFG.buyJitterMs;
+                S.message = { kind: 'info', text: `${nameOf(type)} wird gekauft …` };
+                updateBuyView();
+
+                const before = need.have;
+                let problem = null;
+                try {
+                    const init = {};
+                    if (offer.method !== 'GET') {
+                        const token = document.querySelector('meta[name="csrf-token"]')?.content ?? '';
+                        init.method = 'POST';
+                        init.headers = { 'X-CSRF-Token': token };
+                        init.body = new URLSearchParams({
+                            _method: offer.method.toLowerCase(),
+                            authenticity_token: token,
+                        });
+                    }
+                    const res = await request(offer.href, init);
+                    if (!res.ok) problem = `Server antwortet mit ${res.status}.`;
+                } catch (e) {
+                    problem = e.message;
+                }
+                // Pause ab dem tatsächlichen Kauf zählen, nicht ab dem Klick
+                S.pauseUntil = Math.max(S.pauseUntil, Date.now() + CFG.buyPauseMs + Math.random() * CFG.buyJitterMs);
+
+                // Nicht der Antwort glauben, sondern den Bestand der Wache prüfen
+                try {
+                    await loadStationCounts(id);
+                    const after = S.counts.get(id).get(type) ?? 0;
+                    if (after > before) {
+                        S.bought++;
+                        if (offer.price) {
+                            S.spent += offer.price;
+                            if (S.credits !== null) S.credits -= offer.price;
+                        }
+                        S.message = { kind: 'ok', text: `${nameOf(type)} gekauft.` };
+                    } else {
+                        S.message = {
+                            kind: 'err',
+                            text: `${nameOf(type)} wurde nicht gekauft. ${problem ?? 'Vermutlich fehlen Stellplatz, Ausbau oder Credits.'}`,
+                        };
+                        S.market = await loadMarket(id);
+                    }
+                } catch (e) {
+                    // Unklar, ob gekauft wurde: erst neu laden, dann weiter
+                    S.stationState = 'error';
+                    S.message = {
+                        kind: 'err',
+                        text: `Unklar, ob ${nameOf(type)} gekauft wurde. Bitte die Wache neu laden. (${e.message})`,
+                    };
+                }
+
+                S.busy = false;
+                updateBuyView();
+                const rest = S.pauseUntil - Date.now();
+                if (rest > 0) setTimeout(updateBuyView, rest + 10);
+            }
+
+            /* ---------- Oberfläche ---------- */
+
+            const CSS = `
+:host { all: initial; }
+* { box-sizing: border-box; }
+.back { position: fixed; inset: 0; z-index: 100000; background: rgba(0,0,0,.55);
+  display: flex; align-items: center; justify-content: center; padding: 12px;
+  --bg:#fff; --fg:#1d2125; --mut:#5a636c; --line:#d5dade; --soft:#f2f4f6; --acc:#b3201b; --accfg:#fff; --ok:#1b7a3d; --err:#b3201b;
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--fg); }
+.back.dark { --bg:#22262a; --fg:#eceff1; --mut:#a9b2ba; --line:#3d444b; --soft:#2c3136; --acc:#d23a34; --ok:#62c884; --err:#ff8a84; }
+.back[hidden] { display: none; }
+.dlg { background: var(--bg); width: min(760px, 100%); height: min(780px, 100%); border-radius: 8px;
+  display: flex; flex-direction: column; overflow: hidden; }
+header { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+header h2 { font-size: 17px; margin: 0; flex: 1; }
+header .cr { color: var(--mut); font-variant-numeric: tabular-nums; }
+nav { display: flex; border-bottom: 1px solid var(--line); }
+nav button { flex: 1; padding: 4px 6px; min-height: 44px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--mut); font: inherit; cursor: pointer; }
+nav button[aria-current] { color: var(--fg); font-weight: 600; border-bottom-color: var(--acc); }
+nav button:disabled { opacity: .5; cursor: default; }
+main { flex: 1; overflow: auto; padding: 14px 16px; }
+footer { border-top: 1px solid var(--line); padding: 12px 16px; display: flex; gap: 10px; align-items: center; }
+footer .grow { flex: 1; min-width: 0; color: var(--mut); }
+.btn { font: inherit; min-height: 40px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--soft); color: var(--fg); cursor: pointer; }
+.btn.pri { background: var(--acc); border-color: var(--acc); color: var(--accfg); font-weight: 600; }
+.btn[hidden] { display: none; }
+.sum { color: var(--fg); font-weight: 600; font-variant-numeric: tabular-nums; }
+.row .num { text-align: right; }
+.btn:disabled { opacity: .5; cursor: default; }
+.btn.big { flex: 1; min-height: 54px; font-size: 16px; }
+:focus-visible { outline: 3px solid #4c9ffe; outline-offset: 1px; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; align-items: center; }
+select, input[type=search], input[type=number] { font: inherit; min-height: 40px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
+select, input[type=search] { flex: 1 1 200px; min-width: 0; }
+input[type=number] { width: 72px; text-align: right; }
+input[type=checkbox] { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--acc); }
+.list { list-style: none; margin: 0; padding: 0; }
+.row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 6px 4px; border: 0; border-bottom: 1px solid var(--line); background: none; color: inherit; font: inherit; text-align: left; }
+button.row, label.row { cursor: pointer; }
+button.row:hover, label.row:hover { background: var(--soft); }
+.row .t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.row small, .mut { color: var(--mut); font-size: 13px; }
+.row small { display: block; }
+.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.done .t, .done .num { color: var(--ok); }
+.row .btn { min-width: 124px; }
+section .row .btn { min-width: 0; }
+a.btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.grp { margin: 18px 0 0; }
+h3 { font-size: 16px; margin: 0 0 4px; }
+.msg { min-height: 24px; margin: 8px 0; }
+.ok { color: var(--ok); } .err { color: var(--err); }
+.center { text-align: center; padding: 40px 0; }
+@media (max-width: 520px) { footer { flex-wrap: wrap; } footer .grow { flex-basis: 100%; } .back { padding: 0; } .dlg { border-radius: 0; } .row .btn { min-width: 104px; padding: 6px 8px; } }
+`;
+
+            let ui = null;
+            let opener = null;
+
+            function buildUi() {
+                const host = document.createElement('div');
+                host.id = 'lsstb-wa';
+                const root = host.attachShadow({ mode: 'open' });
+                const credits = h('span', { class: 'cr' });
+                const nav = h('nav');
+                const body = h('main');
+                const foot = h('footer');
+                const back = h('div', { class: 'back', hidden: true },
+                    h('div', { class: 'dlg', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Wachen-Ausstatter' },
+                        h('header', null, h('h2', null, 'Wachen-Ausstatter'), credits,
+                            h('button', { class: 'btn', title: 'Bestand neu laden', onclick: () => { if (!S.busy && S.loaded && S.stationState !== 'loading') { S.calc = 0; S.view = S.view === 'buy' ? 'targets' : S.view; loadAll(true); } } }, 'Neu laden'),
+                            h('button', { class: 'btn', onclick: close }, 'Schließen')),
+                        nav, body, foot));
+                // Gehaltene Enter-/Leertaste darf keine Kaufserie auslösen
+                back.addEventListener('keydown', e => {
+                    if (e.repeat && (e.key === 'Enter' || e.key === ' ') && e.target.closest?.('button'))
+                        e.preventDefault();
+                    if (e.key === 'Escape') close();
+                    e.stopPropagation(); // Tastenkürzel des Spiels nicht auslösen
+                });
+                root.append(h('style', null, CSS), back);
+                document.body.append(host);
+                ui = { host, back, nav, body, foot, credits };
+            }
+
+            function open() {
+                if (!ui) buildUi();
+                opener = document.activeElement;
+                ui.back.classList.toggle('dark', document.body.classList.contains('dark'));
+                ui.back.hidden = false;
+                ui.back.querySelector('header .btn:last-child').focus();
+                if (S.loaded) render();
+                else loadAll();
+            }
+            function close() {
+                S.calc = 0;
+                if (!ui) return;
+                ui.back.hidden = true;
+                opener?.focus?.();
+            }
+
+            function setBody(...els) {
+                if (!ui) return;
+                ui.nav.replaceChildren();
+                ui.foot.replaceChildren();
+                ui.body.replaceChildren(...els);
+            }
+
+            function goto(view) {
+                if (S.busy) return;
+                S.calc = 0;
+                S.view = view;
+                render();
+            }
+
+            function render() {
+                if (!S.loaded || !ui) return;
+                const tabs = [
+                    ['source', '1. Vorlage', true],
+                    ['targets', '2. Zielwachen', !!S.source],
+                    ['buy', '3. Kaufen', S.queue.length > 0],
+                    ['training', '4. Ausbildung', true],
+                ];
+                ui.nav.replaceChildren(
+                    ...tabs.map(([v, label, on]) =>
+                        h('button', { disabled: !on, 'aria-current': S.view === v ? 'step' : null, onclick: () => goto(v) }, label))
+                );
+                updateTrainingTab();
+                renderCredits();
+                ui.body.scrollTop = 0;
+                ({ source: renderSource, targets: renderTargets, buy: renderBuy, training: renderTraining })[S.view]();
+            }
+            function updateTrainingTab() {
+                if (!ui) return;
+                const n = openTraining().length;
+                const tab = ui.nav.children[3];
+                if (tab) tab.textContent = '4. Ausbildung' + (n ? ` (${n})` : '');
+            }
+            function renderCredits() {
+                if (!ui) return;
+                ui.credits.textContent = S.credits === null ? '' : `${fmt(S.credits)} Credits`;
+            }
+
+            function dispatchSelect(filter, onchange) {
+                const centers = S.buildings.filter(b => b.building_type === 7).sort(byName);
+                const sel = h('select', { 'aria-label': 'Leitstelle', onchange: () => { filter.dispatch = sel.value; onchange(); } },
+                    h('option', { value: '' }, 'Leitstelle wählen'),
+                    centers.map(c => h('option', { value: String(c.id) }, c.caption)),
+                    h('option', { value: 'none' }, 'Ohne Leitstelle'));
+                sel.value = filter.dispatch;
+                return sel;
+            }
+            function searchBox(filter, oninput) {
+                const inp = h('input', { type: 'search', placeholder: 'Wache suchen', 'aria-label': 'Wache suchen', value: filter.text, oninput: () => { filter.text = inp.value; oninput(); } });
+                return inp;
+            }
+            function matches(b, f) {
+                if (!f.dispatch || NO_VEHICLES.has(b.building_type)) return false;
+                if (String(b.leitstelle_building_id ?? 'none') !== f.dispatch) return false;
+                return b.caption.toLowerCase().includes(f.text.trim().toLowerCase());
+            }
+
+            /* Schritt 1 */
+            function renderSource() {
+                if (S.source) return renderSourceDetail();
+                const saved = readStore().source;
+                const last = saved && S.byId.get(saved.id);
+                const list = h('ul', { class: 'list' });
+                const fill = () => {
+                    const items = S.buildings
+                        .filter(b => matches(b, S.srcFilter))
+                        .sort(byName);
+                    list.replaceChildren(
+                        ...items.slice(0, 200).map(b => {
+                            return h('li', null, h('button', { class: 'row', onclick: () => selectSource(b) },
+                                h('span', { class: 't' }, b.caption, h('small', null, `${kindName(b)}, Stufe ${b.level ?? '?'}`))));
+                        }),
+                        ...(items.length > 200 ? [h('li', { class: 'mut' }, `${items.length - 200} weitere. Bitte Suche oder Leitstelle eingrenzen.`)] : []),
+                        ...(items.length ? [] : [h('li', { class: 'center mut' }, S.srcFilter.dispatch ? 'Keine Wache gefunden.' : 'Wähle zuerst eine Leitstelle.')])
+                    );
+                };
+                ui.body.replaceChildren(
+                    ...(last ? [h('div', { class: 'bar' }, h('button', { class: 'btn', onclick: () => selectSource(last, saved.wanted) }, `Letzte Vorlage: ${last.caption}`))] : []),
+                    h('div', { class: 'bar' }, dispatchSelect(S.srcFilter, fill), searchBox(S.srcFilter, fill)), list);
+                ui.foot.replaceChildren(h('span', { class: 'grow' }, 'Wähle eine fertig ausgestattete Wache als Vorlage.'));
+                fill();
+            }
+
+            function renderSourceDetail() {
+                const types = [...S.wanted.keys()].sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'de', { numeric: true }));
+                const total = h('span', { class: 'grow' });
+                const next = h('button', { class: 'btn pri', onclick: () => goto('targets') }, 'Weiter zu den Zielwachen');
+                const upd = () => {
+                    const n = [...S.wanted.values()].reduce((a, c) => a + c, 0);
+                    const c = templateCost();
+                    total.textContent = `Soll: ${n} Fahrzeuge je Wache` +
+                        (c.credits ? `, ca. ${fmt(c.credits)} Credits` : '') +
+                        (c.unknown && c.credits ? ` (${c.unknown} ohne Preis)` : '');
+                    next.disabled = n === 0;
+                };
+                ui.body.replaceChildren(
+                    h('div', { class: 'bar' },
+                        h('div', { style: 'flex:1' }, h('h3', null, S.source.caption), h('span', { class: 'mut' }, kindName(S.source))),
+                        h('button', { class: 'btn', onclick: () => { S.source = null; S.queue = []; S.targets.clear(); render(); } }, 'Andere Vorlage')),
+                    h('p', { class: 'mut' }, types.length ? 'Anzahl je Zielwache. 0 lässt den Typ weg.' : 'Diese Wache hat keine Fahrzeuge. Bitte eine andere Vorlage wählen.'),
+                    h('ul', { class: 'list' }, types.map(t => {
+                        const inp = h('input', { type: 'number', min: 0, max: 99, value: S.wanted.get(t), 'aria-label': `Anzahl ${nameOf(t)}`, oninput: () => {
+                            S.wanted.set(t, Math.min(99, Math.max(0, Math.floor(Number(inp.value)) || 0)));
+                            S.queue = [];
+                            ui.nav.children[2].disabled = true;
+                            saveSource();
+                            upd();
+                        } });
+                        return h('li', null, h('label', { class: 'row' }, h('span', { class: 't' }, nameOf(t),
+                            courseText(t, S.source) && h('small', null, courseText(t, S.source))), inp));
+                    })));
+                ui.foot.replaceChildren(total, next);
+                upd();
+            }
+
+            /* Schritt 2 */
+            let targetsUpdate = null;
+            function renderTargets() {
+                const f = S.dstFilter;
+                const list = h('ul', { class: 'list' });
+                const info = h('span', { class: 'grow' });
+                const start = h('button', { class: 'btn pri', onclick: () => {
+                    S.queue = [...S.targets].map(id => S.byId.get(id)).filter(Boolean).sort(bySort).map(b => b.id);
+                    S.calc = 0;
+                    S.view = 'buy';
+                    openStation(0);
+                } }, 'Fahrzeugliste öffnen');
+                let shown = [];
+                let progress = '';
+                let calcError = '';
+                // Bestand der gewählten Wachen nacheinander abfragen, nur auf Klick und abbrechbar
+                const calc = h('button', { class: 'btn', onclick: async () => {
+                    if (S.calc) { S.calc = 0; upd(); return; }
+                    const token = (S.calc = Date.now());
+                    const ids = [...S.targets].filter(id => !S.counts.has(id)).slice(0, CFG.calcMax);
+                    calcError = '';
+                    try {
+                        for (let i = 0; i < ids.length; i++) {
+                            progress = `${i + 1} von ${ids.length}`;
+                            upd();
+                            if (S.targets.has(ids[i])) await loadStationCounts(ids[i]);
+                            if (S.calc !== token) break;
+                        }
+                    } catch (e) {
+                        calcError = e.message;
+                    }
+                    if (S.calc === token) S.calc = 0;
+                    updateTrainingTab();
+                    if (S.view === 'targets' && list.isConnected) fill();
+                } });
+                const upd = () => {
+                    const ids = [...S.targets];
+                    const open = ids.filter(id => !S.counts.has(id));
+                    let credits = 0, count = 0, unknown = 0;
+                    for (const id of ids) {
+                        const c = S.counts.has(id) ? missingCost(id) : templateCost();
+                        credits += c.credits;
+                        count += c.count;
+                        unknown += c.unknown;
+                    }
+                    const n = ids.length;
+                    const short = S.credits !== null && !open.length ? credits - S.credits : 0;
+                    info.replaceChildren(
+                        h('div', null, `${n} ${n === 1 ? 'Wache' : 'Wachen'} ausgewählt` +
+                            (n && !open.length ? `, ${fmt(count)} Fahrzeuge fehlen` : '')),
+                        ...(n && (credits || !unknown) ? [h('div', { class: 'sum' }, `${open.length ? 'Höchstens ca.' : 'Kosten: ca.'} ${fmt(credits)} Credits`)] : []),
+                        ...(n && unknown ? [h('div', null, `${fmt(unknown)} Fahrzeuge ohne bekannten Preis`)] : []),
+                        ...(short > 0 ? [h('div', { class: 'err' }, `Dir fehlen ca. ${fmt(short)} Credits`)] : []),
+                        ...(calcError ? [h('div', { class: 'err' }, calcError)] : []));
+                    start.disabled = n === 0;
+                    const batch = Math.min(open.length, CFG.calcMax);
+                    calc.hidden = !S.calc && !open.length;
+                    calc.textContent = S.calc ? `Abbrechen (${progress})`
+                        : `Genau berechnen (${batch} ${batch === 1 ? 'Abfrage' : 'Abfragen'})`;
+                };
+                const fill = () => {
+                    shown = S.buildings
+                        .filter(b => b.id !== S.source.id && kindOf(b) === kindOf(S.source) && matches(b, f))
+                        // Fehlbestand ist nur für schon geöffnete Wachen bekannt
+                        .map(b => ({ b, miss: S.counts.has(b.id) ? missingOf(b.id) : null }))
+                        .sort((x, y) => bySort(x.b, y.b));
+                    list.replaceChildren(
+                        ...shown.map(({ b, miss }) => {
+                            const box = h('input', { type: 'checkbox', checked: S.targets.has(b.id), onchange: () => {
+                                S.targets[box.checked ? 'add' : 'delete'](b.id);
+                                upd();
+                            } });
+                            return h('li', null, h('label', { class: 'row' }, box,
+                                h('span', { class: 't' }, b.caption, h('small', null, `${kindName(b)}, Personal ${b.personal_count ?? '?'}, Stufe ${b.level ?? '?'}`)),
+                                miss !== null && h('span', { class: 'num' + (miss ? '' : ' ok') }, miss ? `${miss} fehlen` : 'vollständig',
+                                    miss > 0 && missingCost(b.id).credits > 0 && h('small', null, `ca. ${fmt(missingCost(b.id).credits)}`))));
+                        }),
+                        ...(shown.length ? [] : [h('li', { class: 'center mut' }, f.dispatch ? `Keine passende Wache gefunden (${kindName(S.source)}).` : 'Wähle zuerst eine Leitstelle.')])
+                    );
+                    upd();
+                };
+                const sort = h('select', { 'aria-label': 'Sortierung', onchange: () => {
+                    S.dstSort = sort.value;
+                    writeStore({ dstSort: S.dstSort });
+                    fill();
+                } }, Object.entries(SORTS).map(([k, [label]]) => h('option', { value: k }, label)));
+                sort.value = S.dstSort;
+                ui.body.replaceChildren(
+                    // Beim Wechsel der Leitstelle die Auswahl leeren, damit nichts Unsichtbares markiert bleibt
+                    h('div', { class: 'bar' }, dispatchSelect(f, () => { S.targets.clear(); fill(); }), searchBox(f, fill)),
+                    h('div', { class: 'bar' },
+                        sort,
+                        h('button', { class: 'btn', onclick: () => { shown.forEach(x => S.targets.add(x.b.id)); fill(); } }, 'Alle angezeigten'),
+                        h('button', { class: 'btn', onclick: () => { S.targets.clear(); fill(); } }, 'Keine')),
+                    list);
+                ui.foot.replaceChildren(info, calc, start);
+                targetsUpdate = upd;
+                fill();
+            }
+
+            /* Schritt 3 */
+            let buyEls = null;
+
+            function renderBuy() {
+                const id = S.queue[S.pos];
+                const b = S.byId.get(id);
+                const msg = h('div', { class: 'msg', role: 'status' });
+                const list = h('ul', { class: 'list' });
+                const main = h('button', { class: 'btn pri big', onclick: e => buyEls.action?.(e) });
+                const prev = h('button', { class: 'btn', onclick: () => { if (!S.busy) openStation(S.pos - 1); } }, 'Zurück');
+                const skip = h('button', { class: 'btn', onclick: () => { if (!S.busy) openStation(S.pos + 1); } }, 'Überspringen');
+                const sum = h('span', { class: 'mut' });
+
+                // Zeilen bleiben an ihrem Platz, damit man sich nicht verklickt
+                const rows = needOf(id).map(n => {
+                    const num = h('span', { class: 'num' });
+                    const why = h('small');
+                    const btn = h('button', { class: 'btn', onclick: e => buy(e, n.type) });
+                    const li = h('li', { class: 'row' }, h('span', { class: 't' }, nameOf(n.type), why), num, btn);
+                    return { type: n.type, li, num, why, btn };
+                });
+                list.append(...rows.map(r => r.li));
+
+                buyEls = { id, rows, msg, main, prev, skip, sum, action: null };
+                ui.body.replaceChildren(
+                    h('div', { class: 'bar' },
+                        h('div', { style: 'flex:1' }, h('h3', null, b.caption),
+                            h('span', { class: 'mut' }, `${kindName(b)}, Wache ${S.pos + 1} von ${S.queue.length}`)),
+                        sum),
+                    msg, list);
+                ui.foot.replaceChildren(prev, main, skip);
+                updateBuyView();
+            }
+
+            function updateBuyView() {
+                if (S.view !== 'buy' || !buyEls) return;
+                const { rows, msg, main, prev, skip, sum } = buyEls;
+                const id = S.queue[S.pos];
+                if (buyEls.id !== id) return;
+                const need = new Map(needOf(id).map(n => [n.type, n]));
+                const ready = S.stationState === 'ready';
+                const locked = S.busy || !ready || Date.now() < S.pauseUntil;
+                renderCredits();
+                updateTrainingTab();
+
+                let cost = 0;
+                let next = null;
+                let blockedCount = 0;
+                for (const r of rows) {
+                    const n = need.get(r.type);
+                    const offer = S.market?.get(r.type);
+                    const tooPoor = S.credits !== null && offer?.price > S.credits;
+                    const can = !!offer?.enabled && !tooPoor;
+                    r.li.classList.toggle('done', !n.missing);
+                    r.num.textContent = S.counts.has(id) ? `${n.have} / ${n.want}` : `… / ${n.want}`;
+                    const lock = !ready || !n.missing || can ? ''
+                        : tooPoor ? 'Credits reichen nicht'
+                        : 'Vom Spiel gesperrt (Stellplatz, Ausbau oder Credits)';
+                    r.why.textContent = [lock, courseText(r.type, S.byId.get(id))].filter(Boolean).join('. ');
+                    r.btn.textContent = !n.missing ? 'Fertig'
+                        : offer?.price ? fmt(offer.price) : 'Kaufen';
+                    r.btn.setAttribute('aria-label', n.missing ? `${nameOf(r.type)} für ${offer?.price ? fmt(offer.price) : '?'} Credits kaufen` : `${nameOf(r.type)} vollständig`);
+                    r.btn.disabled = locked || !n.missing || !can;
+                    cost += n.missing * (offer?.price ?? 0);
+                    if (n.missing && !can) blockedCount += n.missing;
+                    if (n.missing && can && !next) next = { type: r.type, price: offer.price };
+                }
+                sum.textContent = cost ? `Noch ${fmt(cost)} Credits` : '';
+
+                const isLast = S.pos >= S.queue.length - 1;
+                prev.disabled = S.busy || S.pos === 0;
+                skip.disabled = S.busy || isLast;
+
+                if (S.stationState === 'loading') {
+                    main.textContent = 'Lade Wache …';
+                    main.disabled = true;
+                    buyEls.action = null;
+                } else if (S.stationState === 'error') {
+                    main.textContent = 'Wache neu laden';
+                    main.disabled = S.busy;
+                    buyEls.action = () => openStation(S.pos);
+                } else if (next) {
+                    main.textContent = `Kaufen: ${nameOf(next.type)}${next.price ? `, ${fmt(next.price)}` : ''}`;
+                    main.disabled = locked;
+                    buyEls.action = e => buy(e, next.type);
+                } else if (!isLast) {
+                    main.textContent = 'Nächste Wache';
+                    main.disabled = locked;
+                    buyEls.action = () => openStation(S.pos + 1);
+                } else {
+                    main.textContent = 'Zurück zur Auswahl';
+                    main.disabled = locked;
+                    buyEls.action = () => { S.targets.clear(); S.queue = []; goto('targets'); };
+                }
+
+                let m = S.message;
+                if (!m && ready && !next)
+                    m = blockedCount
+                        ? { kind: 'err', text: `${blockedCount} Fahrzeuge sind hier gerade nicht kaufbar.` }
+                        : { kind: 'ok', text: 'Diese Wache ist vollständig.' };
+                msg.className = `msg ${m?.kind ?? ''}`;
+                msg.textContent = [m?.text, S.bought ? `Bisher ${S.bought} gekauft, ${fmt(S.spent)} Credits.` : ''].filter(Boolean).join(' ');
+            }
+
+            /* Schritt 4: wer braucht noch ausgebildetes Personal? */
+            function renderTraining() {
+                const list = h('div');
+                const info = h('span', { class: 'grow' });
+                let progress = '';
+                let error = '';
+
+                const group = h('select', { 'aria-label': 'Gruppierung', onchange: () => {
+                    S.trainGroup = group.value;
+                    fill();
+                } }, h('option', { value: 'course' }, 'Nach Lehrgang'), h('option', { value: 'station' }, 'Nach Wache'));
+                group.value = S.trainGroup;
+
+                const refresh = h('button', { class: 'btn', onclick: async () => {
+                    if (S.busy) return;
+                    if (S.calc) { S.calc = 0; upd(); return; }
+                    const token = (S.calc = Date.now());
+                    const ids = [...new Set(openTraining().map(e => e.b))].slice(0, CFG.calcMax);
+                    error = '';
+                    try {
+                        for (let i = 0; i < ids.length; i++) {
+                            progress = `${i + 1} von ${ids.length}`;
+                            upd();
+                            await loadStationCounts(ids[i]);
+                            if (S.calc !== token) break;
+                        }
+                    } catch (e) {
+                        error = e.message;
+                    }
+                    if (S.calc === token) S.calc = 0;
+                    updateTrainingTab();
+                    if (list.isConnected) fill();
+                } });
+
+                const upd = () => {
+                    const open = openTraining();
+                    const stations = new Set(open.map(e => e.b)).size;
+                    const batch = Math.min(stations, CFG.calcMax);
+                    info.replaceChildren(
+                        h('div', null, `${open.length} ${open.length === 1 ? 'Fahrzeug' : 'Fahrzeuge'} in ${stations} ${stations === 1 ? 'Wache' : 'Wachen'} offen`),
+                        ...(error ? [h('div', { class: 'err' }, error)] : []));
+                    refresh.hidden = !S.calc && !stations;
+                    refresh.textContent = S.calc ? `Abbrechen (${progress})`
+                        : `Stand prüfen (${batch} ${batch === 1 ? 'Abfrage' : 'Abfragen'})`;
+                };
+
+                const row = (e, byCourse) => {
+                    const courses = coursesFor(e.t, e.building);
+                    const type = nameOf(e.t);
+                    const title = e.n && e.n !== type ? `${e.n} (${type})` : type;
+                    const people = c => persons(c.need);
+                    return h('li', { class: 'row' },
+                        h('span', { class: 't' }, title,
+                            h('small', null, byCourse
+                                ? `${e.building.caption}, ${people(byCourse)}`
+                                : courses.map(c => `${c.name}: ${people(c)}`).join(', '))),
+                        h('a', { class: 'btn', href: `/vehicles/${e.id}/zuweisung`, target: '_blank', rel: 'noopener' }, 'Zuweisen'),
+                        h('button', { class: 'btn', 'aria-label': `${title} als erledigt ausblenden`, onclick: () => {
+                            if (S.training[e.id]) S.training[e.id].done = true;
+                            writeStore({ training: S.training });
+                            updateTrainingTab();
+                            fill();
+                        } }, 'Erledigt'));
+                };
+
+                const fill = () => {
+                    const open = openTraining().sort((a, b) =>
+                        byName(a.building, b.building) || nameOf(a.t).localeCompare(nameOf(b.t), 'de', { numeric: true }));
+                    const groups = new Map();
+                    const add = (key, item) => groups.set(key, [...(groups.get(key) ?? []), item]);
+                    for (const e of open) {
+                        if (S.trainGroup === 'station') add(e.b, { e });
+                        else for (const c of coursesFor(e.t, e.building)) add(c.name, { e, c });
+                    }
+                    let entries = [...groups];
+                    if (S.trainGroup === 'course') entries.sort((a, b) => a[0].localeCompare(b[0], 'de'));
+                    list.replaceChildren(
+                        ...entries.map(([key, items]) => {
+                            const sum = items.reduce((n, x) => n + (x.c?.need ?? 0), 0);
+                            const station = S.trainGroup === 'station' && S.byId.get(key);
+                            return h('section', null,
+                                h('div', { class: 'bar grp' },
+                                    h('h3', { style: 'flex:1' }, station ? station.caption : key),
+                                    h('span', { class: 'mut' }, station
+                                        ? `${items.length} ${items.length === 1 ? 'Fahrzeug' : 'Fahrzeuge'}, Personal ${station.personal_count ?? '?'}`
+                                        : `${items.length} ${items.length === 1 ? 'Fahrzeug' : 'Fahrzeuge'}, ${persons(sum)}`)),
+                                h('ul', { class: 'list' }, items.map(x => row(x.e, x.c))));
+                        }),
+                        ...(entries.length ? [] : [h('p', { class: 'center mut' }, 'Nichts offen. Hier erscheinen Fahrzeuge mit Ausbildungsbedarf ohne ausreichend zugewiesenes Personal, sobald du ihre Wache zum Kaufen öffnest oder in Schritt 2 genau berechnest.')]));
+                    upd();
+                };
+                ui.body.replaceChildren(h('div', { class: 'bar' }, group), list);
+                ui.foot.replaceChildren(info, refresh);
+                fill();
+            }
+
+            /* ---------- Menüeintrag (unter dem Toolbox-Eintrag) ---------- */
+
+            // Ein noch aktives Einzel-Script würde mit eigenen Pausen parallel laufen: dessen Einstieg entfernen
+            function removeStandalone() {
+                document.getElementById('lss-wachen-ausstatter')?.remove();
+                const old = [...document.querySelectorAll('#menu_profile + .dropdown-menu a, body > button')]
+                    .find(a => a.textContent === 'Wachen-Ausstatter');
+                if (!old) return;
+                (old.closest('li') ?? old).remove();
+                ctx.warn('Einzel-Script "LSS Wachen-Ausstatter" ist noch aktiv, bitte in Tampermonkey ausschalten.');
+            }
+
+            function ensureMenu() {
+                removeStandalone();
+                if (document.getElementById('lsstb-wa-menu')) return;
+                const after = document.getElementById('lsstb-menu-item');
+                if (!after) return;
+                const li = after.cloneNode(false);
+                li.id = 'lsstb-wa-menu';
+                li.append(h('a', {
+                    href: '#',
+                    class: document.getElementById('lsstb-menu-link')?.className ?? '',
+                    onclick: e => { e.preventDefault(); open(); },
+                }, '🚒 Wachen-Ausstatter'));
+                after.after(li);
+            }
+
+            S.training = readStore().training ?? {};
+            const savedSort = readStore().dstSort;
+            if (Object.hasOwn(SORTS, savedSort ?? '')) S.dstSort = savedSort;
+            ensureMenu();
+            ctx.interval(ensureMenu, 2000);
+
+            ctx.onCleanup(() => {
+                close();
+                ui?.host.remove();
+                ui = null;
+                document.getElementById('lsstb-wa-menu')?.remove();
             });
             return { open };
         },
