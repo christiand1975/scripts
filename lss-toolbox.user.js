@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.15.0
+// @version      2.3.16.0
 // @author       christiand1975 (Grisu)
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter)
@@ -135,7 +135,7 @@
     // ======================================================================
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
-    const VERSION = '2.3.15.0';      // muss zur @version im Header passen
+    const VERSION = '2.3.16.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -292,8 +292,54 @@
             }
         }
 
+        // Kompletter Fahrzeugbestand, seitenweise über /api/v2/vehicles (die alte Gesamtliste /api/vehicles läuft bei
+        // sehr vielen Fahrzeugen in Timeouts/503). Ein gemeinsamer Bestand für Statuszähler, Statusübersicht und
+        // Fahrzeug-Abgleich; gemerkt werden nur die Felder, die diese Module brauchen.
+        const PAGE_SIZE = 10000;          // Höchstwert laut api-infos
+        const PAGE_PAUSE_MS = 400;
+        const slimVehicle = v => ({
+            id: v.id, caption: v.caption, vehicle_type: v.vehicle_type ?? v.vehicle_type_id,
+            vehicle_type_caption: v.vehicle_type_caption || '',
+            fms_real: Number(v.fms_real), fms_show: Number(v.fms_show ?? v.fms_real),
+            building_id: v.building_id, target_type: v.target_type || null, target_id: v.target_id || null,
+            tractive_vehicle_id: v.tractive_vehicle_id ?? null, tractive_random: !!v.tractive_random,
+        });
+        async function loadVehiclePages() {
+            const all = new Map();        // nach ID, falls sich Seiten beim Laden überschneiden
+            const seen = new Set();
+            let url = '/api/v2/vehicles?limit=' + PAGE_SIZE;
+            while (url && !seen.has(url)) {
+                if (seen.size) await new Promise(r => setTimeout(r, PAGE_PAUSE_MS));
+                seen.add(url);
+                const d = await http.json(url);
+                if (!d || typeof d.result !== 'object' || d.result === null) throw new Error('Unerwartetes Format bei ' + url);
+                Object.values(d.result).forEach(v => all.set(v.id, slimVehicle(v)));
+                const next = d.paging && d.paging.next_page;
+                if (!next) break;
+                const u = new URL(next, location.origin);
+                url = u.pathname + u.search;
+            }
+            return [...all.values()];
+        }
+        function allVehicles({ maxAge = 60000, force = false } = {}) {
+            const name = 'allVehicles';
+            const c = mem[name];
+            if (!force && c && Date.now() - c.t < maxAge) return Promise.resolve(c.data);
+            // Läuft im Hauptfenster schon ein Abruf, darauf warten. Abrufe aus Lightbox-Fenstern werden nicht geteilt:
+            // schließt sich so ein Fenster, würde sein Abruf nie fertig.
+            if (SHARED.vehiclesLoading) return SHARED.vehiclesLoading;
+            if (inflight.has(name)) return inflight.get(name);
+            const p = cached(name, 0, loadVehiclePages, { force: true });
+            if (IS_TOP) {
+                SHARED.vehiclesLoading = p;
+                const done = () => { if (SHARED.vehiclesLoading === p) SHARED.vehiclesLoading = null; };
+                p.then(done, done);
+            }
+            return p;
+        }
+
         return {
-            cached,
+            cached, allVehicles,
             buildings: o => cached('buildings', 60000, listLoader('/api/buildings'), o),
             allianceBuildings: o => cached('allianceBuildings', 60000, listLoader('/api/alliance_buildings'), o),
             lssmVehicles: () => lssm('vehicles', 'https://api.lss-manager.de/de_DE/vehicles'),
@@ -1044,7 +1090,7 @@
         }
     }
 
-    // Eigene Fahrzeuge: ID -> Typ-ID aus /api/vehicles. Typen ändern sich nie, daher dauerhaft gemerkt;
+    // Eigene Fahrzeuge: ID -> Typ-ID aus dem gemeinsamen Bestand (ctx.api.allVehicles). Typen ändern sich nie, daher dauerhaft gemerkt;
     // neu geladen höchstens einmal am Tag oder alle 10 min, wenn eine unbekannte eigene ID auftaucht.
     // Damit werden Anhänger und Zugfahrzeuge sicher erkannt, unabhängig davon, wie das Spiel sie anzeigt.
     let ownTypes = ctx.get('ownTypes', null);   // { t, map: id -> Typ-ID, tow: Anhänger-ID -> Zugfahrzeug-ID }
@@ -1054,9 +1100,7 @@
         const age = Date.now() - (ownTypes.t || 0);
         const due = age > 24 * 36e5 || (unknownIds.length && age > 10 * 60000);
         if (!due || ownTypesLoading) return ownTypesLoading || Promise.resolve(false);
-        ownTypesLoading = ctx.api.cached('vehicleTypesById.v2', 10 * 60000, async () => {
-            const list = await ctx.http.json('/api/vehicles');
-            if (!Array.isArray(list)) throw new Error('Unerwartetes Format bei /api/vehicles');
+        ownTypesLoading = ctx.api.allVehicles({ maxAge: 10 * 60000 }).then(list => {
             const map = {}, tow = {};
             list.forEach(v => {
                 const t = v.vehicle_type ?? v.vehicle_type_id;
@@ -1064,8 +1108,6 @@
                 // fest zugeordnetes Zugfahrzeug eines Anhängers (bei "zufällig" leer)
                 if (v.id != null && v.tractive_vehicle_id != null && !v.tractive_random) tow[v.id] = String(v.tractive_vehicle_id);
             });
-            return { map, tow };
-        }).then(({ map, tow }) => {
             ownTypes = { t: Date.now(), map, tow };
             ctx.set('ownTypes', ownTypes);
             return true;
@@ -1383,7 +1425,7 @@
             const unnamed = vehicles.filter(v => v.name === '?' && v.state !== 'atSite').length;
             const ticked = pageTicks();
             const warn = unnamed
-                ? `⚠ ${unnamed} Fahrzeuge ohne erkannten Typ (Typliste von api.lss-manager.de oder /api/vehicles noch nicht geladen)`
+                ? `⚠ ${unnamed} Fahrzeuge ohne erkannten Typ (Typliste von api.lss-manager.de oder Fahrzeugbestand noch nicht geladen)`
                 : (ticked && !vehicles.some(v => v.state === 'sel') ? `⚠ ${ticked} Haken gesetzt, aber keine Fahrzeug-Checkbox erkannt` : '');
             const extraOpen = extra.filter(e => e.v.state !== 'atSite');
 
@@ -8653,7 +8695,7 @@
                 return res;
             }
 
-            async function loadData(buildingId) {
+            async function loadData(buildingId, onProgress) {
                 ctx.api.lssmVehicles()
                     .then(d => Object.entries(d || {}).forEach(([id, t]) => { if (t && t.caption) lssmNames.set(id, t.caption); }))
                     .catch(() => { /* nur Rückfall, nicht nötig */ });
@@ -8661,18 +8703,32 @@
                 const buildings = new Map(list.map(b => [b.id, b]));
                 const building = buildings.get(buildingId);
                 if (!building) throw new Error('Das ist keines deiner Gebäude.');
-                return { building, buildings, vehicles: await loadVehicles(building, buildings) };
+                return { building, buildings, vehicles: await loadVehicles(building, buildings, { onProgress }) };
             }
 
-            async function loadVehicles(building, buildings) {
-                const read = async url => {
+            // Gebäude ohne eigene Fahrzeuge (Schulen, Krankenhaus, Leitstelle, Bereitstellungsraum, Verbandszellen)
+            const NO_VEHICLES = new Set([1, 3, 4, 7, 8, 10, 14, 16, 27]);
+            const READ_PAUSE_MS = 300;
+
+            /**
+             * Einzelne Wache: ein Abruf. Leitstelle: ihre Wachen nacheinander, nicht mehr alle Fahrzeuge des Accounts.
+             * only: nur diese Wachen lesen (Gegenprobe). onProgress(fertig, gesamt) === false bricht ab.
+             */
+            async function loadVehicles(building, buildings, { only = null, onProgress = null } = {}) {
+                const ids = building.building_type !== DISPATCH_TYPE ? [building.id]
+                    : [...buildings.values()]
+                        .filter(b => b.leitstelle_building_id === building.id && !NO_VEHICLES.has(b.building_type) && (!only || only.has(b.id)))
+                        .map(b => b.id);
+                const all = [];
+                for (let i = 0; i < ids.length; i++) {
+                    if (onProgress && onProgress(i, ids.length) === false) throw new Error('abgebrochen');
+                    if (i) await sleep(READ_PAUSE_MS);
+                    const url = `/api/buildings/${ids[i]}/vehicles`;
                     const d = await (await request(url)).json();
                     if (!Array.isArray(d)) throw new Error('Unerwartetes Format bei ' + url);
-                    return d;
-                };
-                if (building.building_type !== DISPATCH_TYPE) return read(`/api/buildings/${building.id}/vehicles`);
-                const all = await read('/api/vehicles');
-                return all.filter(v => buildings.get(v.building_id)?.leitstelle_building_id === building.id);
+                    all.push(...d);
+                }
+                return all;
             }
 
             /** Holt das Formular des Spiels, trägt den Namen ein und schickt es unverändert ab. */
@@ -8754,7 +8810,10 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
 
                 let data;
                 try {
-                    data = await loadData(buildingId);
+                    data = await loadData(buildingId, (done, total) => {
+                        if (dialog !== dlg) return false;   // Fenster geschlossen: nicht weiterladen
+                        if (total > 1) main.textContent = `Lade Fahrzeuge … Wache ${done + 1} von ${total}`;
+                    });
                 } catch (err) {
                     main.replaceChildren(h('p', { className: 'ltr-bad', textContent: `Laden fehlgeschlagen: ${err.message}` }));
                     return;
@@ -8958,7 +9017,14 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
                         const sentIds = new Set(sent.map(j => j.id));
                         status.textContent = 'Prüfe Ergebnis …';
                         try {
-                            data.vehicles = await loadVehicles(data.building, data.buildings);
+                            // nur die Wachen neu lesen, in denen etwas umbenannt wurde
+                            const touched = new Set(data.vehicles.filter(v => sentIds.has(v.id)).map(v => v.building_id));
+                            const fresh = await loadVehicles(data.building, data.buildings, {
+                                only: touched,
+                                onProgress: (i, n) => { if (n > 1) status.textContent = `Gegenprobe … Wache ${i + 1} von ${n}`; },
+                            });
+                            data.vehicles = data.building.building_type === DISPATCH_TYPE
+                                ? [...data.vehicles.filter(v => !touched.has(v.building_id)), ...fresh] : fresh;
                             const now = new Map(data.vehicles.map(v => [v.id, v.caption]));
                             confirmed = 0;
                             for (const job of sent) {
@@ -9028,7 +9094,7 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
 
     // ======================================================================
     // GEMEINSAM: Fahrzeugbestand mit Live-Status (für Statuszähler und Statusübersicht)
-    // Lädt /api/vehicles einmal und hält den Status danach über die Funkmeldungen des Spiels
+    // Lädt den gemeinsamen Bestand (api.allVehicles, seitenweise) einmal und hält den Status danach über die Funkmeldungen des Spiels
     // (window.radioMessage) aktuell. Alle 10 min wird zur Sicherheit neu geladen.
     // ======================================================================
     const STATUSES = [1, 2, 3, 4, 5, 6, 7, 9];
@@ -9043,11 +9109,8 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
         let loadedAt = 0, loading = null, hookWrapper = null, hookActive = false, hookOrig = null;
         let notifyTimer = null, reloadTimer = null, refreshTimer = null;
 
-        const pick = v => ({
-            id: v.id, caption: v.caption, vehicle_type: v.vehicle_type, vehicle_type_caption: v.vehicle_type_caption || '',
-            fms_real: Number(v.fms_real), fms_show: Number(v.fms_show ?? v.fms_real),
-            building_id: v.building_id, target_type: v.target_type || null, target_id: v.target_id || null,
-        });
+        let missed = [];                 // Funkmeldungen, die während des Ladens eintreffen
+
         function notify() {
             if (notifyTimer) return;
             notifyTimer = setTimeout(() => { notifyTimer = null; subs.forEach(cb => { try { cb(); } catch (e) { console.error('[LSS-Toolbox] Fleet', e); } }); }, 250);
@@ -9055,21 +9118,29 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
         function load(force) {
             if (loading) return loading;
             if (!force && loadedAt && Date.now() - loadedAt < 60000) return Promise.resolve(vehicles);
-            loading = http.json('/api/vehicles').then(list => {
-                if (!Array.isArray(list)) throw new Error('Unerwartetes Format bei /api/vehicles');
+            missed = [];
+            loading = api.allVehicles({ force: !!force }).then(list => {
                 vehicles.clear();
-                list.forEach(v => vehicles.set(v.id, pick(v)));
+                list.forEach(v => vehicles.set(v.id, v));
                 loadedAt = Date.now();
                 notify();
                 return vehicles;
-            }).finally(() => { loading = null; });
+            }).finally(() => {
+                loading = null;
+                // Das Laden dauert mehrere Seiten: inzwischen gemeldete Status auf den neuen Bestand anwenden
+                const late = missed;
+                missed = [];
+                if (loadedAt) late.forEach(onRadio);
+            });
             return loading;
         }
         // Funkmeldung eines eigenen Fahrzeugs: Status und Ziel übernehmen; unbekanntes Fahrzeug -> bald neu laden
         function onRadio(m) {
             if (!m || m.type !== 'vehicle_fms' || (window.user_id && m.user_id !== window.user_id)) return;
+            if (loading) missed.push(m);
             const v = vehicles.get(m.id);
             if (!v) {
+                if (loading || !loadedAt) return;   // Bestand kommt noch, kein zusätzliches Neuladen
                 if (!reloadTimer) reloadTimer = setTimeout(() => { reloadTimer = null; load(true).catch(() => {}); }, 30000);
                 return;
             }
