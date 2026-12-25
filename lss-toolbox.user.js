@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.16.0
-// @author       christiand1975 (Grisu)
+// @version      2.3.17.0
+// @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter)
 // @match        https://www.leitstellenspiel.de/*
@@ -24,7 +24,7 @@
  *    Massenausbau, Kauf -> Zuweisungs-Tab, Einstellungsphase-Automat, Wachen-Ausstatter
  *  - Lehrgangszuweiser: neu aufgebaut, Grundidee [LSS] Schooling Assigner (BOS-Ernie)
  *  - Personalzuweiser: BOS-Ernie / leeSalami (v2.6.8)
- *  - Personalbeschaffer: BOS-Ernie, angepasst (Grisu)
+ *  - Personalbeschaffer: BOS-Ernie, angepasst (Gr1su)
  *  - Ausbildungs-Mausschoner: Jan (jxn_30), v2026.06.04+1326
  *  - Zentrale Einstellungen: Neuschrieb, Idee und Vorlage [LSS] Central Settings (jxn_30)
  *  - MissionShare: Herkunft wird geklärt
@@ -40,6 +40,57 @@
  * FAIR USE
  *  Aktionen laufen nach Klick bzw. mit Pausen zwischen den Requests.
  *  Der Einstellungsphase-Automat läuft zeitgesteuert (Intervall einstellbar).
+ */
+
+/*
+ * INHALTSVERZEICHNIS
+ * So springst du zu einer Stelle: im Editor suchen (Strg+F), z. B. nach "MODUL 14:".
+ *
+ *  KONFIGURATION      Version und Update-Adresse
+ *  KERN:              An/Aus der Module, Einstellungen, Toolbox-Fenster
+ *  GEMEINSAMER KERN:  Abfragen ans Spiel, gemeinsame Listen (Gebäude, Fahrzeuge, Typen), Ausbildungs-Zuordnung (EDU)
+ *  MODUL 1:   Fahrzeug-Abgleich
+ *            Vergleicht im Einsatzfenster, was der Einsatz noch braucht, mit dem, was unterwegs, vor Ort oder angehakt ist.
+ *  MODUL 2:   Ausbildungscheck (Fahrzeugkauf)
+ *            Zeigt auf der Kaufseite, welche Ausbildungen die Wache hat, und markiert Fahrzeuge, für die Leute fehlen.
+ *  MODUL 3:   Personal-Übersicht
+ *            Zusätzlicher Tab in der Leitstelle: Personal, Ausbildungen und Fahrzeugbindung aller zugehörigen Wachen.
+ *  MODUL 4:   MissionShare
+ *            Gibt gefilterte Einsätze (Credits, Uhrzeit) im Verband frei, auf Wunsch mit einer Rückmeldung.
+ *  MODUL 5:   Massenausbau
+ *            Baut Erweiterungen für viele Wachen und setzt sie einsatzbereit.
+ *  MODUL 6:   Lehrgangszuweiser
+ *            Wählt auf Schulseiten eine bestimmte Anzahl Leute je Wache für einen Lehrgang aus.
+ *  MODUL 7:   Kauf → Zuweisungs-Tab
+ *            Führt nach dem Kauf durch die Personalzuweisung und zeigt dort nur Leute mit passender Ausbildung.
+ *  MODUL 8:   Einstellungsphase-Automat
+ *            Startet die Einstellungsphase (Personal werben) aller Gebäude neu.
+ *  MODUL 9:   Personalzuweiser
+ *            Weist auf der Zuweisungsseite passendes Personal zu (Haken-Knopf oder Taste K) und hebt es wieder auf (L).
+ *  MODUL 10:  Personalbeschaffer & Personalübersicht
+ *            Personalübersicht und Ausbildungsfilter auf der Personalseite einer Wache, Anwerbung für die BePo.
+ *  MODUL 11:  Ausbildungs-Mausschoner
+ *            Spart Klicks beim Starten vieler Lehrgänge und verwaltet freie Klassenräume.
+ *  MODUL 12:  Zentrale Einstellungen
+ *            Zellen- und Bettenfreigaben, Transporte, Zugfahrzeuge und Ausstattung für viele Gebäude auf einmal.
+ *  MODUL 13:  Fahrzeuge umbenennen
+ *            Benennt Fahrzeuge einer Wache oder Leitstelle nach einer Vorlage um, mit Vorschau und Rückgängig.
+ *  MODUL 14:  Statuszähler
+ *            Zeigt über dem Funk, wie viele Fahrzeuge in welchem Status sind.
+ *  MODUL 15:  Statusübersicht
+ *            Tabelle: welcher Fahrzeugtyp ist wie oft in welchem Status. Jede Zahl öffnet die Fahrzeugliste.
+ *  MODUL 16:  Wachen-Ausstatter
+ *            Kauft die Fahrzeuge einer Vorlage-Wache für andere Wachen nach und führt durch die Personalzuweisung.
+ *  NEUES MODUL        Vorlage für ein weiteres Modul
+ *  START              Update-Hinweis und Start der Module
+ *
+ * SELBST ETWAS ÄNDERN
+ *  - Suche nach "★ ANPASSBAR". Nur diese Werte sind zum Ändern gedacht, der Kommentar sagt, was geht.
+ *  - Ändere nur den Wert, nicht den Namen davor. Kommas, Klammern und Anführungszeichen stehen lassen.
+ *  - Texte stehen in '…'. Zahlen ohne Anführungszeichen, 1000 = 1 Sekunde.
+ *  - Pausen nicht verkürzen: Sie schützen das Spiel und deinen Account.
+ *  - Ein Update überschreibt Änderungen in Tampermonkey. Was bleiben soll, gehört in die Datei auf GitHub.
+ *  - Neue Version: die Nummer an zwei Stellen gleich erhöhen, bei @version ganz oben und bei VERSION.
  */
 
 /*
@@ -135,7 +186,8 @@
     // ======================================================================
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
-    const VERSION = '2.3.16.0';      // muss zur @version im Header passen
+    // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
+    const VERSION = '2.3.17.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -433,6 +485,7 @@
             'Wasserrettungsausbildung für Notfallsanitäter': 1,
         };
         // 'wiki': Zahl der Wiki gewinnt. 'max': der höhere Wert aus Wiki und LSSM-Daten (vorsichtiger).
+        // ★ ANPASSBAR: 'wiki' oder 'max' (rechnet vorsichtiger mit dem höheren Wert).
         const NEED_MODE = 'wiki';
 
         // Was braucht ein Fahrzeugtyp? LSSM-Regeln:
@@ -463,6 +516,7 @@
         // Eigene Abweichungen für Fahrzeugtypen ohne Lehrgangseintrag in den LSSM-Daten (gilt für beide Module), z. B.:
         //   41:  { eduName: 'FGr E',            min: 1 },
         //   124: { eduName: 'GW-Wasserrettung', min: 1 },
+        // ★ ANPASSBAR: fehlende Ausbildungen ergänzen, Beispiele stehen direkt darüber.
         const USER_OVERRIDES = {};
         Object.assign(MISSING_SCHOOLING, USER_OVERRIDES);
 
@@ -702,8 +756,13 @@
 
     // ======================================================================
     // MODUL 1: Fahrzeug-Abgleich (benötigt vs. unterwegs)
-    // Herkunft: eigenes Modul (christiand1975), mit KI-Unterstützung erstellt (Claude, ChatGPT, Gemini).
+    // Herkunft: eigenes Modul (Gr1su), mit KI-Unterstützung erstellt (Claude, ChatGPT, Gemini).
     // ======================================================================
+    // KURZ ERKLÄRT
+    //   Was es tut:   Vergleicht im Einsatzfenster, was der Einsatz noch braucht, mit dem, was unterwegs, vor Ort oder angehakt ist.
+    //   Wann es lädt: Beim Öffnen eines Einsatzes. Den kompletten Fahrzeugbestand etwa einmal am Tag, bei unbekannten Fahrzeugen öfter.
+    //   Braucht:      Gemeinsamer Fahrzeugbestand, Typliste des LSS-Managers.
+    //   Anpassbar:    HIDE_ORIGINAL (Suche nach "★ ANPASSBAR")
     register({
         id: 'fahrzeug-abgleich',
         name: 'Fahrzeug-Abgleich',
@@ -717,6 +776,7 @@
     // ---------- Einstellungen ----------
     const SOURCE_ID = 'missing_text';
     const BOX_ID = 'lss-abgleich';
+    // ★ ANPASSBAR: true blendet den Originaltext der fehlenden Fahrzeuge aus.
     const HIDE_ORIGINAL = false;
 
     // Zuordnung Anforderung -> Fahrzeugtyp (nur nötig, wenn Namen nicht gleich lauten).
@@ -1527,8 +1587,13 @@
 
     // ======================================================================
     // MODUL 2: Ausbildungscheck – Fahrzeugkauf
-    // Herkunft: eigenes Modul (christiand1975), mit KI-Unterstützung erstellt (Claude, ChatGPT, Gemini).
+    // Herkunft: eigenes Modul (Gr1su), mit KI-Unterstützung erstellt (Claude, ChatGPT, Gemini).
     // ======================================================================
+    // KURZ ERKLÄRT
+    //   Was es tut:   Zeigt auf der Kaufseite, welche Ausbildungen die Wache hat, und markiert Fahrzeuge, für die Leute fehlen.
+    //   Wann es lädt: Beim Öffnen der Kaufseite, nur für diese eine Wache.
+    //   Braucht:      Ausbildungs-Zuordnung (EDU, weiter oben), Typliste des LSS-Managers.
+    //   Anpassbar:    nichts im Code
     register({
         id: 'ausbildungscheck',
         name: 'Ausbildungscheck (Fahrzeugkauf)',
@@ -1833,8 +1898,13 @@
 
     // ======================================================================
     // MODUL 3: Personal-Übersicht (Tab in der Leitstelle)
-    // Herkunft: eigenes Modul (Grisu), mit KI-Unterstützung erstellt (Claude, ChatGPT, Gemini).
+    // Herkunft: eigenes Modul (Gr1su), mit KI-Unterstützung erstellt (Claude, ChatGPT, Gemini).
     // ======================================================================
+    // KURZ ERKLÄRT
+    //   Was es tut:   Zusätzlicher Tab in der Leitstelle: Personal, Ausbildungen und Fahrzeugbindung aller zugehörigen Wachen.
+    //   Wann es lädt: Erst beim Anklicken des Tabs, dann jede Wache dieser Leitstelle.
+    //   Braucht:      Gebäudeliste.
+    //   Anpassbar:    nichts im Code
     register({
         id: 'personal-uebersicht',
         name: 'Personal-Übersicht',
@@ -2450,6 +2520,11 @@
     // Herkunft: TODO – Original-Autor und Link eintragen (wird geklärt).
     // Lizenz: unbekannt, vor Veröffentlichung klären.
     // ======================================================================
+    // KURZ ERKLÄRT
+    //   Was es tut:   Gibt gefilterte Einsätze (Credits, Uhrzeit) im Verband frei, auf Wunsch mit einer Rückmeldung.
+    //   Wann es lädt: Nur nach Klick auf "Freigeben". Dann nacheinander alle gefilterten Einsätze.
+    //   Braucht:      jQuery des Spiels. Filter und Texte stellst du im Fenster ein.
+    //   Anpassbar:    SHARE_DELAY_MS, filterByMission (Suche nach "★ ANPASSBAR")
     register({
         id: 'missionshare',
         name: 'MissionShare',
@@ -2464,6 +2539,7 @@
     const NS = '.lsstbMissionShare';   // Namensraum, damit alle Handler beim Ausschalten sauber entfernt werden
 
     // Einsatznamen filtern – nur Einsätze mit diesen Namen teilen
+    // ★ ANPASSBAR: true teilt nur Einsätze, die in der Liste darunter stehen. Die Liste darfst du ergänzen.
     const filterByMission = false; //true - Filter wird benutzt -- false - Filter wird ignoriert
     const allowedMissions = [
         "Brückeneinsturz (Groß)",
@@ -2952,6 +3028,7 @@
 
     // Mission Share
     // Pause zwischen den einzelnen Freigaben (in Millisekunden)
+    // ★ ANPASSBAR: darf größer werden, nicht kleiner.
     const SHARE_DELAY_MS = 500;
     const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -3012,8 +3089,13 @@
 
     // ======================================================================
     // MODUL 5: Massenausbau (Erweiterungen bauen / einsatzbereit setzen)
-    // Herkunft: eigenes Modul (christiand1975), mit KI-Unterstützung erstellt (Claude, ChatGPT, Gemini).
+    // Herkunft: eigenes Modul (Gr1su), mit KI-Unterstützung erstellt (Claude, ChatGPT, Gemini).
     // ======================================================================
+    // KURZ ERKLÄRT
+    //   Was es tut:   Baut Erweiterungen für viele Wachen und setzt sie einsatzbereit.
+    //   Wann es lädt: Nur nach dem Öffnen und Klicken im eigenen Fenster. Scan-Ergebnisse werden 15 Minuten gemerkt.
+    //   Braucht:      Gebäudeliste.
+    //   Anpassbar:    CACHE_TTL (Suche nach "★ ANPASSBAR")
     register({
         id: 'massenausbau',
         name: 'Massenausbau',
@@ -3172,6 +3254,7 @@
 
         // ---------- Einstellungen für den Scan ----------
         const CONCURRENCY = 3;                 // gleichzeitige Requests (zusätzlich drosselt die Warteschlange des Kerns)
+        // ★ ANPASSBAR: wie lange der Scan gemerkt wird. Die 15 sind Minuten.
         const CACHE_TTL = 15 * 60 * 1000;      // Scan-Ergebnisse 15 Minuten wiederverwenden
         const CACHE_KEY = 'mx-scan-cache-v2';
 
@@ -3834,6 +3917,11 @@
     // - Diagnose-Log pro Wache (warum wurde wer übersprungen).
     // - Eigener Cleanup, keine fremden Spiel-Handler werden entfernt.
     // ======================================================================
+    // KURZ ERKLÄRT
+    //   Was es tut:   Wählt auf Schulseiten eine bestimmte Anzahl Leute je Wache für einen Lehrgang aus.
+    //   Wann es lädt: Auf Schul- und Lehrgangsseiten.
+    //   Braucht:      Personenauswahl des Spiels, Gebäudeliste.
+    //   Anpassbar:    nichts im Code
     register({
         id: 'lehrgangszuweiser',
         name: 'Lehrgangszuweiser',
@@ -4396,7 +4484,7 @@
 
     // ======================================================================
     // MODUL 7: Kauf -> Zuweisungs-Tab
-    // Herkunft: eigenes Modul (christiand1975), mit KI-Unterstützung erstellt (Claude, ChatGPT, Gemini).
+    // Herkunft: eigenes Modul (Gr1su), mit KI-Unterstützung erstellt (Claude, ChatGPT, Gemini).
     // Der Kauf läuft unverändert über die normalen Kauf-Knöpfe des Spiels.
     //   - Kaufseite: Klickst du bei einem Fahrzeug mit Ausbildungsbedarf auf Kaufen, öffnet sich EIN Tab (Warteschlange).
     //     Weitere Käufe kommen in dieselbe Warteschlange, ohne neuen Tab. Der Tab springt nacheinander in die
@@ -4405,6 +4493,11 @@
     //   - Zuweisungsseite: zeigt nur Personal mit der passenden Ausbildung (Knopf "Alle anzeigen" hebt den Filter auf).
     // Einfügen direkt VOR dem Block "NEUES MODUL HINZUFÜGEN" (alte Version des Moduls "kaufcheck" ersetzen).
     // ======================================================================
+    // KURZ ERKLÄRT
+    //   Was es tut:   Führt nach dem Kauf durch die Personalzuweisung und zeigt dort nur Leute mit passender Ausbildung.
+    //   Wann es lädt: Nach dem Kauf und auf jeder Zuweisungsseite, auch im Fenster des Wachen-Ausstatters.
+    //   Braucht:      Ausbildungs-Zuordnung (EDU, weiter oben), Typliste des LSS-Managers.
+    //   Anpassbar:    nichts im Code
     register({
         id: 'kaufcheck',
         name: 'Kauf → Zuweisungs-Tab',
@@ -4928,10 +5021,15 @@
 
     // ======================================================================
     // MODUL 8: Einstellungsphase-Automat
-    // Herkunft: eigenes Modul (christiand1975), mit KI-Unterstützung erstellt (Claude, ChatGPT, Gemini).
+    // Herkunft: eigenes Modul (Gr1su), mit KI-Unterstützung erstellt (Claude, ChatGPT, Gemini).
     // Erneuert im Hintergrund die Einstellungsphase (Personal werben) aller Gebäude.
     // Läuft nur auf der Startseite (/), damit nicht jeder Tab/iframe mitarbeitet.
     // ======================================================================
+    // KURZ ERKLÄRT
+    //   Was es tut:   Startet die Einstellungsphase (Personal werben) aller Gebäude neu.
+    //   Wann es lädt: Von selbst im Hintergrund, solange die Startseite offen ist. Ruft dabei jedes Gebäude einzeln ab.
+    //   Braucht:      Gebäudeliste. Einstellungen unten links im Spiel.
+    //   Anpassbar:    DEFAULTS (Suche nach "★ ANPASSBAR")
     register({
         id: 'hire',
         name: 'Einstellungsphase-Automat',
@@ -4945,6 +5043,7 @@
             ctx.onCleanup(() => { alive = false; });
 
             const DEFAULTS = {
+                // ★ ANPASSBAR: Startwerte. Sie gelten nur, solange im Spiel nichts eingestellt ist, dort geht es einfacher.
                 days: 3,                 // 1, 2 oder 3 Tage werben
                 requestGapMs: 700,       // Pause zwischen Requests
                 runEveryH: 6,            // automatischer Durchlauf höchstens alle X Stunden
@@ -5104,6 +5203,11 @@
     // Lizenz: BSD-3-Clause (Text im Lizenzblock am Dateianfang).
     // Benötigt API-Speicher.user.js (wird über @require geladen).
     // ======================================================================
+    // KURZ ERKLÄRT
+    //   Was es tut:   Weist auf der Zuweisungsseite passendes Personal zu (Haken-Knopf oder Taste K) und hebt es wieder auf (L).
+    //   Wann es lädt: Nur nach Klick oder Taste. Ein Klick weist dabei mehrere Leute zu.
+    //   Braucht:      API-Speicher (@require). Fremdes Script, möglichst nicht verändern.
+    //   Anpassbar:    die vier Tasten (…_HOTKEY) (Suche nach "★ ANPASSBAR")
     register({
         id: 'personalzuweiser',
         name: 'Personalzuweiser',
@@ -5130,6 +5234,7 @@
               'use strict';
 
               // You can customize the hotkeys according to your needs. Helpful tool to find the codes: https://www.toptal.com/developers/keycode
+              // ★ ANPASSBAR: Tasten für Zuweisen, Zurücksetzen und Blättern, z. B. 'KeyJ' für J.
               const ASSIGN_PERSONNEL_HOTKEY = 'KeyK';
               const RESET_PERSONNEL_HOTKEY = 'KeyL';
               const PREVIOUS_HOTKEY = 'ArrowLeft';
@@ -5610,10 +5715,15 @@
     });
 
     // ======================================================================
-    // MODUL 10: Personalbeschaffer / Personal-Übersicht (BOS-Ernie / Grisu, v3.1.0)
-    // Herkunft: Personalbeschaffer von BOS-Ernie, angepasst von Grisu (v3.1.0).
+    // MODUL 10: Personalbeschaffer / Personal-Übersicht (BOS-Ernie / Gr1su, v3.1.0)
+    // Herkunft: Personalbeschaffer von BOS-Ernie, angepasst von Gr1su (v3.1.0).
     // Lizenz: BSD-3-Clause, beim Original noch zu bestätigen (Text im Lizenzblock am Dateianfang).
     // ======================================================================
+    // KURZ ERKLÄRT
+    //   Was es tut:   Personalübersicht und Ausbildungsfilter auf der Personalseite einer Wache, Anwerbung für die BePo.
+    //   Wann es lädt: Auf der Personalseite (/hire).
+    //   Braucht:      Personenauswahl des Spiels. Basiert auf fremdem Script, möglichst nicht verändern.
+    //   Anpassbar:    nichts im Code
     register({
         id: 'personalbeschaffer',
         name: 'Personalbeschaffer & Personalübersicht',
@@ -6421,6 +6531,11 @@
     // Herkunft: Ausbildungs-Mausschoner von Jan (jxn_30), v2026.06.04+1326, in Toolbox-Kontext angepasst.
     // Lizenz: MIT, Copyright (c) 2025 jxn_30 (Text im Lizenzblock am Dateianfang).
     // ======================================================================
+    // KURZ ERKLÄRT
+    //   Was es tut:   Spart Klicks beim Starten vieler Lehrgänge und verwaltet freie Klassenräume.
+    //   Wann es lädt: Auf Schulseiten mit Ausbildungsformular.
+    //   Braucht:      Gebäudeliste. Fremdes Script, möglichst nicht verändern.
+    //   Anpassbar:    SETTING_SHOW_CONFIRM_DIALOG (Suche nach "★ ANPASSBAR")
     register({
         id: 'ausbildungs-mausschoner',
         name: 'Ausbildungs-Mausschoner',
@@ -6472,6 +6587,7 @@
             /* global $ */
 
             // EINSTELLUNG: Soll ein Bestätigungsdialog vor dem Ausbilden angezeigt werden?
+            // ★ ANPASSBAR: false startet Lehrgänge ohne Rückfrage.
             const SETTING_SHOW_CONFIRM_DIALOG = true; // true: Bestätigungsdialog vor dem Ausbilden anzeigen.
             //                                           false: Keinen Bestätigungsdialog anzeigen, sondern direkt ausbilden.
             // ENDE DER EINSTELLUNGEN! DA DRUNTER LIEBER NICHTS ÄNDERN!
@@ -7698,6 +7814,11 @@
     //   gew\u00e4hlte Typ stehen kann (bei sehr vielen Fahrzeugen ist die Gesamtliste unbrauchbar).
     // - Eigene Tabs, eigenes Overlay: keine Abh\u00e4ngigkeit von Bootstrap-JS.
     // ======================================================================
+    // KURZ ERKLÄRT
+    //   Was es tut:   Zellen- und Bettenfreigaben, Transporte, Zugfahrzeuge und Ausstattung für viele Gebäude auf einmal.
+    //   Wann es lädt: Nur im eigenen Fenster. Fahrzeuge nur aus Wachen, in denen der gewählte Typ stehen kann.
+    //   Braucht:      Gebäudeliste, Typliste des LSS-Managers.
+    //   Anpassbar:    nichts im Code
     register({
         id: 'zentrale-einstellungen',
         name: 'Zentrale Einstellungen',
@@ -8546,6 +8667,11 @@
     // Vorlagen aus dem LSS-Manager V3 ({old}, {vehicleType}, {tagging} …) funktionieren unverändert.
     // Einstellungen liegen wie im Einzel-Script unter "lssToolbox_rename", vorhandene Vorlagen bleiben also erhalten.
     // ======================================================================
+    // KURZ ERKLÄRT
+    //   Was es tut:   Benennt Fahrzeuge einer Wache oder Leitstelle nach einer Vorlage um, mit Vorschau und Rückgängig.
+    //   Wann es lädt: Nur nach Klick auf den Knopf. Bei einer Leitstelle alle zugehörigen Wachen nacheinander.
+    //   Braucht:      Gebäudeliste, Typliste des LSS-Managers. Vorlagen stellst du im Fenster ein.
+    //   Anpassbar:    DELAY_MS (Suche nach "★ ANPASSBAR")
     register({
         id: 'fahrzeuge-umbenennen',
         name: 'Fahrzeuge umbenennen',
@@ -8558,6 +8684,7 @@
             const STORE_KEY = 'lssToolbox_rename';
             const MIN_LEN = 2;
             const MAX_LEN = 150;
+            // ★ ANPASSBAR: darf größer werden, nicht kleiner.
             const DELAY_MS = 250;          // Pause zwischen zwei Fahrzeugen
             const MAX_ERRORS_IN_ROW = 3;   // danach bricht das Speichern ab
             const DISPATCH_TYPE = 7;       // Gebäudetyp Leitstelle
@@ -9200,6 +9327,11 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
     // Herkunft: Idee nach dem "Statuszähler" des LSS-Manager V3/V4 (LSS-Manager-Team,
     //   https://github.com/LSS-Manager, Lizenz CC BY-NC-SA 4.0). Danke! Der Code hier ist eigenständig geschrieben.
     // ======================================================================
+    // KURZ ERKLÄRT
+    //   Was es tut:   Zeigt über dem Funk, wie viele Fahrzeuge in welchem Status sind.
+    //   Wann es lädt: Beim Start den kompletten Fahrzeugbestand, danach alle 10 Minuten. Dazwischen zählt der Funk mit.
+    //   Braucht:      Gemeinsamer Fahrzeugbestand (Fleet). Einstellungen über das Zahnrad im Spiel.
+    //   Anpassbar:    nichts im Code
     register({
         id: 'status-zaehler',
         name: 'Statuszähler',
@@ -9314,6 +9446,11 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
     // Herkunft: Idee nach der "Statusübersicht" im Dashboard des LSS-Manager V4 (LSS-Manager-Team,
     //   https://github.com/LSS-Manager, Lizenz CC BY-NC-SA 4.0). Danke! Der Code hier ist eigenständig geschrieben.
     // ======================================================================
+    // KURZ ERKLÄRT
+    //   Was es tut:   Tabelle: welcher Fahrzeugtyp ist wie oft in welchem Status. Jede Zahl öffnet die Fahrzeugliste.
+    //   Wann es lädt: Beim Öffnen. Läuft der Statuszähler, nutzt sie dessen Bestand mit.
+    //   Braucht:      Gemeinsamer Fahrzeugbestand (Fleet), Gebäudeliste.
+    //   Anpassbar:    nichts im Code
     register({
         id: 'status-uebersicht',
         name: 'Statusübersicht',
@@ -9672,13 +9809,18 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
 
     // ======================================================================
     // MODUL 16: Wachen-Ausstatter (Vorlage -> Zielwachen -> fehlende Fahrzeuge abklicken)
-    // Herkunft: eigenes Modul (christiand1975), mit KI-Unterstützung erstellt (Claude). Stand: Einzel-Script v1.4.0.
+    // Herkunft: eigenes Modul (Gr1su), mit KI-Unterstützung erstellt (Claude). Stand: Einzel-Script v1.4.0.
     // Grundregeln (bitte beim Weiterbauen beibehalten):
     //   - Jeder Kauf braucht einen eigenen, echten Klick: keine Schleife, keine Warteschlange, kein "Alles kaufen".
     //   - Klicks während eines laufenden Kaufs oder der Pause (mind. 1 s) verfallen, sie werden nicht nachgeholt.
     //   - Es wird nur der Credits-Link benutzt, den die Marktseite des Spiels selbst anbietet, nie Coins.
     //   - Ein fehlgeschlagener Kauf wird nie automatisch wiederholt.
     // ======================================================================
+    // KURZ ERKLÄRT
+    //   Was es tut:   Kauft die Fahrzeuge einer Vorlage-Wache für andere Wachen nach und führt durch die Personalzuweisung.
+    //   Wann es lädt: Nur im eigenen Fenster. Fahrzeuge immer nur von der Wache, um die es gerade geht.
+    //   Braucht:      Gebäudeliste, Typliste des LSS-Managers, Ausbildungs-Zuordnung (EDU).
+    //   Anpassbar:    CFG (Suche nach "★ ANPASSBAR")
     register({
         id: 'wachen-ausstatter',
         name: 'Wachen-Ausstatter',
@@ -9687,6 +9829,7 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
         match: loc => IS_TOP && (loc.pathname === '/' || loc.pathname === ''),
 
         init(ctx) {
+            // ★ ANPASSBAR: Pausen dürfen größer werden, nicht kleiner.
             const CFG = {
                 buyPauseMs: 1000, // Mindestabstand zwischen zwei Käufen
                 buyJitterMs: 300, // zufälliger Aufschlag
@@ -9731,6 +9874,7 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
                 staff: {}, // Fahrzeugtyp -> LSSM-Daten, nur für Typen mit Ausbildungsbedarf
                 training: {}, // Fahrzeug-ID -> { b: Wache, t: Typ, n: Name, max, done }
                 trainGroup: 'course',
+                assign: null, // Zuweisung im Fenster: { order: [Fahrzeug-IDs], pos }
                 calc: 0, // Kennung der laufenden Kostenberechnung, 0 = keine
                 credits: null,
                 source: null,
@@ -10164,6 +10308,9 @@ nav button { flex: 1; padding: 4px 6px; min-height: 44px; border: 0; border-bott
 nav button[aria-current] { color: var(--fg); font-weight: 600; border-bottom-color: var(--acc); }
 nav button:disabled { opacity: .5; cursor: default; }
 main { flex: 1; overflow: auto; padding: 14px 16px; }
+main.framed { padding: 0; overflow: hidden; }
+main iframe { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
+.dlg:has(main.framed) { width: min(1100px, 100%); height: 100%; }
 footer { border-top: 1px solid var(--line); padding: 12px 16px; display: flex; gap: 10px; align-items: center; }
 footer .grow { flex: 1; min-width: 0; color: var(--mut); }
 .btn { font: inherit; min-height: 40px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--soft); color: var(--fg); cursor: pointer; }
@@ -10213,7 +10360,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 const back = h('div', { class: 'back', hidden: true },
                     h('div', { class: 'dlg', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Wachen-Ausstatter' },
                         h('header', null, h('h2', null, 'Wachen-Ausstatter'), credits,
-                            h('button', { class: 'btn', title: 'Bestand neu laden', onclick: () => { if (!S.busy && S.loaded && S.stationState !== 'loading') { S.calc = 0; S.view = S.view === 'buy' ? 'targets' : S.view; loadAll(true); } } }, 'Neu laden'),
+                            h('button', { class: 'btn', title: 'Bestand neu laden', onclick: () => { if (!S.busy && S.loaded && S.stationState !== 'loading') { S.calc = 0; S.assign = null; S.view = S.view === 'buy' ? 'targets' : S.view; loadAll(true); } } }, 'Neu laden'),
                             h('button', { class: 'btn', onclick: close }, 'Schließen')),
                         nav, body, foot));
                 // Gehaltene Enter-/Leertaste darf keine Kaufserie auslösen
@@ -10240,12 +10387,14 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             function close() {
                 S.calc = 0;
                 if (!ui) return;
+                if (S.assign) { leaveAssign(); ui.body.replaceChildren(); }
                 ui.back.hidden = true;
                 opener?.focus?.();
             }
 
             function setBody(...els) {
                 if (!ui) return;
+                ui.body.classList.remove('framed');
                 ui.nav.replaceChildren();
                 ui.foot.replaceChildren();
                 ui.body.replaceChildren(...els);
@@ -10254,6 +10403,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             function goto(view) {
                 if (S.busy) return;
                 S.calc = 0;
+                leaveAssign();
                 S.view = view;
                 render();
             }
@@ -10272,6 +10422,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 );
                 updateTrainingTab();
                 renderCredits();
+                ui.body.classList.remove('framed');
                 ui.body.scrollTop = 0;
                 ({ source: renderSource, targets: renderTargets, buy: renderBuy, training: renderTraining })[S.view]();
             }
@@ -10567,8 +10718,58 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 msg.textContent = [m?.text, S.bought ? `Bisher ${S.bought} gekauft, ${fmt(S.spent)} Credits.` : ''].filter(Boolean).join(' ');
             }
 
+            /*
+             * Zuweisung direkt im Fenster: zeigt die Zuweisungsseite des Spiels in einem Rahmen. Darin laufen auch die
+             * Module "Kauf -> Zuweisungs-Tab" (filtert auf passendes Personal) und "Personalzuweiser", wenn sie an sind.
+             * Zugewiesen wird nur dort und nur durch Klicks, dieses Modul klickt selbst nichts an.
+             */
+            function renderAssign() {
+                const { order, pos } = S.assign;
+                const id = order[pos];
+                const e = S.training[id];
+                const b = e && S.byId.get(e.b);
+                if (!b) { S.assign = null; renderTraining(); return; }
+                // nächstes noch offenes Fahrzeug, inzwischen versorgte überspringen
+                const nextPos = order.findIndex((v, i) => i > pos && S.training[v] && !S.training[v].done);
+                const what = coursesFor(e.t, b).map(c => `${c.need}× ${c.name}`).join(', ');
+                const hint = h('div', { class: 'err', role: 'status' });
+                const frame = h('iframe', { src: `/vehicles/${id}/zuweisung`, title: `Personal zuweisen: ${e.n || nameOf(e.t)}` });
+                frame.addEventListener('load', () => {
+                    let vid = null;
+                    try { vid = frame.contentWindow.location.pathname.match(/^\/vehicles\/(\d+)/)?.[1]; } catch (err) { /* fremde Seite */ }
+                    hint.textContent = vid === id ? '' : 'Im Rahmen ist gerade eine andere Seite offen.';
+                });
+                ui.body.classList.add('framed');
+                ui.body.replaceChildren(frame);
+                ui.foot.replaceChildren(
+                    h('div', { class: 'grow' },
+                        h('div', { class: 'sum' }, `${e.n || nameOf(e.t)}, ${b.caption}`),
+                        h('div', null, `${pos + 1} von ${order.length}. Benötigt: ${what}`), hint),
+                    h('button', { class: 'btn', onclick: () => { leaveAssign(); render(); } }, 'Zur Liste'),
+                    h('button', { class: 'btn pri', disabled: nextPos < 0, onclick: () => {
+                        recheck(e.b);
+                        S.assign = { order, pos: nextPos };
+                        render();
+                    } }, 'Nächstes Fahrzeug'));
+            }
+
+            // Wache neu abfragen, damit versorgte Fahrzeuge aus der Liste verschwinden
+            function recheck(buildingId) {
+                loadStationCounts(buildingId).then(() => {
+                    updateTrainingTab();
+                    if (ui && S.view === 'training' && !S.assign && !S.calc) render();
+                }).catch(err => ctx.warn('Stand der Wache nicht prüfbar:', err));
+            }
+            function leaveAssign() {
+                if (!S.assign) return;
+                const e = S.training[S.assign.order[S.assign.pos]];
+                S.assign = null;
+                if (e) recheck(e.b);
+            }
+
             /* Schritt 4: wer braucht noch ausgebildetes Personal? */
             function renderTraining() {
+                if (S.assign) { renderAssign(); return; }
                 const list = h('div');
                 const info = h('span', { class: 'grow' });
                 let progress = '';
@@ -10613,6 +10814,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                         : `Stand prüfen (${batch} ${batch === 1 ? 'Abfrage' : 'Abfragen'})`;
                 };
 
+                let order = [];   // Fahrzeuge in der angezeigten Reihenfolge, zum Weiterblättern beim Zuweisen
                 const row = (e, byCourse) => {
                     const courses = coursesFor(e.t, e.building);
                     const type = nameOf(e.t);
@@ -10623,7 +10825,11 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                             h('small', null, byCourse
                                 ? `${e.building.caption}, ${people(byCourse)}`
                                 : courses.map(c => `${c.name}: ${people(c)}`).join(', '))),
-                        h('a', { class: 'btn', href: `/vehicles/${e.id}/zuweisung`, target: '_blank', rel: 'noopener' }, 'Zuweisen'),
+                        h('button', { class: 'btn', 'aria-label': `Personal für ${title} zuweisen`, onclick: () => {
+                            S.calc = 0;
+                            S.assign = { order, pos: order.indexOf(e.id) };
+                            render();
+                        } }, 'Zuweisen'),
                         h('button', { class: 'btn', 'aria-label': `${title} als erledigt ausblenden`, onclick: () => {
                             if (S.training[e.id]) S.training[e.id].done = true;
                             writeStore({ training: S.training });
@@ -10643,6 +10849,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     }
                     let entries = [...groups];
                     if (S.trainGroup === 'course') entries.sort((a, b) => a[0].localeCompare(b[0], 'de'));
+                    order = [...new Set(entries.flatMap(([, items]) => items.map(x => x.e.id)))];
                     list.replaceChildren(
                         ...entries.map(([key, items]) => {
                             const sum = items.reduce((n, x) => n + (x.c?.need ?? 0), 0);
