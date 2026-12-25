@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.17.0
+// @version      2.3.20.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter)
@@ -80,7 +80,7 @@
  *  MODUL 15:  Statusübersicht
  *            Tabelle: welcher Fahrzeugtyp ist wie oft in welchem Status. Jede Zahl öffnet die Fahrzeugliste.
  *  MODUL 16:  Wachen-Ausstatter
- *            Kauft die Fahrzeuge einer Vorlage-Wache für andere Wachen nach und führt durch die Personalzuweisung.
+ *            Kauft die Fahrzeuge einer Vorlage-Wache für andere Wachen nach und weist ausgebildetes Personal zu.
  *  NEUES MODUL        Vorlage für ein weiteres Modul
  *  START              Update-Hinweis und Start der Module
  *
@@ -187,7 +187,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.3.17.0';      // muss zur @version im Header passen
+    const VERSION = '2.3.20.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -9815,16 +9815,19 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
     //   - Klicks während eines laufenden Kaufs oder der Pause (mind. 1 s) verfallen, sie werden nicht nachgeholt.
     //   - Es wird nur der Credits-Link benutzt, den die Marktseite des Spiels selbst anbietet, nie Coins.
     //   - Ein fehlgeschlagener Kauf wird nie automatisch wiederholt.
+    //   - Personal: ein Klick auf "Zuweisen" gilt für genau ein Fahrzeug, es gibt kein "Alle zuweisen". Genommen wird nur,
+    //     wer frei ist und die passende Ausbildung hat, und zwar für alle Sitzplätze. Reicht es nicht, werden die vorhandenen
+    //     zugewiesen und das Fahrzeug wird auf Status 6 gesetzt.
     // ======================================================================
     // KURZ ERKLÄRT
-    //   Was es tut:   Kauft die Fahrzeuge einer Vorlage-Wache für andere Wachen nach und führt durch die Personalzuweisung.
+    //   Was es tut:   Kauft die Fahrzeuge einer Vorlage-Wache für andere Wachen nach und weist ausgebildetes Personal zu.
     //   Wann es lädt: Nur im eigenen Fenster. Fahrzeuge immer nur von der Wache, um die es gerade geht.
     //   Braucht:      Gebäudeliste, Typliste des LSS-Managers, Ausbildungs-Zuordnung (EDU).
     //   Anpassbar:    CFG (Suche nach "★ ANPASSBAR")
     register({
         id: 'wachen-ausstatter',
         name: 'Wachen-Ausstatter',
-        description: 'Fahrzeuge einer Vorlage-Wache für andere Wachen nachkaufen: ein Klick pro Fahrzeug, mit Kostenvorschau und Liste der nötigen Ausbildungen.',
+        description: 'Fahrzeuge einer Vorlage-Wache für andere Wachen nachkaufen: ein Klick pro Fahrzeug, mit Kostenvorschau. Ausgebildetes Personal zuweisen, ohne passendes Personal Status 6.',
         where: 'Hauptseite (Spielmenü)',
         match: loc => IS_TOP && (loc.pathname === '/' || loc.pathname === ''),
 
@@ -9835,6 +9838,7 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
                 buyJitterMs: 300, // zufälliger Aufschlag
                 readPauseMs: 400, // Abstand zwischen reinen Abfragen
                 blockedMs: 60000, // Pause, wenn der Server "429 zu viele Anfragen" meldet
+                assignPauseMs: 1000, // Mindestabstand zwischen zwei Zuweisungen
                 calcMax: 100, // höchstens so viele Wachen je Kostenberechnung abfragen
             };
 
@@ -9874,6 +9878,7 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
                 staff: {}, // Fahrzeugtyp -> LSSM-Daten, nur für Typen mit Ausbildungsbedarf
                 training: {}, // Fahrzeug-ID -> { b: Wache, t: Typ, n: Name, max, done }
                 trainGroup: 'course',
+                staffMsg: null, // Rückmeldung der letzten Zuweisung: { kind, text, s2 }
                 assign: null, // Zuweisung im Fenster: { order: [Fahrzeug-IDs], pos }
                 calc: 0, // Kennung der laufenden Kostenberechnung, 0 = keine
                 credits: null,
@@ -10014,13 +10019,21 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
             const courseName = n => EDU.EDU_MAP[n] ? n
                 : (Object.keys(EDU.EDU_MAP).find(k => EDU.EDU_MAP[k] === n) ?? n);
 
+            // Sitzplätze eines Fahrzeugtyps
+            const seatsOf = type => S.staff[type]?.staff?.max || S.staff[type]?.staff?.min || 1;
+
             // [{ name, need }]: gleiche Quelle wie Ausbildungscheck und Kauf-Tab (EDU)
-            function coursesFor(type, building) {
+            function coursesFor(type, building, seats = seatsOf(type)) {
                 const typ = S.staff[type];
                 if (!typ) return [];
                 const own = building && ORG[kindOf(building)];
                 const only = typ.schooling?.[own] ? { ...typ, schooling: { [own]: typ.schooling[own] } } : typ;
-                return EDU.requirements(type, only).map(q => ({ name: courseName(q.name), need: q.need }));
+                const list = EDU.requirements(type, only).map(q => ({ name: courseName(q.name), need: Math.min(q.need, seats) }));
+                // Alle Sitzplätze werden mit Ausgebildeten besetzt, auch wenn das Fahrzeug selbst weniger verlangt:
+                // Einsätze fordern oft mehrere Ausgebildete, sonst heißt es dort "es fehlen noch x".
+                // Bei mehreren Lehrgängen gilt je Lehrgang die nötige Zahl, der Rest hat irgendeinen davon (siehe planStaff).
+                if (list.length === 1) list[0].need = seats;
+                return list;
             }
             const persons = n => `${n} ${n === 1 ? 'Person' : 'Personen'}`;
             const courseText = (type, b) => {
@@ -10034,13 +10047,17 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
                 for (const v of vehicles) {
                     const courses = coursesFor(v.vehicle_type, S.byId.get(buildingId));
                     if (!courses.length) continue;
-                    const crew = Math.max(1, S.staff[v.vehicle_type].staff?.min ?? 1, ...courses.map(c => c.need));
-                    if ((v.assigned_personnel_count ?? 0) >= Math.min(crew, v.max_personnel_override || crew)) continue;
+                    // Hast du im Spiel weniger Plätze eingestellt, gilt deine Einstellung
+                    const seats = v.max_personnel_override || seatsOf(v.vehicle_type);
+                    if ((v.assigned_personnel_count ?? 0) >= seats) continue;
                     found.add(String(v.id));
                     S.training[v.id] = {
                         b: buildingId,
                         t: v.vehicle_type,
                         n: v.caption ?? '',
+                        m: seats, // so viele Ausgebildete sollen drauf
+                        f: Number(v.fms_real),
+                        s6: (S.training[v.id]?.s6 && Number(v.fms_real) === 6) || false, // von diesem Modul auf 6 gesetzt
                         done: S.training[v.id]?.done ?? false,
                     };
                 }
@@ -10341,9 +10358,10 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .grp { margin: 18px 0 0; }
 h3 { font-size: 16px; margin: 0 0 4px; }
 .msg { min-height: 24px; margin: 8px 0; }
+.bar + .msg { position: sticky; top: -14px; background: var(--bg); padding: 6px 0; z-index: 1; }
 .ok { color: var(--ok); } .err { color: var(--err); }
 .center { text-align: center; padding: 40px 0; }
-@media (max-width: 520px) { footer { flex-wrap: wrap; } footer .grow { flex-basis: 100%; } .back { padding: 0; } .dlg { border-radius: 0; } .row .btn { min-width: 104px; padding: 6px 8px; } }
+@media (max-width: 520px) { section .row { flex-wrap: wrap; } section .row .t { flex-basis: 100%; } footer { flex-wrap: wrap; } footer .grow { flex-basis: 100%; } .back { padding: 0; } .dlg { border-radius: 0; } .row .btn { min-width: 104px; padding: 6px 8px; } }
 `;
 
             let ui = null;
@@ -10423,8 +10441,10 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 updateTrainingTab();
                 renderCredits();
                 ui.body.classList.remove('framed');
-                ui.body.scrollTop = 0;
+                const keep = S.view === 'training' && !S.assign && S.shown === 'training' ? ui.body.scrollTop : 0;
+                S.shown = S.assign ? 'assign' : S.view;
                 ({ source: renderSource, targets: renderTargets, buy: renderBuy, training: renderTraining })[S.view]();
+                ui.body.scrollTop = keep;
             }
             function updateTrainingTab() {
                 if (!ui) return;
@@ -10718,10 +10738,168 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 msg.textContent = [m?.text, S.bought ? `Bisher ${S.bought} gekauft, ${fmt(S.spent)} Credits.` : ''].filter(Boolean).join(' ');
             }
 
+            /* ---------- Personal zuweisen: ein Klick = ein Fahrzeug ---------- */
+
+            const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content ?? '';
+
+            // Zuweisungsseite lesen: wer ist frei, wer schon zugewiesen, wer passt zu welchem Lehrgang?
+            function parseStaff(html, courses) {
+                const doc = new DOMParser().parseFromString(html, 'text/html');
+                const trs = [...doc.querySelectorAll('#personal_table tbody tr')].filter(tr => tr.querySelector('td'));
+                if (!trs.length) throw new Error('Personalliste nicht gefunden.');
+                const eduCol = [...doc.querySelectorAll('#personal_table thead th')].findIndex(th => /ausbildung/i.test(th.textContent));
+                // Lehrgangsschlüssel stehen im Filter des Spiels (Wert = Schlüssel, Text = Name)
+                const options = [...doc.querySelectorAll('select.education-filter option')]
+                    .filter(o => o.value !== 'all' && o.value !== 'no-education');
+                const keysOf = courses.map(c => new Set(options.filter(o => EDU.matchEduName(c.name, o.textContent.trim())).map(o => o.value)));
+                return trs.map(tr => {
+                    let keys = [];
+                    try { keys = JSON.parse(tr.getAttribute('data-filterable-by') || '[]'); } catch (e) { /* ohne Angabe */ }
+                    const cell = eduCol >= 0 ? tr.querySelectorAll('td')[eduCol] : null;
+                    if (cell) cell.querySelectorAll('br').forEach(br => br.replaceWith('\n'));
+                    const names = (cell?.textContent ?? '').split(/[,;\n]+/).map(x => x.trim()).filter(Boolean);
+                    const button = tr.querySelector('a.btn-success[personal_id]');
+                    const assigned = !!tr.querySelector('.btn-assigned');
+                    const inSchool = !!tr.querySelector('span[data-education-key]');
+                    const elsewhere = !assigned && !!tr.querySelector('a[href*="/vehicles/"]:not([personal_id])');
+                    return {
+                        href: button?.getAttribute('href'),
+                        assigned, inSchool, elsewhere,
+                        free: !!button && !assigned && !inSchool && !elsewhere,
+                        skills: keys.length || names.length,
+                        fits: courses.map((c, i) => keys.some(k => keysOf[i].has(k)) || names.some(n => EDU.matchEduName(c.name, n))),
+                    };
+                });
+            }
+
+            // Wen zuweisen? Nur Leute mit passender Ausbildung: erst was je Lehrgang nötig ist, dann bis alle
+            // Sitzplätze (crew) besetzt sind. lacking = Lehrgänge, für die es nicht reicht, short = so viele Leute fehlen insgesamt
+            function planStaff(people, courses, crew) {
+                const open = courses.map((c, i) => Math.max(0, c.need - people.filter(p => p.assigned && p.fits[i]).length));
+                const pick = [];
+                const useful = p => p.fits.filter((f, i) => f && open[i] > 0).length;
+                const pool = people.filter(p => p.free);
+                for (;;) {
+                    const best = pool.filter(p => !pick.includes(p) && useful(p) > 0)
+                        .sort((a, b) => useful(b) - useful(a) || a.skills - b.skills)[0];
+                    if (!best) break;
+                    pick.push(best);
+                    best.fits.forEach((f, i) => { if (f && open[i] > 0) open[i]--; });
+                }
+                const lacking = courses.map((c, i) => ({ ...c, i, lack: open[i] })).filter(c => c.lack > 0);
+                let short = Math.max(0, crew - people.filter(p => p.assigned && p.fits.some(Boolean)).length - pick.length);
+                for (const p of pool.sort((a, b) => a.skills - b.skills))
+                    if (short > 0 && p.fits.some(Boolean) && !pick.includes(p)) { pick.push(p); short--; }
+                return { pick, lacking, short };
+            }
+
+            async function setStatus(id, to) {
+                const res = await request(`/vehicles/${id}/set_fms/${to}`);
+                if (!res.ok) throw new Error(`Status ${to} nicht gesetzt (${res.status}).`);
+                const now = Number((await getJson(`/api/v2/vehicles/${id}`)).result?.fms_real);
+                if (now !== to) throw new Error(`Status ${to} wurde vom Spiel nicht übernommen.`);
+                Fleet.setLocal(Number(id), to);
+            }
+
+            async function assignStaff(event, id) {
+                if (!event.isTrusted || S.busy || S.calc || Date.now() < S.pauseUntil) return;
+                let e = S.training[id];
+                const b = e && S.byId.get(e.b);
+                if (!b) return;
+                const title = `${e.n || nameOf(e.t)}, ${b.caption}`;
+                const say = (kind, text, s2) => { S.staffMsg = { kind, text: `${title}: ${text}`, s2 }; if (S.view === 'training' && !S.assign) render(); };
+                S.busy = true;
+                say('info', 'Personal wird geprüft …');
+                let done = 0;
+                try {
+                    if (e.m === undefined) {   // Eintrag aus einer älteren Version: Angaben nachladen
+                        await loadStationCounts(e.b);
+                        if (!S.training[id]) throw new Error('Dieses Fahrzeug ist schon besetzt.');
+                        e = S.training[id];
+                    }
+                    const courses = coursesFor(e.t, b, e.m);
+                    const res = await request(`/vehicles/${id}/zuweisung`);
+                    if (!res.ok) throw new Error(`Zuweisungsseite nicht erreichbar (${res.status}).`);
+                    const people = parseStaff(await res.text(), courses);
+                    const crew = e.m;
+                    const { pick, lacking, short } = planStaff(people, courses, crew);
+
+                    for (const p of pick) {
+                        say('info', `Weise zu … ${done + 1} von ${pick.length}`);
+                        if (done) await sleep(CFG.assignPauseMs + Math.random() * CFG.buyJitterMs);
+                        const url = new URL(p.href, location.origin);
+                        if (url.origin !== location.origin) throw new Error('Unerwarteter Zuweisungs-Link.');
+                        const r = await request(url.pathname + url.search, {
+                            method: 'POST',
+                            headers: {
+                                'content-type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                                'x-csrf-token': csrf(),
+                                'x-requested-with': 'XMLHttpRequest',
+                            },
+                        });
+                        // Das Spiel schickt die Zeile zurück; "btn-assigned" heißt: zugewiesen
+                        if (!r.ok || !(await r.text()).includes('btn-assigned')) throw new Error('Das Spiel hat die Zuweisung nicht bestätigt.');
+                        done++;
+                    }
+                    const count = `${done} ${done === 1 ? 'Person' : 'Personen'} zugewiesen.`;
+
+                    if (lacking.length || short) {
+                        const why = (lacking.length ? lacking : courses.map((c, i) => ({ ...c, i, lack: 0 }))).map(c => {
+                            const fit = people.filter(p => p.fits[c.i]);
+                            const bound = fit.filter(p => p.elsewhere).length;
+                            const school = fit.filter(p => !p.elsewhere && p.inSchool).length;
+                            const extra = [bound && `${bound} an andere Fahrzeuge gebunden`, school && `${school} in Ausbildung`].filter(Boolean);
+                            return `${c.name}: ${c.need - c.lack} von ${c.need} besetzt${extra.length ? ` (${extra.join(', ')})` : ''}`;
+                        }).join('; ');
+                        const text = `${done ? count + ' ' : ''}Nicht genügend ausgebildetes Personal. ${why}${short && courses.length > 1 ? `; insgesamt ${crew - short} von ${crew} Ausgebildeten` : ''}.`;
+                        await sleep(CFG.assignPauseMs);
+                        const fms = Number((await getJson(`/api/v2/vehicles/${id}`)).result?.fms_real);
+                        if (fms === 6) say('err', `${text} Steht bereits auf Status 6.`);
+                        else if (fms !== 2) say('err', `${text} Status 6 nicht gesetzt, weil das Fahrzeug gerade nicht auf Status 2 steht.`);
+                        else {
+                            try {
+                                await setStatus(id, 6);
+                                if (S.training[id]) { S.training[id].s6 = true; S.training[id].f = 6; }
+                                say('err', `${text} Auf Status 6 gesetzt.`);
+                            } catch (err) { say('err', `${text} ${err.message}`); }
+                        }
+                    } else {
+                        // Eine Person kann mehrere Lehrgänge abdecken: dann reichen weniger Leute, als der Zähler erwartet
+                        if (S.training[id]) S.training[id].done = true;
+                        const s2 = e.f === 6 ? id : null;
+                        say('ok', (done ? count : 'Ausgebildetes Personal ist schon zugewiesen.')
+                            + (s2 ? ' Das Fahrzeug steht noch auf Status 6.' : ''), s2);
+                    }
+                } catch (err) {
+                    say('err', `${done ? `${done} zugewiesen, dann abgebrochen. ` : ''}${err.message}`);
+                }
+                // Bestand neu lesen und Mindestpause abwarten, erst dann ist der nächste Klick möglich
+                await Promise.all([recheck(e.b), sleep(CFG.buyPauseMs + Math.random() * CFG.buyJitterMs)]);
+                S.busy = false;
+                if (S.view === 'training' && !S.assign) render();
+            }
+
+            // Rückmeldung über der Liste, bei Bedarf mit Knopf zurück auf Status 2
+            function staffMessage() {
+                const m = S.staffMsg;
+                return h('div', { class: `msg ${m?.kind ?? ''}`, role: 'status' }, m?.text ?? '',
+                    m?.s2 && h('button', { class: 'btn', style: 'margin-left:10px', onclick: async ev => {
+                        if (!ev.isTrusted || S.busy) return;
+                        S.busy = true;
+                        ev.target.disabled = true;
+                        try {
+                            await setStatus(m.s2, 2);
+                            S.staffMsg = { kind: 'ok', text: 'Fahrzeug steht wieder auf Status 2.' };
+                        } catch (err) { S.staffMsg = { kind: 'err', text: err.message }; }
+                        S.busy = false;
+                        if (S.view === 'training' && !S.assign) render();
+                    } }, 'Auf Status 2 setzen'));
+            }
+
             /*
-             * Zuweisung direkt im Fenster: zeigt die Zuweisungsseite des Spiels in einem Rahmen. Darin laufen auch die
+             * Zuweisung von Hand, direkt im Fenster: zeigt die Zuweisungsseite des Spiels in einem Rahmen. Darin laufen auch die
              * Module "Kauf -> Zuweisungs-Tab" (filtert auf passendes Personal) und "Personalzuweiser", wenn sie an sind.
-             * Zugewiesen wird nur dort und nur durch Klicks, dieses Modul klickt selbst nichts an.
+             * Hier weist nur du zu, dieses Modul klickt in der Seite nichts an.
              */
             function renderAssign() {
                 const { order, pos } = S.assign;
@@ -10731,7 +10909,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 if (!b) { S.assign = null; renderTraining(); return; }
                 // nächstes noch offenes Fahrzeug, inzwischen versorgte überspringen
                 const nextPos = order.findIndex((v, i) => i > pos && S.training[v] && !S.training[v].done);
-                const what = coursesFor(e.t, b).map(c => `${c.need}× ${c.name}`).join(', ');
+                const what = coursesFor(e.t, b, e.m).map(c => `${c.need}× ${c.name}`).join(', ');
                 const hint = h('div', { class: 'err', role: 'status' });
                 const frame = h('iframe', { src: `/vehicles/${id}/zuweisung`, title: `Personal zuweisen: ${e.n || nameOf(e.t)}` });
                 frame.addEventListener('load', () => {
@@ -10755,7 +10933,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
 
             // Wache neu abfragen, damit versorgte Fahrzeuge aus der Liste verschwinden
             function recheck(buildingId) {
-                loadStationCounts(buildingId).then(() => {
+                return loadStationCounts(buildingId).then(() => {
                     updateTrainingTab();
                     if (ui && S.view === 'training' && !S.assign && !S.calc) render();
                 }).catch(err => ctx.warn('Stand der Wache nicht prüfbar:', err));
@@ -10816,7 +10994,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
 
                 let order = [];   // Fahrzeuge in der angezeigten Reihenfolge, zum Weiterblättern beim Zuweisen
                 const row = (e, byCourse) => {
-                    const courses = coursesFor(e.t, e.building);
+                    const courses = coursesFor(e.t, e.building, e.m);
                     const type = nameOf(e.t);
                     const title = e.n && e.n !== type ? `${e.n} (${type})` : type;
                     const people = c => persons(c.need);
@@ -10824,12 +11002,17 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                         h('span', { class: 't' }, title,
                             h('small', null, byCourse
                                 ? `${e.building.caption}, ${people(byCourse)}`
-                                : courses.map(c => `${c.name}: ${people(c)}`).join(', '))),
-                        h('button', { class: 'btn', 'aria-label': `Personal für ${title} zuweisen`, onclick: () => {
+                                : courses.map(c => `${c.name}: ${people(c)}`).join(', ')),
+                            courses.length > 1 && h('small', null, `Insgesamt ${persons(e.m ?? seatsOf(e.t))} mit einer dieser Ausbildungen`),
+                            e.f === 6 && h('small', { class: 'err' }, 'Status 6')),
+                        h('button', { class: 'btn pri', disabled: S.busy, 'aria-label': `Personal für ${title} zuweisen`, onclick: ev => assignStaff(ev, e.id) }, 'Zuweisen'),
+                        h('button', { class: 'btn', disabled: S.busy, 'aria-label': `Personal für ${title} von Hand auswählen`, onclick: () => {
+                            if (S.busy) return;
                             S.calc = 0;
+                            S.staffMsg = null;
                             S.assign = { order, pos: order.indexOf(e.id) };
                             render();
-                        } }, 'Zuweisen'),
+                        } }, 'Von Hand'),
                         h('button', { class: 'btn', 'aria-label': `${title} als erledigt ausblenden`, onclick: () => {
                             if (S.training[e.id]) S.training[e.id].done = true;
                             writeStore({ training: S.training });
@@ -10845,7 +11028,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     const add = (key, item) => groups.set(key, [...(groups.get(key) ?? []), item]);
                     for (const e of open) {
                         if (S.trainGroup === 'station') add(e.b, { e });
-                        else for (const c of coursesFor(e.t, e.building)) add(c.name, { e, c });
+                        else for (const c of coursesFor(e.t, e.building, e.m)) add(c.name, { e, c });
                     }
                     let entries = [...groups];
                     if (S.trainGroup === 'course') entries.sort((a, b) => a[0].localeCompare(b[0], 'de'));
@@ -10865,7 +11048,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                         ...(entries.length ? [] : [h('p', { class: 'center mut' }, 'Nichts offen. Hier erscheinen Fahrzeuge mit Ausbildungsbedarf ohne ausreichend zugewiesenes Personal, sobald du ihre Wache zum Kaufen öffnest oder in Schritt 2 genau berechnest.')]));
                     upd();
                 };
-                ui.body.replaceChildren(h('div', { class: 'bar' }, group), list);
+                ui.body.replaceChildren(h('div', { class: 'bar' }, group), staffMessage(), list);
                 ui.foot.replaceChildren(info, refresh);
                 fill();
             }
