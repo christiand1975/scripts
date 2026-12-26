@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Schnellanfahrt
 // @namespace    lss-schnellanfahrt
-// @version      1.10.0
+// @version      1.13.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Stellt im Einsatzfenster die benötigten Fahrzeuge zusammen (nach Einsatzanforderung oder AAO) und führt dich mit einer Taste durch deine eigenen freigegebenen Einsätze, bei denen du noch nicht dabei bist. Jede Auswahl und jede Alarmierung löst du selbst aus.
@@ -29,6 +29,10 @@
  *          schon vor Ort oder unterwegs ist (auch von anderen Spielern), und hakt die nächsten freien
  *          Fahrzeuge an. AAOs werden dafür nicht gebraucht.
  *  AAO:    Das Script klickt deine passende AAO an, wie unten beschrieben.
+ *
+ * AUSBREITUNG (nur Methode Bedarf, Knopf "Ausbreitung" oder Taste J)
+ *  Ein Einsatz kann sich ausbreiten, z. B. Gefahrgut-LKW in Brand zu Gasexplosion. Das Script kann die Fahrzeuge
+ *  dafür gleich mitschicken: immer (voreingestellt), klug (nur bei gefährlichen oder größeren Einsätzen) oder aus.
  *
  * SO FUNKTIONIERT ES
  *  1. In der Einsatzliste auf "Schnellanfahrt" klicken. Das Script sucht deine eigenen
@@ -89,6 +93,16 @@
             const KEY_GO = 'f';
             // ★ ANPASSBAR: Taste für "Überspringen".
             const KEY_SKIP = 'g';
+            // ★ ANPASSBAR: Taste zum Umschalten der Ausbreitung (immer, klug, aus).
+            const KEY_EXPAND = 'j';
+            // ★ ANPASSBAR: Ausbreitung. "immer" gilt für alle Einsätze. "klug" schickt nur dann mehr, wenn der Einsatz selbst so viele Löschfahrzeuge
+            //   braucht oder sein Name passt. Sonst würde schon ein Mülleimerbrand einen halben Löschzug mehr bekommen.
+            const EXPAND = {
+                fromLf: 3,
+                names: /gefahrgut|gas|lkw|chemie|ammoniak|tank|explosi/i,
+                maxVehicles: 9999,       // Ausbreitungen mit mehr Fahrzeugen nur anzeigen, z. B. 80. 9999 = keine Grenze
+                steps: 1,                // 2 = auch die Ausbreitung der Ausbreitung (LKW -> Gefahrgut-LKW -> Gasexplosion)
+            };
             // ★ ANPASSBAR: Taste zum Umschalten zwischen den Methoden "Bedarf" und "AAO".
             const KEY_METHOD = 'h';
             // ★ ANPASSBAR: Rettungsdienst bei der Methode "Bedarf".
@@ -387,6 +401,37 @@
                 return Math.min(PUMP.max, Math.max(Math.floor(m.pump / PUMP.literPerHlf), big ? PUMP.bigMin : 0));
             }
 
+            // Bedarf der möglichen Ausbreitungen dazunehmen: je Fahrzeugart zählt der höchste Wert, nicht die Summe.
+            // Rettungsdienst, Betreuung und Abpumpen bleiben beim eigentlichen Einsatz, sonst führen auf Verdacht Dutzende RTW los.
+            // Von jeder Ausbreitung wird die Variante mit den meisten Zusatzfahrzeugen genommen.
+            const NOT_AHEAD = new Set(['ambulances', 'min_pump_speed', 'pump', 'water_damage_pump', 'seg_elw', 'gw_san']);
+            function withExpansion(m, list, mode) {
+                const found = [], seen = new Set();
+                let next = m.e || [];
+                for (let step = 0; step < EXPAND.steps && next.length; step++) {
+                    const more = [];
+                    next.forEach(id => {
+                        if (seen.has(id)) return;
+                        seen.add(id);
+                        const keys = Object.keys(list).filter(k => k === String(id) || k.startsWith(id + '/')).sort((x, y) => y.length - x.length);
+                        if (!keys.length) return;
+                        found.push(list[keys[0]]);
+                        more.push(...(list[keys[0]].e || []));
+                    });
+                    next = more;
+                }
+                if (!found.length) return { ...m, spread: null };
+                const usable = o => Object.entries(o.r).filter(([k]) => !NOT_AHEAD.has(k) && (NEED[k] || k === 'water_needed' || k === 'foam_needed'));
+                const size = o => usable(o).reduce((n, [k, v]) => n + (NEED[k] ? v : 0), 0);
+                const risky = (m.r.firetrucks || 0) >= EXPAND.fromLf || EXPAND.names.test(m.name);
+                const on = mode === 'immer' || (mode === 'klug' && risky);
+                const used = on ? found.filter(o => size(o) <= EXPAND.maxVehicles) : [];
+                const merged = { ...m.r };
+                used.forEach(o => usable(o).forEach(([k, v]) => { merged[k] = Math.max(merged[k] || 0, v); }));
+                const names = l => [...new Set(l.map(o => o.name))];
+                return { ...m, r: merged, base: m, spread: { all: names(found), used: names(used) } };
+            }
+
             // Aus der Einsatzliste und den Patienten eine Bedarfsliste machen
             function needList(m, patientsNow) {
                 const need = {}, unknown = [];
@@ -424,6 +469,8 @@
             // Ein Fahrzeug zählt wie im Spiel für alles, was es erfüllt (HLF = Löschfahrzeug und Rüstwagen).
             function plan(m, patientsNow, free, there, joinAnyway = true) {
                 const { need, unknown, water, foam, speed, extra } = needList(m, patientsNow);
+                // Was der Einsatz selbst braucht. Fehlt nur etwas für die Ausbreitung, hält das nicht auf.
+                const core = m.base ? needList(m.base, patientsNow) : { need, water, foam };
                 const allow = {                                          // Ausnahmen, die der Einsatz erlaubt
                     firetrucks: [...(m.f.includes('rw') ? [4, 47, 39] : []), ...(m.f.includes('arff') ? [75] : [])],
                     ambulances: m.f.includes('ktw') ? [58, 38] : [],
@@ -457,7 +504,7 @@
                         }
                     }
                     const open = need[k] - have(k);
-                    if (open > 0) missing.push({ text: `${open}× ${NEED[k][0]}`, optional: OPTIONAL.has(k) || (k === 'seg_elw' && !m.r.seg_elw), load: !k.endsWith('_only_if_needed') });
+                    if (open > 0) missing.push({ text: `${open}× ${NEED[k][0]}`, optional: OPTIONAL.has(k) || have(k) >= (core.need[k] || 0) || (k === 'seg_elw' && !m.r.seg_elw), load: !k.endsWith('_only_if_needed') });
                 });
                 const sum = of => [...there, ...chosen].reduce((t, v) => t + of(v), 0);
                 // Nächstes HLF 20, sonst ein anderes Löschfahrzeug, das die Bedingung erfüllt
@@ -489,7 +536,7 @@
                         take(v);
                     }
                     hoses();
-                    if (total() < water) missing.push({ text: `${Math.ceil(water - total())} l Wasser`, optional: false, load: true });
+                    if (total() < water) missing.push({ text: `${Math.ceil(water - total())} l Wasser`, optional: total() >= core.water, load: true });
                 }
 
                 // Abpumpen: geforderte Pumpenleistung erreichen und zusätzliche HLF mitschicken
@@ -512,7 +559,7 @@
                     const of = v => FOAM[v.type] || 0;
                     const tanks = [...pool].filter(v => of(v) > 0).sort((x, y) => (of(y) >= 2000) - (of(x) >= 2000));
                     for (const v of tanks) { if (sum(of) >= foam) break; take(v); }
-                    if (sum(of) < foam) missing.push({ text: `${foam - sum(of)} l Sonderlöschmittel`, optional: false, load: true });
+                    if (sum(of) < foam) missing.push({ text: `${foam - sum(of)} l Sonderlöschmittel`, optional: sum(of) >= core.foam, load: true });
                 }
                 // Betreuung und Verpflegung, ganz zum Schluss: Erst jetzt steht fest, wie viele Einsatzkräfte kommen
                 if (m.care || m.careStaff) {
@@ -560,33 +607,66 @@
                 Object.entries(m.requirements || {}).forEach(([k, v]) => { if (typeof v === 'number' && v > 0) r[k] = v; });
                 const a = m.additional || {};
                 return {
-                    r, name: m.name || '', pump: Number(a.pump_water_amount) || 0,
+                    r, name: m.name || '', e: (a.expansion_missions_ids || []).map(Number), pump: Number(a.pump_water_amount) || 0,
                     care: Number(a.care_affected_people_max || a.care_affected_people_min) || 0, careStaff: !!a.care_includes_staff_members, p: Number(a.possible_patient) || 0, nef: Number(m.chances?.nef) || 0,
                     f: [a.allow_rw_instead_of_lf && 'rw', a.allow_arff_instead_of_lf && 'arff', a.allow_ktw_instead_of_rtw && 'ktw'].filter(Boolean),
                 };
             }
             // </bedarf>
 
-            // Einsatzliste des Spiels, höchstens einmal am Tag geladen und danach im Browser gespeichert
+            // Einsatzliste des Spiels, höchstens einmal am Tag geladen. Sie liegt im großen Zwischenspeicher des Browsers (Cache),
+            // weil der normale Speicher (localStorage) dafür zu klein ist und dann voll läuft.
             const DAY = 864e5;
-            async function loadMissions() {
-                ['missions', 'missions2'].forEach(k => { if (ctx.get(k, null)) ctx.set(k, null); });   // ältere Formate aufräumen
-                const old = ctx.get('missions3', null);
+            const LIST_CACHE = 'lsstb-schnellanfahrt', LIST_URL = '/lsstb-einsatzliste-v5';
+            async function readList() {
+                try { const r = await (await caches.open(LIST_CACHE)).match(LIST_URL); return r ? await r.json() : null; } catch (e) { return null; }
+            }
+            async function writeList(data) {
+                try { await (await caches.open(LIST_CACHE)).put(LIST_URL, new Response(JSON.stringify(data))); }
+                catch (e) { ctx.log('Einsatzliste ließ sich nicht speichern:', e); }
+            }
+            async function loadMissions(force = false) {
+                ['missions', 'missions2', 'missions3', 'missionsTry', 'missionsTry2', 'missionsTry3'].forEach(k => {     // alte Ablagen aufräumen
+                    try { localStorage.removeItem('lsstb.schnellanfahrt.' + k); } catch (e) { /* egal */ }
+                });
+                const old = await readList();
                 if (old && Date.now() - old.t < DAY) return old.list;
-                if (Date.now() - ctx.get('missionsTry3', 0) < 6e5) return old?.list || null;    // nach Fehlern 10 Minuten Pause
-                ctx.set('missionsTry3', Date.now());
+                // Pause nur nach einem echten Fehler, nicht wenn die Seite während des Ladens gewechselt wurde
+                if (!force && Date.now() - ctx.get('listError', 0) < 6e4) return old?.list || null;
+                let left = false;
+                window.addEventListener('pagehide', () => { left = true; });
                 try {
                     const res = await fetch('/einsaetze.json');
                     if (!res.ok) throw new Error('HTTP ' + res.status);
                     const list = {};
                     Object.values(await res.json()).forEach(m => { list[m.id] = compact(m); });
-                    if (ctx.set('missions3', { t: Date.now(), list }) === false) ctx.log('Einsatzliste ließ sich nicht speichern (Speicher voll?).');
+                    await writeList({ t: Date.now(), list });
                     return list;
                 } catch (e) {
+                    if (!left) ctx.set('listError', Date.now());
                     ctx.log('Einsatzliste konnte nicht geladen werden:', e);
                     return old?.list || null;
                 }
             }
+            // <variante>
+            // Eintrag zum Einsatz suchen. Gibt es genau diese Variante nicht, wird die ähnlichste genommen, im Zweifel die größere.
+            function findMission(list, base, overlay, extra) {
+                const id = (o, x) => base + (o ? '-' + o : '') + (x ? '/' + x : '');
+                const exact = list[id(overlay, extra)];
+                if (exact) return { m: exact, near: false };
+                const letters = x => [...(x || '')].sort().join('');
+                const all = Object.keys(list).filter(k => k === base || k.startsWith(base + '-') || k.startsWith(base + '/'))
+                    .map(k => ({ k, o: (k.match(/-([^/]+)/) || [])[1] || '', x: k.includes('/') ? k.slice(k.indexOf('/') + 1) : '' }));
+                const same = all.find(v => v.o === overlay && letters(v.x) === letters(extra));       // nur andere Reihenfolge
+                if (same) return { m: list[same.k], near: false };
+                const score = v => {
+                    const common = [...v.x].filter(c => (extra || '').includes(c)).length;
+                    return (v.o === overlay ? 1000 : 0) + common * 10 - ((extra || '').length - common) * 5 - (v.x.length - common);
+                };
+                all.sort((p, q) => score(q) - score(p));
+                return all.length ? { m: list[all[0].k], near: true } : null;
+            }
+            // </variante>
 
             const mission = location.pathname.match(/^\/missions\/(\d+)/);
             if (mission) missionWindow(mission[1]); else mainWindow();
@@ -685,9 +765,10 @@
                 const helpId = ($('#mission_help')?.getAttribute('href') || '').match(/\/einsaetze\/(\d+)/);
                 const typeKey = helpId ? [helpId[1], attr('data-overlay-index'), attr('data-additive-overlays')].join('|') : 'name:' + norm(title);
 
-                // Nummer in der Einsatzliste, mit Variante, z. B. 2-0 oder 12/brandmeldeanlage
-                const listId = helpId ? helpId[1] + (attr('data-overlay-index') && '-' + attr('data-overlay-index')) +
-                    (attr('data-additive-overlays') && '/' + attr('data-additive-overlays')) : '';
+                // Variante des Einsatzes, aus der Seite oder aus dem Link zur Einsatzhilfe
+                const helpParams = new URLSearchParams(($('#mission_help')?.getAttribute('href') || '').split('?')[1] || '');
+                const overlay = attr('data-overlay-index') || helpParams.get('overlay_index') || '';
+                const extraOverlays = attr('data-additive-overlays') || helpParams.get('additive_overlays') || '';
 
                 // ---------- AAOs ----------
                 // Name ohne Verfügbarkeits-Zeichen und Zähler. Wird nur bei Bedarf gelesen, das spart Zeit bei vielen AAOs.
@@ -721,7 +802,10 @@
 
                 // ---------- Zustand ----------
                 let found = canAlarm ? findAaos() : { list: [], how: '', options: [] };
-                let method = ctx.get('method', 'bedarf');       // 'bedarf' oder 'aao'
+                let method = ctx.get('methode', 'bedarf');      // 'bedarf' oder 'aao'
+                let spreadMode = ctx.get('ausbreitung2', 'immer');  // 'immer', 'klug' oder 'aus'
+                let rawNeeds = null, missionList = null;          // Einsatz ohne Ausbreitung und die ganze Einsatzliste
+                let near = false;           // true = genaue Variante fehlt in der Einsatzliste, ähnlichste genommen
                 let needs = null;           // Anforderungen dieses Einsatzes, null = noch nicht geladen oder unbekannt
                 let listState = 'lädt';     // Einsatzliste: 'lädt', 'da' oder 'fehlt'
                 const byNeed = () => method === 'bedarf' && listState !== 'fehlt';
@@ -787,9 +871,10 @@
                 const skip = h('button', { type: 'button' });
                 const change = h('button', { type: 'button', title: 'Gemerkte AAO für diese Einsatzart löschen' }, 'AAO ändern');
                 const swap = h('button', { type: 'button', title: 'Zwischen Einsatzbedarf und AAO umschalten' });
+                const spreadBtn = h('button', { type: 'button', title: 'Fahrzeuge für mögliche Ausbreitungen mitschicken: immer, klug oder aus' });
                 const again = h('button', { type: 'button', title: 'Einsatz noch einmal mit der Schnellanfahrt bearbeiten' }, 'Nochmal alarmieren');
                 const home = h('button', { type: 'button', hidden: true }, startTab() ? 'Tab schließen' : 'Zur Einsatzliste');
-                const bar = h('div', { id: 'lsstb-sa' }, text, go, skip, change, swap, again, home);
+                const bar = h('div', { id: 'lsstb-sa' }, text, go, skip, change, swap, spreadBtn, again, home);
                 document.body.append(bar);
                 const oldPad = document.body.style.paddingBottom;
                 ctx.onCleanup(() => { bar.remove(); document.body.style.paddingBottom = oldPad; });
@@ -815,7 +900,7 @@
                         if (needs.care) parts.push(`Betreuung für bis zu ${needs.care} Betroffene`);
                         if (needs.careStaff) parts.push('Verpflegung der Einsatzkräfte');
                         if (foam) parts.push(`${foam} l Sonderlöschmittel`);
-                        return [h('b', {}, 'Bedarf: '), parts.join(', ') || 'keine Fahrzeuge angegeben'];
+                        return [h('b', {}, near ? 'Bedarf (ähnliche Variante, bitte prüfen): ' : 'Bedarf: '), parts.join(', ') || 'keine Fahrzeuge angegeben'];
                     }
                     const guess = found.how === 'Vorschlag';
                     if (found.list.length && !(guess && own.length && !chosenAt)) {
@@ -836,6 +921,13 @@
                     if (queue) info2.push(`Einsatz ${queue.ids.indexOf(id) + 1} von ${queue.ids.length}`,
                         `${queue.done.length} alarmiert, ${queue.skipped.length} übersprungen`);
                     text.replaceChildren(h('div', {}, ...headline()));
+                    if (!finished && byNeed() && needs?.spread) {
+                        const { all, used } = needs.spread;
+                        const rest = all.filter(x => !used.includes(x));
+                        const short = l => l.slice(0, 5).join(', ') + (l.length > 5 ? ` und ${l.length - 5} weitere` : '');
+                        text.append(h('div', { className: 'sa-small' }, 'Ausbreitung: ' + [used.length && `eingeplant ${short(used)}`,
+                            rest.length && `möglich ${short(rest)}`].filter(Boolean).join(' · ')));
+                    }
                     if (!finished && !byNeed() && !own.length && found.options.length) {
                         text.append(h('div', { className: 'sa-options' }, ...found.options.map((a, i) => {
                             const b = h('button', { type: 'button', disabled: busy || loading, onclick: e => { if (e.isTrusted) pick(i); } });
@@ -860,8 +952,11 @@
                     skip.hidden = last;
                     skip.disabled = busy;
                     change.disabled = swap.disabled = busy || loading;
-                    label(swap, byNeed() ? 'Methode: Bedarf' : 'Methode: AAO', KEY_METHOD.toUpperCase());
+                    label(swap, byNeed() ? 'Methode: Bedarf' : method === 'bedarf' ? 'Bedarf neu laden' : 'Methode: AAO', KEY_METHOD.toUpperCase());
                     swap.hidden = finished;
+                    label(spreadBtn, 'Ausbreitung: ' + spreadMode, KEY_EXPAND.toUpperCase());
+                    spreadBtn.hidden = finished || !byNeed() || !needs?.spread;
+                    spreadBtn.disabled = busy || loading;
                     again.hidden = !finished || !canAlarm;
                     change.hidden = finished || byNeed() || found.how !== 'gemerkt' && found.how !== 'weg' && !found.list.length;
                     home.hidden = !(last && finished && window.top === window);   // nur wenn der Einsatz als ganze Seite offen ist
@@ -1076,9 +1171,22 @@
                         draw();
                         return;
                     }
+                    const started = Date.now();
                     found.list.forEach(a => a.el.click());
-                    const after = checked();
-                    chosenAt = after ? Date.now() : 0;
+                    // Das Spiel hakt die Fahrzeuge oft erst kurz danach an: bis zu 4 Sekunden warten, bis die Zahl steht
+                    loading = true;
+                    note = 'Warte, bis das Spiel die AAO angehakt hat …';
+                    draw();
+                    let after = checked();
+                    for (let i = 0, calm = 0; i < 40 && calm < (after > before ? 4 : 15); i++) {
+                        await sleep(100);
+                        const now = checked();
+                        calm = now === after ? calm + 1 : 0;
+                        after = now;
+                    }
+                    loading = false;
+                    if (busy) return;                                    // inzwischen übersprungen
+                    chosenAt = after ? started : 0;                      // die Wartezeit zählt für den Doppeltipp-Schutz mit
                     note = after === before ? 'Keine freien Fahrzeuge für diese AAO gefunden.'
                         : incomplete ? 'Achtung: Laut Spiel sind nicht alle Fahrzeuge der AAO frei.' : '';
                     draw();
@@ -1163,16 +1271,44 @@
                 // Zwischen "Bedarf" und "AAO" wechseln, die bisherige Auswahl wird geleert
                 function switchMethod() {
                     if (busy || loading || finished) return;
+                    // Läuft die AAO nur ersatzweise, versucht H die Einsatzanforderungen noch einmal zu laden
+                    if (method === 'bedarf' && listState === 'fehlt') { note = 'Lade die Einsatzanforderungen noch einmal …'; draw(); getNeeds(true); return; }
                     method = method === 'bedarf' ? 'aao' : 'bedarf';
-                    ctx.set('method', method);
+                    ctx.set('methode', method);
                     chosenAt = 0; incomplete = false; own = [];
                     if (typeof window.vehicleSelectionReset === 'function') window.vehicleSelectionReset();
-                    note = method === 'bedarf' && listState === 'fehlt' ? 'Für diesen Einsatz gibt es keine Anforderungen in der Einsatzliste, deshalb bleibt es bei der AAO.' : '';
+                    note = '';
                     draw();
+                }
+                // Ausbreitung umschalten: immer -> klug -> aus. Die bisherige Auswahl wird geleert.
+                function switchSpread() {
+                    if (busy || loading || finished || !byNeed() || !needs?.spread) return;
+                    spreadMode = { immer: 'klug', klug: 'aus', aus: 'immer' }[spreadMode] || 'immer';
+                    ctx.set('ausbreitung2', spreadMode);
+                    needs = withExpansion(rawNeeds, missionList, spreadMode);
+                    chosenAt = 0; incomplete = false; own = []; note = '';
+                    if (typeof window.vehicleSelectionReset === 'function') window.vehicleSelectionReset();
+                    draw();
+                }
+                function getNeeds(force) {
+                    return loadMissions(force).then(list => {
+                        const hit = list && helpId ? findMission(list, helpId[1], overlay, extraOverlays) : null;
+                        missionList = list;
+                        rawNeeds = hit ? hit.m : null;
+                        needs = hit ? withExpansion(rawNeeds, list, spreadMode) : null;
+                        near = !!hit?.near;
+                        listState = needs ? 'da' : 'fehlt';
+                        if (method === 'bedarf') {
+                            note = needs ? '' : !list ? 'Einsatzanforderungen nicht geladen, nehme ersatzweise die AAO. Mit H noch einmal versuchen.'
+                                : 'Dieser Einsatz steht nicht in der Einsatzliste, nehme ersatzweise die AAO.';
+                        }
+                        draw();
+                    });
                 }
 
                 // ---------- Bedienung ----------
                 ctx.on(swap, 'click', switchMethod);
+                ctx.on(spreadBtn, 'click', switchSpread);
                 ctx.on(again, 'click', () => { if (busy) return; reopen(); finished = false; note = ''; draw(); });
                 ctx.on(go, 'click', e => { if (e.isTrusted) press(false); });
                 ctx.on(skip, 'click', e => { if (e.isTrusted) doSkip(); });
@@ -1189,6 +1325,7 @@
                     const k = e.key.toLowerCase();
                     if (k === KEY_GO) { e.preventDefault(); press(true); }
                     else if (k === KEY_SKIP) { e.preventDefault(); doSkip(); }
+                    else if (k === KEY_EXPAND) { e.preventDefault(); switchSpread(); }
                     else if (k === KEY_METHOD) { e.preventDefault(); switchMethod(); }
                     else if (/^[1-3]$/.test(k) && !byNeed() && found.options.length) { e.preventDefault(); pick(Number(k) - 1); }
                 });
@@ -1207,15 +1344,12 @@
                 }, true);
                 ctx.on(document, 'change', drawSoon);
                 ctx.on(window, 'resize', place);
+                // Haken, die das Spiel oder andere Scripts setzen, melden sich nicht: einmal pro Sekunde nachzählen
+                let shown = checked();
+                ctx.interval(() => { const n = checked(); if (n !== shown) { shown = n; if (!loading) draw(); } }, 1000);
 
                 draw();
-                if (canAlarm) loadMissions().then(list => {
-                    needs = list?.[listId] || null;
-                    listState = needs ? 'da' : 'fehlt';
-                    if (!needs && method === 'bedarf') note = 'Keine Anforderungen gefunden, nehme die AAO.';
-                    draw();
-                    resume();
-                });
+                if (canAlarm) getNeeds(false).then(resume);
                 try { window.focus(); } catch (e) { /* egal */ }         // damit die Taste sofort im Einsatzfenster ankommt
             }
         },
