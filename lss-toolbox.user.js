@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.20.0
+// @version      2.3.21.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter)
@@ -187,7 +187,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.3.20.0';      // muss zur @version im Header passen
+    const VERSION = '2.3.21.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -1179,8 +1179,49 @@
         return ownTypesLoading;
     }
 
+    // Einzelne unbekannte Fahrzeuge (meist Zugfahrzeuge, die das Spiel automatisch mitschickt und nicht auflistet):
+    // Typ kurz einzeln abfragen und dauerhaft merken, statt auf den kompletten Bestand zu warten. Wechselt die Seite schnell,
+    // wird der große Abruf sonst nie fertig. Die Liste teilt sich dieses Modul mit der Schnellanfahrt.
+    const TYPES_KEY = 'lsstb.vehicleTypes';      // { Fahrzeug-ID: Typ-ID }
+    const SINGLE_MAX = 20;                       // höchstens so viele Einzelabfragen je Einsatz
+    const SINGLE_PAUSE = 350;                    // Pause dazwischen in Millisekunden
+    const readKnown = () => { try { return JSON.parse(localStorage.getItem(TYPES_KEY) || '{}') || {}; } catch (e) { return {}; } };
+    let knownTypes = readKnown();
+    const asked = new Set();
+    let singlesRunning = false;
+    async function loadSingles(ids) {
+        if (singlesRunning) return false;
+        singlesRunning = true;
+        let found = false;
+        try {
+            for (const id of ids) {
+                if (!alive || asked.size >= SINGLE_MAX) break;
+                if (asked.has(id)) continue;
+                knownTypes = { ...knownTypes, ...readKnown() };          // hat die Schnellanfahrt ihn inzwischen geholt?
+                if (knownTypes[id]) { found = true; continue; }
+                asked.add(id);
+                try {
+                    const d = await ctx.http.json('/api/v2/vehicles/' + id);
+                    const t = d?.result?.vehicle_type ?? d?.result?.vehicle_type_id;
+                    if (t != null) {
+                        knownTypes = { ...readKnown(), ...knownTypes, [id]: String(t) };
+                        try { localStorage.setItem(TYPES_KEY, JSON.stringify(knownTypes)); } catch (e) { /* voll: gilt dann nur für diese Seite */ }
+                        found = true;
+                    }
+                } catch (e) { ctx.warn('Fahrzeug ' + id + ' nicht abrufbar:', e); }
+                await new Promise(res => setTimeout(res, SINGLE_PAUSE));
+            }
+        } finally { singlesRunning = false; }
+        return found;
+    }
+    // Steht das Fahrzeug selbst (nicht angehakt) in der Liste, kommt der Typ direkt von dort
+    function typeFromList(id) {
+        const cb = document.querySelector(`input.vehicle_checkbox[value="${id}"]`);
+        return (cb && cb.getAttribute('vehicle_type_id')) || null;
+    }
+
     function vehicleOf(id, state, typeId, domName) {
-        typeId = typeId != null && typeId !== '' ? String(typeId) : (ownTypes.map[id] || null);
+        typeId = typeId != null && typeId !== '' ? String(typeId) : (ownTypes.map[id] || knownTypes[id] || typeFromList(id) || null);
         const name = (typeId && typeNames.get(typeId)) || (looksLikeType(domName) ? domName : null) || '?';
         return { id: String(id), state, typeId, name };
     }
@@ -1409,7 +1450,12 @@
                 if (mode === 'nohelp' && readCareBox()) { help = { rows: [], chances: [] }; mode = 'help'; }
             }
             const unknownOwn = vehicles.filter(v => !v.typeId && v.state !== 'atSite').map(v => v.id);
-            loadOwnTypes(unknownOwn).then(ok => { if (ok) schedule(); });
+            // Zugfahrzeuge eigener Anhänger einzeln nachschlagen, den kompletten Bestand nur außerhalb des Schnellanfahrt-Tabs laden
+            const unknownTows = vehicles.filter(v => !v.typeId && v.viaTrailer).map(v => v.id);
+            if (unknownTows.length) loadSingles(unknownTows).then(ok => { if (ok) schedule(); });
+            if (window.top.name !== 'lsstb-schnellanfahrt') {
+                loadOwnTypes(unknownOwn.filter(x => !unknownTows.includes(x))).then(ok => { if (ok) schedule(); });
+            }
 
             // Anforderungen merken: erfüllte verschwinden aus dem Spieltext, sollen hier aber stehen bleiben (Fehlt 0)
             const KEY = 'lssAbgleichReq_' + missionId;
