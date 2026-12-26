@@ -1,0 +1,1239 @@
+// ==UserScript==
+// @name         LSS Schnellanfahrt
+// @namespace    lss-schnellanfahrt
+// @version      1.10.0
+// @author       Gr1su
+// @homepageURL  https://github.com/christiand1975/scripts
+// @description  Stellt im Einsatzfenster die benötigten Fahrzeuge zusammen (nach Einsatzanforderung oder AAO) und führt dich mit einer Taste durch deine eigenen freigegebenen Einsätze, bei denen du noch nicht dabei bist. Jede Auswahl und jede Alarmierung löst du selbst aus.
+// @match        https://www.leitstellenspiel.de/*
+// @run-at       document-idle
+// @updateURL    https://raw.githubusercontent.com/christiand1975/scripts/main/lss-schnellanfahrt.user.js
+// @downloadURL  https://raw.githubusercontent.com/christiand1975/scripts/main/lss-schnellanfahrt.user.js
+// @grant        none
+// ==/UserScript==
+
+/*
+ * HINWEIS ZUR ENTSTEHUNG
+ *  Mit KI-Unterstützung erstellt (Claude von Anthropic). Kann Fehler enthalten.
+ *
+ * INHALTSVERZEICHNIS (im Editor mit Strg+F suchen)
+ *  TEIL 1: EINSTELLUNGEN       Tasten und Pause, zum Selbst-Anpassen
+ *  TEIL 2: HILFSFUNKTIONEN     Speichern, Texte vergleichen
+ *  TEIL 2b: BEDARF             Welche Fahrzeuge erfüllen welche Anforderung, Auswahl berechnen
+ *  TEIL 3: HAUPTFENSTER        Knopf "Schnellanfahrt" über der Einsatzliste
+ *  TEIL 4: EINSATZFENSTER      Leiste unten: AAO finden, wählen, alarmieren, weiter
+ *  TEIL 5: START               Startet das Modul (fällt beim Einbau in die Toolbox weg)
+ *
+ * ZWEI METHODEN (Knopf "Methode" in der Leiste oder Taste H)
+ *  Bedarf: Das Script liest die Anforderungen aus der Einsatzliste des Spiels (/einsaetze), zieht ab, was
+ *          schon vor Ort oder unterwegs ist (auch von anderen Spielern), und hakt die nächsten freien
+ *          Fahrzeuge an. AAOs werden dafür nicht gebraucht.
+ *  AAO:    Das Script klickt deine passende AAO an, wie unten beschrieben.
+ *
+ * SO FUNKTIONIERT ES
+ *  1. In der Einsatzliste auf "Schnellanfahrt" klicken. Das Script sucht deine eigenen
+ *     Einsätze heraus, die du im Verband freigegeben hast und bei denen du noch nicht
+ *     dabei bist, und öffnet den ersten in einem eigenen Tab. Alle weiteren laufen im selben Tab.
+ *     Einsätze anderer Spieler bleiben außen vor.
+ *  2. Taste F: Die passende AAO wird angeklickt. Du siehst, wie viele Fahrzeuge gewählt sind.
+ *     Ist das Banner "Fahrzeuganzeige begrenzt" da, wird vorher nachgeladen (wie Taste N im Spiel),
+ *     gewartet, bis die Fahrzeuge da sind, und wieder geprüft. Das wiederholt sich, bis die AAO
+ *     vollständig oder das Banner weg ist. Erst dann wird die AAO gewählt. G bricht ab.
+ *     Ist der AAO-Name abgekürzt, macht das Script einen Vorschlag. Sind mehrere AAOs möglich,
+ *     wählst du mit Taste 1, 2 oder 3. Nach dem Alarmieren ist die Zuordnung gemerkt.
+ *  3. Taste F noch einmal: Es wird alarmiert, und der nächste Einsatz öffnet sich.
+ *  Taste G überspringt einen Einsatz.
+ *  Am Handy gibt es statt der Tasten große Knöpfe, und der Startknopf schwebt über der Fußleiste.
+ *
+ * WAS DAS SCRIPT ABSICHTLICH NICHT TUT
+ *  - Nichts läuft von allein. Ohne deinen Tastendruck oder Klick passiert nichts.
+ *  - Eine gedrückt gehaltene Taste zählt nur einmal.
+ *  - Keine Dauerabfragen. Eigene Abfragen: einmal am Tag die Liste der Einsatzanforderungen und einmalig
+ *    der Typ von Zugfahrzeugen, die das Spiel nicht auflistet (danach gemerkt).
+ *    Alles andere läuft über die Knöpfe des Spiels.
+ */
+
+(function () {
+    'use strict';
+
+    // Kleiner Ersatz für den Toolbox-Kern. In der Toolbox gibt es register() und ctx schon.
+    const store = {
+        get(key, def) {
+            try { const raw = localStorage.getItem('lsstb.' + key); return raw === null ? def : JSON.parse(raw); }
+            catch (e) { return def; }
+        },
+        set(key, val) {
+            try { localStorage.setItem('lsstb.' + key, JSON.stringify(val)); return true; }
+            catch (e) { return false; }
+        },
+    };
+    let theModule = null;
+    const register = mod => { theModule = mod; };
+
+    // ======================================================================
+    // MODUL: Schnellanfahrt
+    // ======================================================================
+    register({
+        id: 'schnellanfahrt',
+        name: 'Schnellanfahrt',
+        description: 'Findet die passende AAO und führt mit einer Taste durch deine eigenen freigegebenen Einsätze.',
+        where: 'Einsatzliste und Einsatzfenster',
+        match: loc => loc.pathname === '/' || /^\/missions\/\d+(\/|$)/.test(loc.pathname),
+
+        init(ctx) {
+            // ==============================================================
+            // TEIL 1: EINSTELLUNGEN
+            // ==============================================================
+            // ★ ANPASSBAR: Taste für "AAO wählen" und danach "Alarmieren + weiter".
+            //   Nicht nehmen: a d e n q s w x b, die benutzt das Spiel schon selbst.
+            const KEY_GO = 'f';
+            // ★ ANPASSBAR: Taste für "Überspringen".
+            const KEY_SKIP = 'g';
+            // ★ ANPASSBAR: Taste zum Umschalten zwischen den Methoden "Bedarf" und "AAO".
+            const KEY_METHOD = 'h';
+            // ★ ANPASSBAR: Rettungsdienst bei der Methode "Bedarf".
+            //   'max'   = für alle Patienten, die laut Einsatzliste möglich sind
+            //   'jetzt' = nur für Patienten, die gerade schon im Einsatz angezeigt werden
+            const PATIENTS = 'max';
+            // ★ ANPASSBAR: Rettungsdienst-Satz für große Lagen.
+            //   Gilt ab so vielen Patienten. Darunter fährt ein RTW pro Patient, dazu ELW 1 (SEG), NEF, LNA (ab 5) und OrgL (ab 10).
+            const RD_SET_FROM = 20;
+            //   Mindestens so viel fährt ab dieser Grenze.
+            //   arzt = Notarzt-Einheiten: je ein NAW oder ein ITW oder NEF + RTW, was näher ist
+            const RD_SET = { rtw: 10, arzt: 10, rth: 1, segElw: 1, lna: 1, orgl: 1 };
+            //   Mit mehr Patienten wächst der Satz, aber nie über diese Zahlen je Einsatz (Kollegen und schon Alarmiertes zählen mit).
+            const RD_MAX = { rtw: 20, arzt: 20, rth: 4 };
+            const PATIENTS_PER_RTH = 20;     // ein RTH je so viele Patienten
+            // ★ ANPASSBAR: Ab so vielen Patienten fährt immer ein ELW 1 (SEG) mit.
+            const SEG_ELW_FROM = 1;
+            // ★ ANPASSBAR: Große Löschwassermengen. Aufgefüllt wird mit HLF 20 (sonst andere LF) und Schlauchwagen,
+            //   nie mit Außenlast- oder Abrollbehältern. Die fahren nur, wenn der Einsatz sie ausdrücklich verlangt.
+            const HOSE_FROM = 10000;     // ab so vielen Litern Wasserbedarf kommt ein Schlauchwagen dazu
+            const HLF_PER_HOSE = 10;     // ein Schlauchwagen je so viele Löschfahrzeuge
+            // ★ ANPASSBAR: Abpumpen (z. B. Keller unter Wasser, Dammbruch). THW-Pumpen fahren nur in geforderter Zahl,
+            //   dafür kommen zusätzliche HLF 20 mit.
+            const PUMP = {
+                literPerHlf: 10000,      // ein zusätzliches HLF je so viele Liter abzupumpendes Wasser
+                bigFrom: 100000,         // ab so vielen Litern gilt der Einsatz als groß
+                bigNames: /damm|deich|hochwasser|überflut|überschwemm|flut/i,   // oder wenn der Name so klingt
+                bigMin: 20,              // große Einsätze: mindestens so viele HLF zusätzlich
+                max: 50,                 // nie mehr als so viele zusätzlich
+            };
+            // ★ ANPASSBAR: Betreuung und Verpflegung. Schlüssel laut Hilfecenter des Spiels.
+            const CARE = {
+                perHelperAffected: 10,   // ein Betreuungshelfer je so viele Betroffene
+                perHelperStaff: 25,      // ein Helfer je so viele Einsatzkräfte
+                spare: { gwBt: 2, btKombi: 2 },   // Reserve: so viele GW-Bt und Bt-Kombi mehr als nötig, 0 = keine
+                perKitchen: 250,         // eine Feldküche je so viele Personen (Betroffene + Einsatzkräfte)
+                // Helfer je Fahrzeug. Fahren deine Bt-Kombis nicht voll besetzt, hier die 9 verkleinern.
+                helpers: { 131: 9, 130: 1, 133: 1, 140: 6, 138: 4, 139: 1, 177: 5, 176: 1 },
+            };
+            // Mindestabstand zwischen zwei Alarmierungen (1000 = 1 Sekunde). Bitte nicht verkürzen.
+            const MIN_PAUSE = 1000;
+            // ★ ANPASSBAR: Wie soll F nachladen, wenn das Banner "Fahrzeuganzeige begrenzt" da ist?
+            //   'einmal' = einmal immer, danach nur weiter, solange der AAO noch Fahrzeuge fehlen
+            //   'alles'  = so lange, bis das Banner weg ist (am langsamsten)
+            //   'fehlt'  = nur, wenn der AAO Fahrzeuge fehlen (am schnellsten)
+            const LOAD_MODE = 'einmal';
+            // Notbremse, damit es nie endlos lädt. Vorher hört es schon auf, wenn nichts Neues mehr kommt.
+            const MAX_LOADS = 50;
+            // Pause zwischen zwei Nachlade-Runden (1000 = 1 Sekunde). Bitte nicht verkürzen.
+            const LOAD_PAUSE = 400;
+            // ★ ANPASSBAR: Kürzel in deinen AAO-Namen, die nicht einfach Wortanfänge sind. Alles klein schreiben.
+            //   Muster: kürzel: 'ausgeschriebenes wort', (ä = ae, ö = oe, ü = ue, ß = ss)
+            const SHORT = {
+                vu: 'verkehrsunfall', kh: 'krankenhaus', efh: 'einfamilienhaus', mfh: 'mehrfamilienhaus',
+                bma: 'brandmeldeanlage', wb: 'wohnungsbrand', hlp: 'hilflose person', rd: 'rettungsdienst',
+            };
+            // So lange nach "AAO wählen" zählt noch kein Alarmieren (Schutz vor versehentlichem Doppeltipp).
+            const DOUBLE_TAP = 500;
+            // Nach so vielen Stunden gilt eine angefangene Liste als alt und wird nicht mehr benutzt.
+            const QUEUE_HOURS = 12;
+
+            // ==============================================================
+            // TEIL 2: HILFSFUNKTIONEN
+            // ==============================================================
+            const $ = (sel, root = document) => root.querySelector(sel);
+            const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+            // Baut ein Element, z. B. h('button', { className: 'btn' }, 'Text')
+            function h(tag, props = {}, ...children) {
+                const el = Object.assign(document.createElement(tag), props);
+                el.append(...children);
+                return el;
+            }
+
+            // <vergleich>
+            // Macht Namen vergleichbar: klein geschrieben, ohne "[Verband]", ohne Nummer am Anfang, ohne Sonderzeichen
+            const norm = s => String(s || '').toLowerCase()
+                .replace(/\[[^\]]*\]/g, ' ')
+                .replace(/^\s*\d+\s*[.):-]?\s+/, '')
+                .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+                .replace(/[^a-z0-9]+/g, ' ')
+                .trim();
+            // Füllwörter, die in AAO-Namen gern weggelassen werden
+            const FILLER = new Set(['in', 'im', 'auf', 'an', 'am', 'aus', 'bei', 'durch', 'von', 'vom', 'mit', 'und', 'der', 'die', 'das', 'den', 'dem', 'einem', 'einer', 'nach', 'zu', 'zur']);
+            const words = s => norm(s).split(' ').flatMap(w => (SHORT[w] || w).split(' ')).filter(w => w && !FILLER.has(w));
+
+            // Wie gut kürzt "short" das Wort "word" ab? 1 = gleich, 0 = gar nicht
+            function wordScore(short, word) {
+                if (short === word) return 1;
+                if (/\d/.test(short + word)) return 0;                                   // Zahlen müssen genau stimmen
+                if (short.length < 2 || short.length >= word.length || short[0] !== word[0]) return 0;
+                if (word.startsWith(short)) return short.length > 2 ? 0.95 : 0.85;       // Brenn. = Brennender
+                if (short.length < 3) return 0;
+                let i = 0;                                                               // VerkUnf = VERKehrsUNFall
+                for (const c of word) if (c === short[i]) i++;
+                return i === short.length ? 0.8 : 0;
+            }
+            // Wie gut passt ein AAO-Name zu einem Einsatz? 0 bis 1. Fehlende und überzählige Wörter kosten Punkte.
+            function nameScore(aao, mission) {
+                const a = words(aao), m = words(mission);
+                if (!a.length || !m.length) return 0;
+                const ja = a.join(''), jm = m.join('');
+                if (ja === jm) return 1;                                                 // Motorradbrand = Motorrad-Brand
+                const free = [...a];
+                let sum = 0;
+                m.forEach(w => {
+                    let best = 0, at = -1;
+                    free.forEach((x, i) => { const v = wordScore(x, w); if (v > best) { best = v; at = i; } });
+                    if (at >= 0) { sum += best; free.splice(at, 1); }
+                });
+                // Zusammengeschrieben und gekürzt (Motorradbr.): nur, wenn nicht zu viel fehlt
+                const single = (a.length === 1 || m.length === 1) && ja.length >= jm.length * 0.7 ? wordScore(ja, jm) * 0.95 : 0;
+                return Math.max(single, sum / (m.length + free.length));
+            }
+            // Beste Treffer. sure = eindeutig genug für einen Vorschlag
+            function rank(list, mission) {
+                const hits = list.map(a => ({ a, v: nameScore(a.name, mission) })).filter(x => x.v >= 0.45).sort((x, y) => y.v - x.v);
+                const sure = hits.length > 0 && hits[0].v >= 0.75 && (hits.length === 1 || hits[0].v - hits[1].v >= 0.1 || (hits[0].v === 1 && hits[1].v < 1));
+                return { sure, top: hits.slice(0, 3).map(x => x.a) };
+            }
+            // </vergleich>
+
+            // Name des Tabs für die Schnellanfahrt. Durch den festen Namen wird immer derselbe Tab benutzt.
+            const TAB_NAME = 'lsstb-schnellanfahrt';
+
+            // Tab, aus dem die Schnellanfahrt gestartet wurde (null, wenn er geschlossen ist)
+            function startTab() {
+                try { return window.opener && !window.opener.closed && window.opener.document ? window.opener : null; }
+                catch (e) { return null; }
+            }
+            // Seite mit der Einsatzliste: das Fenster um den Einsatz herum oder der Tab, aus dem gestartet wurde
+            function mainDoc() {
+                try { if ($('.missionSideBarEntry', window.top.document)) return window.top.document; } catch (e) { /* nicht erreichbar */ }
+                return startTab()?.document || document;
+            }
+            // Ist ein Einsatz noch offen und bist du noch nicht dabei?
+            function isOpen(id, doc = mainDoc()) {
+                if (!$('.missionSideBarEntry', doc)) return true;       // Liste nicht erreichbar: nicht aussortieren
+                return !!doc.getElementById('mission_' + id) &&
+                    !$('#mission_participant_' + id + ':not(.hidden)', doc);
+            }
+
+            // ==============================================================
+            // TEIL 2b: BEDARF
+            // ==============================================================
+            // <bedarf>
+            // Fahrzeuggruppen (Zahlen = Fahrzeugtyp-Nummern des Spiels)
+            const LF = [0, 1, 6, 7, 8, 9, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 30, 37, 87, 88, 89, 90, 107];
+            const LF_ALL = [...LF, 119, 121, 163, 166, 167, 187, 188, 189];
+            const RW = [4, 47, 162, 163, 30, 90];
+            // Anforderung im Spiel: [Name, passende Fahrzeugtypen, Ersatz nur im Notfall, Ausrüstung im Rollcontainer]
+            // ★ ANPASSBAR: Reihenfolge und Ersatz, z. B. wenn du ELW 2 nie als ELW 1 schicken willst.
+            const NEED = {
+                firetrucks: ['Löschfahrzeug', LF, [119, 121, 163, 166, 167, 187, 188, 189]],
+                battalion_chief_vehicles: ['ELW 1', [3], [128, 34, 78, 129]],
+                mobile_command_vehicles: ['ELW 2', [34, 78], [129]],
+                platform_trucks: ['DLK', [2], [85]],
+                heavy_rescue_vehicles: ['Rüstwagen', [4, 47], [30, 90, 162, 163, 39], ['heavy_rescue']],
+                mobile_air_vehicles: ['GW-Atemschutz', [5, 48], [], ['breathing_protection']],
+                gwoil: ['GW-Öl', [10, 49], [], ['oil']],
+                gwmess: ['GW-Messtechnik', [12]],
+                hazmat_vehicles: ['GW-Gefahrgut', [27, 77], [], ['hazmat']],
+                hazmat_dekon: ['Dekon-P', [53, 54], [], ['decon']],
+                height_rescue_units: ['GW-Höhenrettung', [33], [155, 158], ['hight_rescue']],
+                water_tankers: ['Schlauchwagen', [11, 13, 14, 15, 16, 62, 143], [190, 191, 192], ['hose_water', 'hose_water_2', 'wildfire']],
+                water_carrier: ['Großtankfahrzeug', [117, 118, 120, 121], [189]],
+                fwk: ['Feuerwehrkran', [57], [182]],
+                ventilation: ['Lüfter', [114, 115, 116]],
+                drone: ['Drohneneinheit', [126, 125, 127], [128, 129], ['drone', 'mountain_drone']],
+                ulf: ['ULF mit Löscharm', [84]],
+                turboloescher: ['Turbolöscher', [86]],
+                teleskopmast: ['TM 50', [85]],
+                gw_werkfeuerwehr: ['GW-Werkfeuerwehr', [83]],
+                rettungstreppe: ['Rettungstreppe', [76]],
+                arff: ['FLF', [75]],
+                helicopter_bucket: ['Außenlastbehälter', [96]],
+                bucket_only_if_needed: ['Außenlastbehälter', [96]],
+                brush_truck: ['TLF-W', [187, 188, 189]],
+                wildfire_equipment: ['GW-Waldbrand', [190, 191, 192], [], ['wildfire']],
+                railway_fire: ['Bahnrettungsfahrzeug', [162, 163, 164], [], ['railway_fire']],
+                animal_rescue: ['GW-Tierrettung', [185, 186], [], ['animal_rescue']],
+                oneof_fire_engine_or_rescue: ['LF oder RW', [...LF, 4, 47], [...LF_ALL, ...RW], ['heavy_rescue']],
+                oneof_fire_engine_or_rescue_or_oil_equipment: ['LF, RW oder GW-Öl', [...LF, 4, 47, 10, 49], [...LF_ALL, ...RW], ['heavy_rescue', 'oil']],
+                pump: ['Schmutzwasserpumpe', [101, 102]],
+                water_damage_pump: ['Feuerlöschpumpe', [...LF], [101, 102, 119, 121, 163, 187, 188, 189]],
+                thw_gkw: ['GKW', [39]],
+                thw_mtwtz: ['MTW-TZ', [40]],
+                thw_mzkw: ['MzGW (FGr N)', [41]],
+                thw_brmg_r: ['BRmG R', [43]],
+                thw_lkw: ['LKW K 9', [42]],
+                thw_dle: ['Anh DLE', [44]],
+                thw_command: ['FüKW (THW)', [144]],
+                thw_command_2: ['FüKomKW', [145]],
+                thw_command_3: ['FmKW', [147]],
+                thw_command_4: ['MTW-FGr K', [148]],
+                thw_command_trailer: ['Anh FüLa', [146]],
+                heavy_rescue: ['MzGW SB', [109]],
+                energy_supply: ['NEA50', [110, 111, 175, 179], [112, 113]],
+                energy_supply_2: ['NEA200', [112, 113, 180]],
+                disaster_response_technology_equipment: ['GW-TeSi', [171]],
+                disaster_response_technology_crew: ['MTW-TeSi', [173]],
+                disaster_response_technology_trailer: ['Anh TeSi', [174]],
+                thw_bridge_construction_equipment: ['MzGW (FGr BrB)', [181]],
+                thw_bridge_construction_crane: ['Mobilkran', [182], [57]],
+                thw_bridge_construction_trailer: ['Anh Plattform', [183]],
+                police_cars: ['FuStW', [32], [103]],
+                oneof_police_patrol_or_motorcycle: ['FuStW oder Motorrad', [32, 95], [103]],
+                oneof_police_patrol_or_civil_patrol: ['FuStW oder Zivil', [32, 98], [103]],
+                oneof_police_patrol_or_civil_patrol_or_motorcycle: ['FuStW, Zivil oder Motorrad', [32, 98, 95], [103]],
+                civil_patrolcar: ['Zivilstreife', [98]],
+                police_motorcycle: ['Polizeimotorrad', [95]],
+                police_service_group_leader: ['FuStW (DGL)', [103]],
+                highway_police: ['FuStW (AP)', [184]],
+                grukw: ['GruKw', [50]],
+                lebefkw: ['leBefKw', [35]],
+                fukw: ['FüKW (Polizei)', [51]],
+                gefkw: ['GefKw', [52]],
+                wasserwerfer: ['WaWe 10', [72]],
+                police_speaker: ['LauKw', [165]],
+                k9: ['DHuFüKW', [94]],
+                k9_only_if_needed: ['DHuFüKW', [94]],
+                police_helicopters: ['Polizeihubschrauber', [61], [156]],
+                police_horse: ['Polizeipferd', [135, 134, 136]],
+                mek: ['MEK', [81, 82]],
+                sek: ['SEK', [79, 80]],
+                ambulances: ['RTW', [28], [58, 74, 97]],   // 58 = KTW Typ B als Ersatz;   // bei Notarzt-Einheiten zählen NAW und ITW mit
+                gw_san: ['GW-San', [60]],
+                seg_elw: ['ELW 1 (SEG)', [59]],
+                rescue_dog_units: ['Rettungshunde', [91, 92], [153]],
+                boats: ['Boot', [70, 71, 66, 67, 68]],
+                diver_units: ['Taucher', [63, 69], [], ['diver']],
+                lift: ['Hubschrauber mit Winde', [157, 156], [], ['rescue_lift', 'police_lift']],
+                coastal_boat_large: ['Seenotrettungskreuzer', [159]],
+                oneof_coastal_rescue_boat_or_boat_large: ['Seenotrettungsboot', [160], [159]],
+                coastal_helicopter: ['Seenot-Hubschrauber', [161]],
+                mountain: ['Bergrettungsfahrzeug', [150, 149], [151, 152, 158]],
+                mountain_equipment: ['GW-Bergrettung', [150, 149]],
+                mountain_command: ['ELW Bergrettung', [151]],
+                mountain_atv: ['ATV', [152]],
+                mountain_snow: ['Schneefahrzeug', [154]],
+                mountain_height_rescue: ['Höhenrettung (Berg)', [158, 155]],
+                // Kommt nicht aus der Einsatzliste, sondern aus der Zahl der Patienten
+                rd_nef: ['NEF', [29], [74, 97, 31, 157, 193]],
+                rd_arzt: ['Notarzt (NEF, NAW oder ITW)', [29, 74, 97]],
+                rd_rth: ['RTH', [31, 157], [193]],
+                rd_lna: ['LNA', [55]],
+                rd_orgl: ['OrgL', [56]],
+            };
+            // Nur schicken, wenn vorhanden. Fehlt es, gilt der Einsatz trotzdem als vollständig.
+            const OPTIONAL = new Set(['bucket_only_if_needed', 'k9_only_if_needed', 'rd_nef', 'rd_rth']);
+            // Angaben, die keine Fahrzeuge sind
+            const NO_VEHICLE = new Set(['possible_patient', 'possible_patient_min', 'duration', 'care_affected_people_min',
+                'care_affected_people_max', 'care_includes_staff_members', 'max_civil_patrol_replace_police_cars']);
+            const HORSES = { 134: 2, 135: 4, 136: 2 };
+            // Sonderlöschmittel je Fahrzeugtyp in Litern
+            const FOAM = { 22: 750, 23: 750, 25: 750, 75: 1500, 84: 3000, 87: 500, 121: 1500, 166: 1000, 167: 5000, 168: 250, 169: 10000, 170: 5000, 188: 500, 189: 1000 };
+
+            // Wassertank je Fahrzeugtyp in Litern (falls das Spiel ihn nicht am Fahrzeug angibt)
+            const WATER = {
+                0: 2000, 1: 1200, 6: 600, 7: 1600, 8: 600, 17: 2000, 18: 3000, 19: 800, 20: 1800, 21: 2400, 22: 2400, 23: 4500,
+                24: 4000, 25: 4000, 26: 1800, 30: 1600, 37: 500, 75: 12000, 84: 5000, 87: 4000, 88: 500, 89: 1000, 90: 1000, 96: 1000,
+                107: 2000, 117: 10000, 118: 10000, 119: 8000, 120: 20000, 121: 10000, 163: 1460, 166: 4000, 167: 3500, 170: 3000, 187: 3000, 188: 5000,
+                189: 10000, 190: 500, 191: 500,
+            };
+
+            // Anhänger und Abrollbehälter. Sie werden zuerst angehakt, weil das Spiel dabei oft das Zugfahrzeug mit anhakt.
+            const TRAILERS = new Set([43, 44, 47, 48, 49, 54, 62, 66, 67, 68, 70, 71, 77, 78, 92, 96, 101, 102, 108, 110, 111, 112, 113, 115, 116,
+                117, 119, 132, 136, 141, 142, 143, 146, 155, 164, 168, 169, 170, 174, 175, 178, 179, 180, 183, 186, 191, 192]);
+            // Höchste Besatzung je Fahrzeugtyp, zum Berechnen der Verpflegung
+            const CREW = {
+                0: 9, 1: 9, 2: 3, 3: 3, 4: 3, 5: 3, 6: 9, 7: 9, 8: 9, 9: 9, 10: 3, 11: 3, 12: 3, 13: 3, 14: 6, 15: 3, 16: 3, 17: 3,
+                18: 3, 19: 3, 20: 3, 21: 3, 22: 6, 23: 3, 24: 3, 25: 3, 26: 3, 27: 3, 28: 2, 29: 2, 30: 9, 31: 2, 32: 2, 33: 9, 34: 6, 35: 3,
+                36: 9, 37: 6, 38: 2, 39: 9, 40: 4, 41: 9, 42: 3, 45: 6, 46: 3, 50: 9, 51: 3, 52: 2, 53: 6, 55: 1, 56: 1, 57: 2, 58: 2, 59: 2,
+                60: 6, 61: 3, 63: 2, 64: 6, 65: 2, 69: 2, 72: 5, 73: 6, 74: 3, 75: 3, 76: 2, 79: 4, 80: 9, 81: 4, 82: 9, 83: 9, 84: 3, 85: 3,
+                86: 3, 87: 3, 88: 6, 89: 6, 90: 9, 91: 5, 93: 5, 94: 2, 95: 1, 97: 3, 98: 2, 100: 7, 103: 2, 104: 6, 105: 6, 106: 6, 107: 9, 109: 9,
+                114: 2, 118: 3, 120: 3, 121: 3, 122: 3, 123: 3, 124: 7, 125: 4, 126: 5, 127: 4, 128: 5, 129: 6, 130: 3, 131: 9, 133: 3, 134: 4, 135: 2, 137: 6,
+                138: 6, 139: 3, 140: 6, 144: 4, 145: 7, 147: 7, 148: 4, 149: 6, 150: 6, 151: 3, 152: 1, 153: 5, 154: 1, 156: 3, 157: 2, 158: 4, 159: 9, 160: 2,
+                161: 4, 162: 3, 163: 9, 165: 5, 166: 2, 167: 2, 171: 5, 172: 6, 173: 7, 176: 3, 177: 5, 181: 9, 182: 1, 184: 2, 185: 6, 187: 3, 188: 3, 189: 3,
+                190: 3, 193: 4,
+            };
+            const KITCHEN = [130, 132, 139, 141, 142, 178];              // Feldküchen und Verpflegungsausstattung
+            const CARE_SEG = [131, 130, 133];                            // betreuen Betroffene (und Einsatzkräfte)
+            const CARE_ALL = [131, 140, 177, 138];                       // versorgen Einsatzkräfte
+            const isCare = v => KITCHEN.includes(v.type) || v.type in CARE.helpers;
+
+            // Pumpenleistung in Litern pro Minute
+            const PUMP_RATE = {
+                0: 2000, 1: 1000, 6: 800, 7: 2000, 8: 1000, 9: 1600, 17: 1000, 18: 2000, 19: 800, 20: 800, 21: 1600, 22: 1600,
+                23: 1600, 24: 2000, 25: 2000, 26: 1600, 30: 2000, 37: 1000, 87: 2000, 88: 1000, 89: 1000, 90: 1000, 101: 15000,
+                102: 12400, 107: 2000, 163: 2400, 166: 2000, 187: 2000, 188: 2000, 189: 2000, 190: 500, 191: 500, 192: 500,
+            };
+            // So viele HLF sollen beim Abpumpen zusätzlich mitfahren
+            function extraPumps(m) {
+                if (!m.pump && !m.r.min_pump_speed && !m.r.pump && !m.r.water_damage_pump) return 0;
+                const big = m.pump >= PUMP.bigFrom || PUMP.bigNames.test(m.name || '');
+                return Math.min(PUMP.max, Math.max(Math.floor(m.pump / PUMP.literPerHlf), big ? PUMP.bigMin : 0));
+            }
+
+            // Aus der Einsatzliste und den Patienten eine Bedarfsliste machen
+            function needList(m, patientsNow) {
+                const need = {}, unknown = [];
+                Object.entries(m.r).forEach(([k, n]) => {
+                    if (NEED[k]) need[k] = n;
+                    else if (!NO_VEHICLE.has(k) && !['water_needed', 'foam_needed', 'min_pump_speed'].includes(k)) unknown.push(k);
+                });
+                const patients = Math.max(patientsNow, PATIENTS === 'max' ? m.p || 0 : 0);
+                const atLeast = (k, n) => { if (n > (need[k] || 0)) need[k] = n; };
+                if (patients && patients >= SEG_ELW_FROM) atLeast('seg_elw', 1);
+                if (patients >= RD_SET_FROM) {
+                    // NAW und ITW zählen als Notarzt UND als RTW, ein NEF nur als Notarzt. Deshalb RTW insgesamt = rtw + arzt:
+                    // Für jedes NEF kommt so automatisch ein RTW dazu, für NAW und ITW nicht.
+                    // Die Patienten teilen sich je zur Hälfte auf RTW und Notarzt-Einheiten auf.
+                    const grow = (min, wish, max) => Math.min(max, Math.max(min, wish));
+                    const rtw = grow(RD_SET.rtw, Math.ceil(patients / 2), RD_MAX.rtw);
+                    const arzt = grow(RD_SET.arzt, Math.ceil(patients / 2), RD_MAX.arzt);
+                    atLeast('ambulances', rtw + arzt);
+                    atLeast('rd_arzt', arzt);
+                    atLeast('seg_elw', RD_SET.segElw);
+                    atLeast('rd_lna', RD_SET.lna);
+                    atLeast('rd_orgl', RD_SET.orgl);
+                    atLeast('rd_rth', grow(RD_SET.rth, Math.floor(patients / PATIENTS_PER_RTH), RD_MAX.rth));
+                } else if (patients) {
+                    atLeast('ambulances', patients);
+                    atLeast('rd_nef', Math.ceil(patients * m.nef / 100));
+                    if (patients >= 5) atLeast('rd_lna', 1);
+                    if (patients >= 10) atLeast('rd_orgl', 1);
+                }
+                return { need, unknown, water: m.r.water_needed || 0, foam: m.r.foam_needed || 0,
+                    speed: m.r.min_pump_speed || 0, extra: extraPumps(m) };
+            }
+
+            // Fahrzeuge auswählen. free = freie Fahrzeuge, nächstes zuerst. there = schon gewählt, unterwegs oder vor Ort.
+            // Ein Fahrzeug zählt wie im Spiel für alles, was es erfüllt (HLF = Löschfahrzeug und Rüstwagen).
+            function plan(m, patientsNow, free, there, joinAnyway = true) {
+                const { need, unknown, water, foam, speed, extra } = needList(m, patientsNow);
+                const allow = {                                          // Ausnahmen, die der Einsatz erlaubt
+                    firetrucks: [...(m.f.includes('rw') ? [4, 47, 39] : []), ...(m.f.includes('arff') ? [75] : [])],
+                    ambulances: m.f.includes('ktw') ? [58, 38] : [],
+                };
+                const fits = (v, k) => {                                 // 0 = passt nicht, 1 = passt, 2 = Ersatz
+                    const [, main, spare = [], gear = []] = NEED[k];
+                    if (main.includes(v.type) || gear.some(g => v.gear.includes(g))) return 1;
+                    return spare.includes(v.type) || allow[k]?.includes(v.type) ? 2 : 0;
+                };
+                const worth = (v, k) => fits(v, k) ? (k === 'police_horse' ? HORSES[v.type] || 1 : 1) : 0;
+                const chosen = [], pool = new Set(free);
+                const have = k => [...there, ...chosen].reduce((sum, v) => sum + worth(v, k), 0);
+                const take = v => { chosen.push(v); pool.delete(v); };
+
+                // Seltenes zuerst: Ein ELW 2 zählt danach schon als ELW 1 mit
+                const width = k => NEED[k][1].length + (NEED[k][2] || []).length;
+                // RTW zuletzt: NAW und ITW, die als Notarzt fahren, zählen dann schon mit
+                const late = k => Number(k === 'ambulances');
+                const keys = Object.keys(need).sort((a, b) => late(a) - late(b) || width(a) - width(b));
+                const missing = [];
+                let wantMore = false;                                    // lohnt sich Nachladen, obwohl nichts fehlt?
+                keys.forEach(k => {
+                    for (const level of [1, 2]) {
+                        for (const v of pool) {
+                            if (have(k) >= need[k]) break;
+                            if (fits(v, k) !== level) continue;
+                            // NAW und ITW nur als Notarzt-Einheit losschicken, nicht als Ersatz-RTW über das Limit hinaus
+                            if (k === 'ambulances' && need.rd_arzt && (v.type === 74 || v.type === 97)) continue;
+                            take(v);
+                            if (level === 2 && k === 'firetrucks') wantMore = true;   // lieber echte LF suchen
+                        }
+                    }
+                    const open = need[k] - have(k);
+                    if (open > 0) missing.push({ text: `${open}× ${NEED[k][0]}`, optional: OPTIONAL.has(k) || (k === 'seg_elw' && !m.r.seg_elw), load: !k.endsWith('_only_if_needed') });
+                });
+                const sum = of => [...there, ...chosen].reduce((t, v) => t + of(v), 0);
+                // Nächstes HLF 20, sonst ein anderes Löschfahrzeug, das die Bedingung erfüllt
+                const nextLf = ok => {
+                    let other = null;
+                    for (const v of pool) {
+                        if (v.type === 30) return v;
+                        if (!other && LF.includes(v.type) && ok(v)) other = v;
+                    }
+                    if (other) wantMore = true;
+                    return other;
+                };
+
+                // Löschwasser: HLF 20 und Schlauchwagen. Der erste Schlauchwagen gibt 25 % Bonus auf das Wasser der Löschfahrzeuge.
+                // Ob weitere den Bonus erhöhen, ist nicht belegt. Deshalb rechnet das Script vorsichtig nur mit einem.
+                if (water) {
+                    const isHose = v => fits(v, 'water_tankers') === 1;
+                    const isLf = v => LF_ALL.includes(v.type);
+                    const total = () => sum(v => v.water) + (sum(v => Number(isHose(v))) ? 0.25 * sum(v => isLf(v) ? v.water : 0) : 0);
+                    const hoses = () => {
+                        if (water < HOSE_FROM) return;
+                        const target = Math.max(1, Math.ceil(sum(v => Number(isLf(v))) / HLF_PER_HOSE));
+                        for (const v of pool) { if (sum(x => Number(isHose(x))) >= target) break; if (isHose(v)) take(v); }
+                    };
+                    hoses();
+                    while (total() < water) {
+                        const v = nextLf(x => x.water > 0);
+                        if (!v) break;
+                        take(v);
+                    }
+                    hoses();
+                    if (total() < water) missing.push({ text: `${Math.ceil(water - total())} l Wasser`, optional: false, load: true });
+                }
+
+                // Abpumpen: geforderte Pumpenleistung erreichen und zusätzliche HLF mitschicken
+                if (speed || extra) {
+                    const base = Math.max(0, ...['firetrucks', 'water_damage_pump', 'oneof_fire_engine_or_rescue', 'oneof_fire_engine_or_rescue_or_oil_equipment'].map(k => need[k] || 0));
+                    const rate = () => sum(v => PUMP_RATE[v.type] || 0);
+                    const engines = () => sum(v => Number(LF_ALL.includes(v.type)));
+                    while (rate() < speed || engines() < base + extra) {
+                        const v = nextLf(() => true);
+                        if (!v) break;
+                        take(v);
+                    }
+                    if (rate() < speed) missing.push({ text: `${speed - rate()} l/min Pumpenleistung`, optional: false, load: true });
+                    const open = base + extra - engines();
+                    if (open > 0) missing.push({ text: `${open}× HLF extra zum Abpumpen`, optional: true, load: true });
+                }
+
+                // Sonderlöschmittel auffüllen, große Vorräte zuerst
+                if (foam) {
+                    const of = v => FOAM[v.type] || 0;
+                    const tanks = [...pool].filter(v => of(v) > 0).sort((x, y) => (of(y) >= 2000) - (of(x) >= 2000));
+                    for (const v of tanks) { if (sum(of) >= foam) break; take(v); }
+                    if (sum(of) < foam) missing.push({ text: `${foam - sum(of)} l Sonderlöschmittel`, optional: false, load: true });
+                }
+                // Betreuung und Verpflegung, ganz zum Schluss: Erst jetzt steht fest, wie viele Einsatzkräfte kommen
+                if (m.care || m.careStaff) {
+                    const staff = m.careStaff ? sum(v => isCare(v) ? 0 : CREW[v.type] || 0) : 0;
+                    const helpers = types => sum(v => types.includes(v.type) ? CARE.helpers[v.type] || 0 : 0);
+                    const grab = (types, open) => { for (const v of pool) { if (open() <= 0) break; if (types.includes(v.type)) take(v); } };
+                    const kitchens = () => Math.ceil((m.care + staff) / CARE.perKitchen) - sum(v => Number(KITCHEN.includes(v.type)));
+                    const affected = Math.ceil(m.care / CARE.perHelperAffected);
+                    const forAffected = () => affected - helpers(CARE_SEG);
+                    // Für Einsatzkräfte zählen die Verpflegungsdienste und alle Betreuer, die bei den Betroffenen übrig sind
+                    const others = Object.keys(CARE.helpers).map(Number).filter(x => !CARE_SEG.includes(x));
+                    const forStaff = () => Math.ceil(staff / CARE.perHelperStaff) - helpers(others) - Math.max(0, -forAffected());
+                    // Reserve nur bei Betroffenen oder wenn GW-Bt / Bt-Kombi ohnehin fahren
+                    const uses = type => m.care > 0 || sum(v => Number(v.type === type)) > 0;
+                    grab(KITCHEN, kitchens);
+                    const spareBt = () => uses(130) ? kitchens() + CARE.spare.gwBt : 0;
+                    grab([130], spareBt);
+                    grab([131], forAffected);
+                    grab(CARE_ALL, forStaff);
+                    const spareKombi = () => {                           // noch offene Bt-Kombi einschließlich Reserve
+                        if (!uses(131)) return 0;
+                        return Math.ceil((forAffected() + Math.max(0, Math.ceil(staff / CARE.perHelperStaff) - helpers(others))) / CARE.helpers[131]) + CARE.spare.btKombi;
+                    };
+                    grab([131], spareKombi);
+                    // Fehlt nur die Reserve, wird es angezeigt, hält aber nicht auf
+                    const reserve = [kitchens() <= 0 && spareBt() > 0 && `${spareBt()}× GW-Bt Reserve`,
+                        forAffected() <= 0 && forStaff() <= 0 && spareKombi() > 0 && `${spareKombi()}× Bt-Kombi Reserve`].filter(Boolean);
+                    reserve.forEach(text => missing.push({ text, optional: true, load: true }));
+                    if (kitchens() > 0) missing.push({ text: `${kitchens()}× Feldküche`, optional: false, load: true });
+                    const open = Math.max(0, forAffected()) + Math.max(0, forStaff());
+                    if (open > 0) missing.push({ text: `${open} Betreuungshelfer`, optional: false, load: true });
+                }
+
+                // Andere haben schon alles geschickt: das nächste passende Fahrzeug, damit du dabei bist
+                if (joinAnyway && !chosen.length && !missing.some(x => !x.optional)) {
+                    const one = free.find(v => keys.some(k => fits(v, k) === 1));
+                    if (one) take(one);
+                }
+                return { chosen, missing, unknown, wantMore };
+            }
+
+            // Eintrag aus der Einsatzliste auf das Nötige kürzen
+            function compact(m) {
+                const r = {};
+                Object.entries(m.requirements || {}).forEach(([k, v]) => { if (typeof v === 'number' && v > 0) r[k] = v; });
+                const a = m.additional || {};
+                return {
+                    r, name: m.name || '', pump: Number(a.pump_water_amount) || 0,
+                    care: Number(a.care_affected_people_max || a.care_affected_people_min) || 0, careStaff: !!a.care_includes_staff_members, p: Number(a.possible_patient) || 0, nef: Number(m.chances?.nef) || 0,
+                    f: [a.allow_rw_instead_of_lf && 'rw', a.allow_arff_instead_of_lf && 'arff', a.allow_ktw_instead_of_rtw && 'ktw'].filter(Boolean),
+                };
+            }
+            // </bedarf>
+
+            // Einsatzliste des Spiels, höchstens einmal am Tag geladen und danach im Browser gespeichert
+            const DAY = 864e5;
+            async function loadMissions() {
+                ['missions', 'missions2'].forEach(k => { if (ctx.get(k, null)) ctx.set(k, null); });   // ältere Formate aufräumen
+                const old = ctx.get('missions3', null);
+                if (old && Date.now() - old.t < DAY) return old.list;
+                if (Date.now() - ctx.get('missionsTry3', 0) < 6e5) return old?.list || null;    // nach Fehlern 10 Minuten Pause
+                ctx.set('missionsTry3', Date.now());
+                try {
+                    const res = await fetch('/einsaetze.json');
+                    if (!res.ok) throw new Error('HTTP ' + res.status);
+                    const list = {};
+                    Object.values(await res.json()).forEach(m => { list[m.id] = compact(m); });
+                    if (ctx.set('missions3', { t: Date.now(), list }) === false) ctx.log('Einsatzliste ließ sich nicht speichern (Speicher voll?).');
+                    return list;
+                } catch (e) {
+                    ctx.log('Einsatzliste konnte nicht geladen werden:', e);
+                    return old?.list || null;
+                }
+            }
+
+            const mission = location.pathname.match(/^\/missions\/(\d+)/);
+            if (mission) missionWindow(mission[1]); else mainWindow();
+
+            // ==============================================================
+            // TEIL 3: HAUPTFENSTER
+            // ==============================================================
+            function mainWindow() {
+                // Deine eigenen Einsätze, die du freigegeben hast (Klasse "panel-success") und bei denen du noch nicht dabei bist.
+                // Alles aus den Verbandslisten wird übersprungen: Seine Freigaben schließt jeder selbst.
+                // Die Filter-Knöpfe des Spiels spielen keine Rolle, auch gerade ausgeblendete Einsätze zählen mit.
+                function ownShared() {
+                    return $$('.missionSideBarEntry')
+                        .filter(el => !el.closest('[id^="mission_list"][id*="alliance"]'))
+                        .map(el => (el.id.match(/^mission_(\d+)$/) || [])[1])
+                        .filter(id => id && isOpen(id, document) &&
+                            document.getElementById('mission_panel_' + id)?.classList.contains('panel-success'));
+                }
+
+                ctx.addStyle(`
+                    #lsstb-sa-start { margin-left: 4px; touch-action: manipulation; }
+                    #lsstb-sa-start.sa-float { position: fixed; right: 12px; z-index: 1020; margin: 0; min-height: 48px;
+                        padding: 12px 18px; border-radius: 24px; font-size: 16px; line-height: 24px; font-weight: bold;
+                        box-shadow: 0 2px 8px rgba(0,0,0,.45); }
+                    #lsstb-sa-start.sa-float.sa-empty { display: none; }
+                `);
+                const btn = h('a', { href: '#', id: 'lsstb-sa-start', title: 'Deine freigegebenen Einsätze ohne eigene Beteiligung nacheinander öffnen' });
+                ctx.onCleanup(() => btn.remove());
+
+                // PC: Knopf in der Filterleiste der Einsatzliste.
+                // Handy: Dort gibt es eine eigene Fußleiste und die Liste ist oft ausgeblendet, deshalb schwebt der Knopf darüber.
+                function place() {
+                    const filters = $('.mission-participation-filters');
+                    const footer = document.getElementById('navbar-mobile-footer');
+                    const footerH = footer && footer.getClientRects().length ? footer.offsetHeight : 0;
+                    const float = footerH > 0 || !filters;
+                    const home = float ? document.body : filters;
+                    if (btn.parentElement !== home) home.append(btn);
+                    btn.className = 'btn btn-primary ' + (float ? 'sa-float' : 'btn-xs');
+                    btn.style.bottom = float ? `calc(${footerH + 12}px + env(safe-area-inset-bottom, 0px))` : '';
+                }
+                // Anzahl auffrischen (liest nur die Liste auf der Seite, keine Abfrage ans Spiel)
+                function refresh() {
+                    const ids = ownShared();
+                    place();
+                    btn.textContent = `⚡ Schnellanfahrt (${ids.length})`;
+                    btn.classList.toggle('sa-empty', !ids.length);
+                    return ids;
+                }
+                refresh();
+                ctx.interval(() => { if (!document.hidden) refresh(); }, 10000);
+                ctx.on(window, 'resize', place);
+
+                ctx.on(btn, 'click', e => {
+                    e.preventDefault();
+                    if (!e.isTrusted) return;                            // nur echte Klicks
+                    const ids = refresh();
+                    if (!ids.length) { alert('Keine eigenen freigegebenen Einsätze gefunden, bei denen du noch nicht dabei bist.'); return; }
+                    ctx.set('queue', { ids, done: [], skipped: [], t: Date.now() });
+                    const url = '/missions/' + ids[0];
+                    const tab = window.open(url, TAB_NAME);
+                    if (tab) tab.focus(); else location.href = url;      // Tab vom Browser blockiert: hier öffnen
+                });
+            }
+
+            // ==============================================================
+            // TEIL 4: EINSATZFENSTER
+            // ==============================================================
+            function missionWindow(id) {
+                // ---------- Liste der Einsätze ----------
+                // queue bleibt null, wenn dieser Einsatz nicht zu einer frischen Liste gehört
+                const queue = (() => {
+                    const q = ctx.get('queue', null);
+                    return q && Array.isArray(q.done) && q.ids.includes(id) && Date.now() - q.t < QUEUE_HOURS * 36e5 ? q : null;
+                })();
+                const nextId = () => queue.ids.slice(queue.ids.indexOf(id) + 1)
+                    .find(x => !queue.done.includes(x) && isOpen(x)) || null;
+                function tick(list) {
+                    if (!queue || queue[list].includes(id)) return;
+                    queue[list].push(id);
+                    ctx.set('queue', queue);
+                }
+
+                const alarmBtn = document.getElementById('mission_alarm_btn');
+                const info = document.getElementById('mission_general_info');
+                const canAlarm = !!(alarmBtn && info);
+                if (!canAlarm && !queue) return;                         // normaler Besuch, hier gibt es nichts zu tun
+
+                // ---------- Welcher Einsatz ist das? ----------
+                const attr = name => {
+                    const v = info?.getAttribute(name);
+                    return v && v !== 'null' && v !== 'undefined' ? v : '';
+                };
+                const title = attr('data-mission-title');
+                // Einsatzart aus dem Link zur Einsatzhilfe, Varianten (z. B. Brandmeldeanlage) werden getrennt gemerkt
+                const helpId = ($('#mission_help')?.getAttribute('href') || '').match(/\/einsaetze\/(\d+)/);
+                const typeKey = helpId ? [helpId[1], attr('data-overlay-index'), attr('data-additive-overlays')].join('|') : 'name:' + norm(title);
+
+                // Nummer in der Einsatzliste, mit Variante, z. B. 2-0 oder 12/brandmeldeanlage
+                const listId = helpId ? helpId[1] + (attr('data-overlay-index') && '-' + attr('data-overlay-index')) +
+                    (attr('data-additive-overlays') && '/' + attr('data-additive-overlays')) : '';
+
+                // ---------- AAOs ----------
+                // Name ohne Verfügbarkeits-Zeichen und Zähler. Wird nur bei Bedarf gelesen, das spart Zeit bei vielen AAOs.
+                function toAao(el) {
+                    const c = el.cloneNode(true);
+                    c.querySelectorAll('.label, .aao_timer, [class*="counter"]').forEach(x => x.remove());
+                    return { el, id: el.getAttribute('aao_id'), name: c.textContent.replace(/\s+/g, ' ').trim() };
+                }
+                let nameList = null;
+                const allAaos = () => nameList || (nameList = $$('.aao[aao_id]').map(toAao).map(a => ({ ...a, n: norm(a.name) })));
+                const byName = name => { const n = norm(name); return n ? allAaos().filter(a => a.n === n) : []; };
+
+                // Passende AAO suchen: 1. gemerkte Zuordnung, 2. gleicher Name, 3. abgekürzter Name (nur als Vorschlag)
+                // options = mehrere mögliche AAOs, aus denen du mit 1, 2 oder 3 wählst
+                function findAaos() {
+                    const mem = ctx.get('map', {})[typeKey];
+                    if (mem) {
+                        // erst über die Nummer suchen, sonst über den Namen (falls die AAO neu angelegt wurde)
+                        const hit = mem.map(m => {
+                            const el = document.getElementById('aao_' + m.id);
+                            return el?.matches('.aao[aao_id]') ? toAao(el) : byName(m.name)[0];
+                        });
+                        return hit.every(Boolean) ? { list: hit, how: 'gemerkt', options: [] } : { list: [], how: 'weg', options: rank(allAaos(), title).top };
+                    }
+                    const same = byName(title);
+                    if (same.length === 1) return { list: same, how: 'gleicher Name', options: [] };
+                    if (same.length > 1) return { list: [], how: '', options: same.slice(0, 3) };
+                    const { sure, top } = rank(allAaos(), title);
+                    return sure ? { list: [top[0]], how: 'Vorschlag', options: [] } : { list: [], how: '', options: top };
+                }
+
+                // ---------- Zustand ----------
+                let found = canAlarm ? findAaos() : { list: [], how: '', options: [] };
+                let method = ctx.get('method', 'bedarf');       // 'bedarf' oder 'aao'
+                let needs = null;           // Anforderungen dieses Einsatzes, null = noch nicht geladen oder unbekannt
+                let listState = 'lädt';     // Einsatzliste: 'lädt', 'da' oder 'fehlt'
+                const byNeed = () => method === 'bedarf' && listState !== 'fehlt';
+                let chosenAt = 0;           // Zeitpunkt von "AAO wählen", 0 = noch nicht gewählt
+                let incomplete = false;     // laut Spiel sind nicht alle Fahrzeuge der AAO frei
+                let busy = false;           // Alarmierung oder Seitenwechsel läuft
+                let loading = false;        // Fahrzeuge werden gerade nachgeladen
+                let own = [];               // AAOs, die du selbst angeklickt hast (zum Merken)
+                let note = '';
+                // Erledigt: hier schon alarmiert oder nichts mehr zu alarmieren. Verhindert doppeltes Ausrücken.
+                // Hast du die Fahrzeuge wieder abgezogen, gilt der Einsatz wieder als offen.
+                function ownVehicleThere() {
+                    const rows = $$('#mission_vehicle_driving tbody tr, #mission_vehicle_at_mission tbody tr').filter(x => x.querySelector('[vehicle_type_id]'));
+                    if (!rows.length) return false;
+                    if (rows.some(x => x.querySelector('a[href*="backalarm"]'))) return true;        // Rückalarm geht nur bei eigenen
+                    const me = window.user_id || startTab()?.user_id;
+                    const owner = x => (x.querySelector('a[href^="/profile/"]')?.getAttribute('href').match(/\d+/) || [])[0];
+                    if (me && rows.every(owner)) return rows.some(x => owner(x) === String(me));
+                    return true;                                         // nicht erkennbar: lieber nicht doppelt schicken
+                }
+                function reopen() {
+                    queue.done = queue.done.filter(x => x !== id);
+                    ctx.set('queue', queue);
+                }
+                if (canAlarm && queue?.done.includes(id) && !ownVehicleThere()) reopen();
+                let finished = !canAlarm || !!queue?.done.includes(id);
+                // Nach dem Nachladen stehen manche Fahrzeuge doppelt in der Liste. Gezählt wird deshalb nach Fahrzeugnummer.
+                const uniqueBoxes = list => [...new Map(list.map(b => [b.value, b])).values()];
+                const tickedBoxes = () => uniqueBoxes($$('.vehicle_checkbox:checked'));
+                const checked = () => tickedBoxes().length;
+                const isReady = n => n > 0 && (chosenAt > 0 || own.length > 0 || (!byNeed() && !found.list.length));
+
+                // ---------- Leiste ----------
+                ctx.addStyle(`
+                    #lsstb-sa { position: fixed; left: 0; right: 0; bottom: 0; z-index: 1040; display: flex; flex-wrap: wrap;
+                        gap: 8px; align-items: center; padding: 8px 12px; background: #20262d; color: #f2f4f6;
+                        border-top: 2px solid #3f8fd2; font-size: 14px; }
+                    #lsstb-sa .sa-text { flex: 1 1 240px; min-width: 0; line-height: 1.35; overflow-wrap: anywhere; }
+                    #lsstb-sa .sa-options { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+                    #lsstb-sa .sa-options button { min-height: 34px; padding: 4px 10px; background: #1f6fb2; }
+                    #lsstb-sa .sa-note { color: #ffc46b; }
+                    #lsstb-sa .sa-small { font-size: 12px; color: #b8c1ca; }
+                    #lsstb-sa button { min-height: 44px; padding: 6px 14px; border: 0; border-radius: 5px; font-size: 14px;
+                        font-weight: bold; background: #46515d; color: #fff; touch-action: manipulation; }
+                    #lsstb-sa button.sa-go { background: #1f6fb2; min-width: 210px; }
+                    #lsstb-sa button.sa-alarm { background: #2f7d32; }
+                    #lsstb-sa button.sa-warn { background: #a85400; }
+                    #lsstb-sa button:disabled { opacity: .5; }
+                    #lsstb-sa button[hidden] { display: none; }
+                    /* Handy: Text oben, großer Hauptknopf in Daumennähe ganz unten */
+                    @media (max-width: 767px) {
+                        #lsstb-sa { padding: 8px 10px; }
+                        #lsstb-sa .sa-text { flex-basis: 100%; }
+                        #lsstb-sa button { flex: 1 1 0; }
+                        #lsstb-sa button.sa-go { order: 9; flex-basis: 100%; min-height: 56px; font-size: 17px; }
+                    }
+                    /* Ohne Tastatur keine Tasten-Hinweise */
+                    @media (hover: none) and (pointer: coarse) { #lsstb-sa .sa-key { display: none; } }
+                `);
+                const label = (el, txt, key) => el.replaceChildren(txt, h('span', { className: 'sa-key' }, ` (${key})`));
+                const text = h('div', { className: 'sa-text' });
+                const go = h('button', { type: 'button', className: 'sa-go' });
+                const skip = h('button', { type: 'button' });
+                const change = h('button', { type: 'button', title: 'Gemerkte AAO für diese Einsatzart löschen' }, 'AAO ändern');
+                const swap = h('button', { type: 'button', title: 'Zwischen Einsatzbedarf und AAO umschalten' });
+                const again = h('button', { type: 'button', title: 'Einsatz noch einmal mit der Schnellanfahrt bearbeiten' }, 'Nochmal alarmieren');
+                const home = h('button', { type: 'button', hidden: true }, startTab() ? 'Tab schließen' : 'Zur Einsatzliste');
+                const bar = h('div', { id: 'lsstb-sa' }, text, go, skip, change, swap, again, home);
+                document.body.append(bar);
+                const oldPad = document.body.style.paddingBottom;
+                ctx.onCleanup(() => { bar.remove(); document.body.style.paddingBottom = oldPad; });
+
+                // Leiste über die Knopfleiste des Spiels setzen und unten Platz lassen, damit nichts verdeckt wird
+                function place() {
+                    const nav = $$('.navbar-fixed-bottom').find(n => n.getClientRects().length);
+                    const navH = nav ? nav.offsetHeight : 0;
+                    bar.style.bottom = navH + 'px';
+                    bar.style.paddingBottom = navH ? '' : 'calc(8px + env(safe-area-inset-bottom, 0px))';
+                    document.body.style.paddingBottom = (navH + bar.offsetHeight + 10) + 'px';
+                }
+
+                function headline() {
+                    if (finished) return [canAlarm ? 'Hier hast du schon alarmiert.' : 'Hier gibt es nichts mehr zu alarmieren.'];
+                    if (byNeed()) {
+                        if (!needs) return ['Lade die Einsatzanforderungen …'];
+                        const { need, water, foam, speed, extra } = needList(needs, patientsNow());
+                        const parts = Object.entries(need).map(([k, n]) => `${n}× ${NEED[k][0]}`);
+                        if (water) parts.push(`${water} l Wasser`);
+                        if (speed) parts.push(`${speed} l/min Pumpenleistung`);
+                        if (extra) parts.push(`${extra} HLF extra zum Abpumpen`);
+                        if (needs.care) parts.push(`Betreuung für bis zu ${needs.care} Betroffene`);
+                        if (needs.careStaff) parts.push('Verpflegung der Einsatzkräfte');
+                        if (foam) parts.push(`${foam} l Sonderlöschmittel`);
+                        return [h('b', {}, 'Bedarf: '), parts.join(', ') || 'keine Fahrzeuge angegeben'];
+                    }
+                    const guess = found.how === 'Vorschlag';
+                    if (found.list.length && !(guess && own.length && !chosenAt)) {
+                        return [h('b', {}, found.list.map(a => a.name).join(' + ')), guess ? ` (Vorschlag für „${title}“, bitte prüfen)` : ` (${found.how})`];
+                    }
+                    if (own.length) return [h('b', {}, own.map(a => a.name).join(' + ')), ' wird beim Alarmieren gemerkt'];
+                    if (found.options.length) return [`Welche AAO passt zu „${title}“? Einmal wählen, dann ist sie gemerkt.`];
+                    if (found.how === 'weg') return ['Die gemerkte AAO gibt es nicht mehr. Bitte neu anklicken.'];
+                    return [`Noch keine AAO für „${title}“ bekannt. Klick sie einmal an, dann wird sie gemerkt.`];
+                }
+
+                function draw() {
+                    const n = checked();
+                    const ready = isReady(n);
+                    const last = !!queue && !nextId();
+                    const tows = byNeed() && !finished ? towIds().length : 0;
+                    const info2 = finished ? [] : [`${n} Fahrzeuge gewählt${tows ? ` + ${tows} Zugfahrzeuge automatisch` : ''}`, loadBtn() ? 'Fahrzeuganzeige begrenzt' : 'alle Fahrzeuge geladen'];
+                    if (queue) info2.push(`Einsatz ${queue.ids.indexOf(id) + 1} von ${queue.ids.length}`,
+                        `${queue.done.length} alarmiert, ${queue.skipped.length} übersprungen`);
+                    text.replaceChildren(h('div', {}, ...headline()));
+                    if (!finished && !byNeed() && !own.length && found.options.length) {
+                        text.append(h('div', { className: 'sa-options' }, ...found.options.map((a, i) => {
+                            const b = h('button', { type: 'button', disabled: busy || loading, onclick: e => { if (e.isTrusted) pick(i); } });
+                            label(b, a.name, i + 1);
+                            return b;
+                        })));
+                    }
+                    if (last && finished) text.append(h('div', { className: 'sa-note' }, 'Fertig, das war der letzte Einsatz deiner Liste.'));
+                    else if (note) text.append(h('div', { className: 'sa-note' }, note));
+                    text.append(h('div', { className: 'sa-small' }, info2.join(' · ')));
+
+                    const K = KEY_GO.toUpperCase();
+                    go.hidden = finished;
+                    go.className = 'sa-go' + (ready ? (incomplete ? ' sa-warn' : ' sa-alarm') : '');
+                    go.disabled = busy || loading || (!ready && !(byNeed() ? needs : found.list.length));
+                    if (busy) go.textContent = 'Moment …';
+                    else if (loading) go.textContent = 'Lädt Fahrzeuge …';
+                    else if (!ready) label(go, byNeed() ? 'Fahrzeuge wählen' : 'AAO wählen', K);
+                    else if (incomplete) label(go, 'Trotzdem alarmieren', 'nur Klick');
+                    else label(go, last ? 'Alarmieren' : 'Alarmieren + weiter', K);
+                    label(skip, finished ? 'Weiter' : 'Überspringen', KEY_SKIP.toUpperCase());
+                    skip.hidden = last;
+                    skip.disabled = busy;
+                    change.disabled = swap.disabled = busy || loading;
+                    label(swap, byNeed() ? 'Methode: Bedarf' : 'Methode: AAO', KEY_METHOD.toUpperCase());
+                    swap.hidden = finished;
+                    again.hidden = !finished || !canAlarm;
+                    change.hidden = finished || byNeed() || found.how !== 'gemerkt' && found.how !== 'weg' && !found.list.length;
+                    home.hidden = !(last && finished && window.top === window);   // nur wenn der Einsatz als ganze Seite offen ist
+                    place();
+                }
+                // Viele Änderungen auf einmal (eine AAO hakt oft Dutzende Fahrzeuge an) nur einmal zeichnen
+                let planned = false;
+                function drawSoon() {
+                    if (planned) return;
+                    planned = true;
+                    setTimeout(() => { planned = false; draw(); }, 50);
+                }
+
+                // ---------- Aktionen (immer nur nach Taste oder Klick) ----------
+                const sleep = ms => new Promise(done => setTimeout(done, ms));
+                // Knopf im Banner "Fahrzeuganzeige begrenzt! Mehr Fahrzeuge laden!". Gibt es ihn nicht, sind alle Fahrzeuge da.
+                // Zuerst über den festen Namen im Spiel, sonst über den Text.
+                function loadBtn() {
+                    const usable = b => b.getClientRects().length > 0 && !b.closest('#lsstb-sa');
+                    return $$('.missing_vehicles_load').find(usable) ||
+                        $$('a, button').find(b => /fahrzeuge\s+(nach)?laden/i.test(b.textContent) && usable(b)) ||
+                        $$('.alert a, .alert button').find(b => /fahrzeug-?\s?anzeige\s+(ist\s+)?begrenzt/i.test(b.closest('.alert').textContent) && !b.matches('.close') && usable(b));
+                }
+                const boxes = () => document.querySelectorAll('.vehicle_checkbox').length;
+
+                // ---------- Bedarf berechnen ----------
+                const patientsNow = () => document.querySelectorAll('.mission_patient').length;
+                const readBox = b => ({
+                    el: b, type: Number(b.getAttribute('vehicle_type_id') ?? -1),
+                    gear: (b.dataset.equipmentTypes || '').split(',').filter(Boolean), water: Number(b.getAttribute('wasser_amount')) || WATER[b.getAttribute('vehicle_type_id')] || 0,
+                });
+                // Fahrzeuge, die schon unterwegs oder vor Ort sind, auch die von anderen Spielern
+                // Stehen Anhänger und Zugfahrzeug zusammen in einer Zeile, zählen beide.
+                const readRow = row => {
+                    const cells = $$('[vehicle_type_id]', row);
+                    const links = new Set($$('a[href^="/vehicles/"]', row).map(a => a.getAttribute('href')).filter(x => /^\/vehicles\/\d+$/.test(x)));
+                    return cells.slice(0, Math.max(1, links.size)).map((c, i) => {
+                        const type = Number(c.getAttribute('vehicle_type_id'));
+                        return { type, gear: i ? [] : $$('[data-equipment-type]', row).map(x => x.dataset.equipmentType), water: WATER[type] || 0 };
+                    });
+                };
+                const tries = {};           // Fahrzeugnummer -> so oft ist der Haken nicht geblieben
+                function makePlan() {
+                    const all = $$('.vehicle_checkbox');
+                    const taken = new Set([...tickedBoxes().map(b => b.value), ...towIds()]);
+                    const seen = new Set();
+                    // Nicht nehmen: Fahrzeuge in anderen Einsätzen (Reiter "occupied") und solche, die sich nicht anhaken lassen
+                    const free = all.filter(b => !b.checked && !b.disabled && b.getAttribute('ignore_aao') !== '1' &&
+                        !b.closest('#occupied') && (tries[b.value] || 0) < 3 && !taken.has(b.value))
+                        .filter(b => !seen.has(b.value) && seen.add(b.value)).map(readBox);      // jedes Fahrzeug nur einmal
+                    return plan(needs, patientsNow(), free, thereNow(), checked() === 0);
+                }
+                // ---------- Fest zugeordnete Zugfahrzeuge ----------
+                // Hat ein Anhänger ein festes Zugfahrzeug (z. B. Anh TeSi mit GW-TeSi), schickt das Spiel es automatisch mit.
+                // Es zählt deshalb als gewählt, auch wenn es nicht in der Liste steht. Bekannte Typen teilt sich das Script mit der Toolbox.
+                const TYPES_KEY = 'lsstb.vehicleTypes';
+                const readJson = key => { try { return JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch (e) { return {}; } };
+                let towTypes = { ...(readJson('lsstb.fahrzeug-abgleich.ownTypes').map || {}), ...readJson(TYPES_KEY) };
+                const towAsked = new Set();
+                function towIds() {
+                    const ticked = tickedBoxes();
+                    const have = new Set(ticked.map(b => b.value));
+                    return [...new Set(ticked.filter(b => b.getAttribute('tractive_random') !== '1')
+                        .map(b => b.getAttribute('tractive_vehicle_id')).filter(x => /^[1-9]\d*$/.test(x || '') && !have.has(x)))];
+                }
+                const towBox = x => $(`.vehicle_checkbox[value="${x}"]`);
+                const towType = x => towBox(x)?.getAttribute('vehicle_type_id') ?? towTypes[x];
+                // Unbekannte Zugfahrzeuge einzeln nachschlagen, höchstens 20 je Einsatz und mit Pause
+                async function lookUpTows() {
+                    for (const x of towIds()) {
+                        towTypes = { ...towTypes, ...readJson(TYPES_KEY) };
+                        if (towType(x) !== undefined || towAsked.has(x) || towAsked.size >= 20) continue;
+                        towAsked.add(x);
+                        try {
+                            const res = await fetch('/api/v2/vehicles/' + x);
+                            const v = res.ok ? (await res.json()).result : null;
+                            const t = v?.vehicle_type ?? v?.vehicle_type_id;
+                            if (t !== undefined && t !== null) {
+                                towTypes[x] = String(t);
+                                try { localStorage.setItem(TYPES_KEY, JSON.stringify({ ...readJson(TYPES_KEY), [x]: String(t) })); } catch (e) { /* voll: gilt nur für diese Seite */ }
+                            }
+                        } catch (e) { ctx.log('Zugfahrzeug nicht abrufbar:', x, e); }
+                        await sleep(350);
+                    }
+                }
+
+                // Angehakt (mit Zugfahrzeugen), unterwegs und vor Ort
+                function thereNow() {
+                    const tows = towIds().filter(x => towType(x) !== undefined).map(x => {
+                        const box = towBox(x);
+                        return box ? readBox(box) : { type: Number(towType(x)), gear: [], water: WATER[towType(x)] || 0, id: x };
+                    });
+                    return [...tickedBoxes().map(readBox), ...tows,
+                        ...$$('#mission_vehicle_driving tbody tr, #mission_vehicle_at_mission tbody tr').flatMap(readRow)].filter(v => v.type >= 0);
+                }
+
+                // Fehlen laut Spiel Fahrzeuge für die AAO? Vorher lässt das Script das Spiel neu nachrechnen.
+                function isShort() {
+                    if (byNeed()) {
+                        const { missing, wantMore } = makePlan();
+                        return wantMore || missing.some(x => x.load);    // dafür lohnt sich Nachladen
+                    }
+                    found.list.forEach(a => {
+                        try { window.aao_available?.(Number(a.id), false); } catch (e) { /* dann gilt die bisherige Anzeige */ }
+                    });
+                    return found.list.some(a => a.el.querySelector('.label-danger'));
+                }
+                // Macht dasselbe wie Taste N: drückt den Nachlade-Knopf des Spiels und wartet, bis die Fahrzeuge da sind.
+                // Lädt das Spiel dafür die ganze Seite neu, geht es nach dem Laden bei resume() weiter.
+                let leaving = false;
+                ctx.on(window, 'beforeunload', () => { leaving = true; });
+                async function loadMore(round) {
+                    const before = boxes();
+                    ctx.set('resume', { id, round, boxes: before, method, how: found.how, aaos: found.list.map(a => a.id), t: Date.now() });
+                    loadBtn().click();
+                    for (let i = 0; i < 75 || leaving; i++) {                            // höchstens 15 Sekunden
+                        await sleep(200);
+                        if (leaving) continue;                                           // Seite lädt neu: hier nichts mehr tun
+                        if (boxes() !== before) { await sleep(300); break; }             // kurz warten, bis alle Zeilen da sind
+                        if (!loadBtn()) break;                                           // Banner weg, nichts Neues dabei
+                    }
+                    ctx.set('resume', null);
+                    return boxes() !== before;
+                }
+                // Nach dem Neuladen der Seite: den angefangenen Druck auf F zu Ende bringen (nur AAO wählen, nie alarmieren)
+                function resume() {
+                    const r = ctx.get('resume', null);
+                    if (!r || r.id !== id) return;
+                    ctx.set('resume', null);
+                    if (finished || Date.now() - r.t > 30000) return;
+                    if (byNeed()) { if (needs) choose(boxes() > r.boxes ? r.round : MAX_LOADS); return; }
+                    if (r.how === 'gewählt') {
+                        const list = r.aaos.map(x => document.getElementById('aao_' + x)).filter(Boolean).map(toAao);
+                        if (list.length) found = { list, how: 'gewählt', options: [] };
+                    }
+                    // Kamen durch das Neuladen keine Fahrzeuge dazu, nicht weiter nachladen
+                    if (found.list.length) choose(boxes() > r.boxes ? r.round : MAX_LOADS);
+                }
+
+                // Wartet, bis sich die Fahrzeugliste nicht mehr verändert (das Spiel baut sie nach dem Nachladen teils neu auf)
+                async function settle() {
+                    const state = () => { const l = document.querySelectorAll('.vehicle_checkbox'); return [l.length, l[0], l[l.length - 1]]; };
+                    let last = state(), calm = 0;
+                    for (let i = 0; i < 40 && calm < 3; i++) {
+                        await sleep(200);
+                        const now = state();
+                        calm = now.every((x, k) => x === last[k]) ? calm + 1 : 0;
+                        last = now;
+                    }
+                }
+                // Hakt die Fahrzeuge an und prüft nach, ob die Haken geblieben sind. Fehlt etwas, wird neu gerechnet und nachgehakt.
+                async function tickVehicles() {
+                    for (let i = 0; i < 12; i++) {
+                        const { chosen } = makePlan();
+                        if (!chosen.length) break;
+                        // Erst nur Anhänger, danach neu rechnen: Mit angehakte Zugfahrzeuge zählen dann schon mit
+                        const trailers = chosen.filter(v => TRAILERS.has(v.type));
+                        const batch = trailers.length ? trailers : chosen;
+                        batch.forEach(v => {
+                            if (v.el.checked) return;
+                            if ((tries[v.el.value] || 0) < 1) { v.el.click(); return; }        // wie ein Klick von Hand
+                            // Klick hat nicht gehalten: Haken direkt setzen, beim Anhänger auch am fest zugeordneten Zugfahrzeug
+                            const tow = v.el.getAttribute('tractive_random') === '0' && document.getElementById('vehicle_checkbox_' + v.el.getAttribute('tractive_vehicle_id'));
+                            [v.el, tow].forEach(b => { if (b && !b.disabled && !b.checked) { b.checked = true; b.dispatchEvent(new Event('change', { bubbles: true })); } });
+                        });
+                        await sleep(250);
+                        const ok = new Set(tickedBoxes().map(b => b.value));
+                        if (trailers.length) await lookUpTows();
+                        batch.forEach(v => { if (!ok.has(v.el.value)) tries[v.el.value] = (tries[v.el.value] || 0) + 1; });
+                    }
+                }
+                // Was fehlt nach dem Anhaken wirklich noch?
+                function review() {
+                    // Bewusst ohne freie Fahrzeuge gerechnet: Es zählt nur, was angehakt, unterwegs oder vor Ort ist
+                    const { missing: open, unknown } = plan(needs, patientsNow(), [], thereNow());
+                    const hard = open.filter(x => !x.optional).map(x => x.text);
+                    const soft = open.filter(x => x.optional && x.load).map(x => x.text);
+                    incomplete = hard.length > 0 || unknown.length > 0;
+                    note = [hard.length && `Fehlt noch: ${hard.join(', ')}.`, soft.length && `Fährt ohne: ${soft.join(', ')} (nicht frei).`, unknown.length && `Unbekannte Anforderung, bitte selbst prüfen: ${unknown.join(', ')}.`,
+                        !checked() && 'Keine passenden Fahrzeuge gefunden.'].filter(Boolean).join(' ');
+                }
+
+                async function choose(round = 0) {
+                    // Verfügbarkeit VOR dem Anklicken prüfen: danach sind die Fahrzeuge schon verplant
+                    incomplete = isShort();
+                    note = '';
+                    const wanted = () => incomplete || LOAD_MODE === 'alles' || (LOAD_MODE === 'einmal' && round === 0 && !byNeed());
+                    while (wanted() && round < MAX_LOADS && loadBtn()) {
+                        loading = true;
+                        note = `Lade Fahrzeuge nach, Runde ${round + 1}. Bisher ${uniqueBoxes($$('.vehicle_checkbox')).length} in der Liste.`;
+                        draw();
+                        if (round > 0) await sleep(LOAD_PAUSE);
+                        if (busy) return;                                // inzwischen übersprungen
+                        const more = await loadMore(++round);
+                        incomplete = isShort();
+                        if (!more) break;
+                    }
+                    loading = false;
+                    note = '';
+                    if (busy) return;                                    // inzwischen übersprungen
+                    const before = checked();
+                    if (byNeed()) {
+                        loading = true;
+                        note = 'Hake die Fahrzeuge an und prüfe nach …';
+                        draw();
+                        if (round > 0) await settle();
+                        await tickVehicles();
+                        loading = false;
+                        if (busy) return;                                // inzwischen übersprungen
+                        review();
+                        chosenAt = checked() ? Date.now() : 0;
+                        draw();
+                        return;
+                    }
+                    found.list.forEach(a => a.el.click());
+                    const after = checked();
+                    chosenAt = after ? Date.now() : 0;
+                    note = after === before ? 'Keine freien Fahrzeuge für diese AAO gefunden.'
+                        : incomplete ? 'Achtung: Laut Spiel sind nicht alle Fahrzeuge der AAO frei.' : '';
+                    draw();
+                }
+
+                // Eine der möglichen AAOs wählen (Taste 1, 2, 3 oder Klick)
+                function pick(i) {
+                    const a = found.options[i];
+                    if (!a || busy || loading || finished || own.length) return;
+                    found = { list: [a], how: 'gewählt', options: [] };
+                    choose();
+                }
+
+                // Zuordnung merken: selbst angeklickte AAOs, ausgewählte Möglichkeiten und bestätigte Vorschläge
+                function learn() {
+                    if (byNeed() || found.how === 'gemerkt' || found.how === 'gleicher Name') return;
+                    const list = [...(chosenAt ? found.list : []), ...own];
+                    if (!list.length) return;
+                    const map = ctx.get('map', {});
+                    map[typeKey] = list.map(a => ({ id: a.id, name: a.name }));
+                    ctx.set('map', map);
+                }
+
+                // Seite wechselt gleich. Passiert das nicht (z. B. Netzfehler), Leiste nach 8 Sekunden wieder freigeben.
+                function leave(problem) {
+                    busy = true;
+                    setTimeout(() => { busy = false; note = problem; draw(); }, 8000);
+                }
+
+                function alarm() {
+                    const wait = ctx.get('last', 0) + MIN_PAUSE - Date.now();
+                    if (wait > 0 && wait <= MIN_PAUSE) { note = 'Kurz warten, dann noch einmal drücken.'; return; }
+                    ctx.set('last', Date.now());
+                    learn();
+                    const next = queue && nextId();
+                    tick('done');
+                    leave('Die Seite hat nicht gewechselt. Bitte prüfen, ob alarmiert wurde.');
+                    const field = document.getElementById('next_mission_id');
+                    const nativeNext = document.getElementById('alert_next_btn');
+                    if (next && field) { field.value = next; alarmBtn.click(); }     // weiter in deiner Liste
+                    else if (!queue && nativeNext) nativeNext.click();               // ohne Liste: Reihenfolge des Spiels
+                    else alarmBtn.click();                                           // letzter Einsatz
+                }
+
+                function press(byKey) {
+                    if (busy || loading || finished) return;
+                    if (isReady(checked())) {
+                        // Letzte Kontrolle direkt vor dem Alarmieren: Sind inzwischen Haken verschwunden?
+                        if (byNeed() && needs && !incomplete) {
+                            review();
+                            if (incomplete) { draw(); return; }
+                        }
+                        if (incomplete && byKey) return;                 // unvollständig: bewusst nur per Klick
+                        if (Date.now() - chosenAt < DOUBLE_TAP) return;  // Doppeltipp
+                        alarm();
+                    } else if (byNeed() ? needs : found.list.length) { choose(); return; }
+                    draw();
+                }
+
+                function doSkip() {
+                    if (busy) return;
+                    const next = queue && nextId();
+                    const nativeNext = document.getElementById('mission_next_mission_btn');
+                    ctx.set('resume', null);
+                    if (next) { if (!finished) tick('skipped'); leave('Der nächste Einsatz ließ sich nicht öffnen.'); location.href = '/missions/' + next; }
+                    else if (!queue && nativeNext) { leave('Der nächste Einsatz ließ sich nicht öffnen.'); nativeNext.click(); }
+                    else note = 'Das war der letzte Einsatz deiner Liste.';
+                    draw();
+                }
+
+                function forget() {
+                    const map = ctx.get('map', {});
+                    delete map[typeKey];
+                    ctx.set('map', map);
+                    found = { list: [], how: '', options: rank(allAaos(), title).top };   // jetzt gilt, was du wählst oder selbst anklickst
+                    chosenAt = 0; incomplete = false; own = [];
+                    if (typeof window.vehicleSelectionReset === 'function') window.vehicleSelectionReset();
+                    note = 'Wähl jetzt die richtige AAO oder klick sie im Einsatzfenster an.';
+                    draw();
+                }
+
+                // Zwischen "Bedarf" und "AAO" wechseln, die bisherige Auswahl wird geleert
+                function switchMethod() {
+                    if (busy || loading || finished) return;
+                    method = method === 'bedarf' ? 'aao' : 'bedarf';
+                    ctx.set('method', method);
+                    chosenAt = 0; incomplete = false; own = [];
+                    if (typeof window.vehicleSelectionReset === 'function') window.vehicleSelectionReset();
+                    note = method === 'bedarf' && listState === 'fehlt' ? 'Für diesen Einsatz gibt es keine Anforderungen in der Einsatzliste, deshalb bleibt es bei der AAO.' : '';
+                    draw();
+                }
+
+                // ---------- Bedienung ----------
+                ctx.on(swap, 'click', switchMethod);
+                ctx.on(again, 'click', () => { if (busy) return; reopen(); finished = false; note = ''; draw(); });
+                ctx.on(go, 'click', e => { if (e.isTrusted) press(false); });
+                ctx.on(skip, 'click', e => { if (e.isTrusted) doSkip(); });
+                ctx.on(change, 'click', forget);
+                ctx.on(home, 'click', () => {
+                    if (startTab()) window.close();
+                    setTimeout(() => { location.href = '/'; }, 300);     // falls sich der Tab nicht schließen lässt
+                });
+
+                ctx.on(document, 'keydown', e => {
+                    // Gehaltene Taste, Kombinationen und Eingabefelder ignorieren
+                    if (!e.isTrusted || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+                    if (e.target.closest?.('input:not([type="checkbox"]):not([type="radio"]), textarea, select, [contenteditable="true"]')) return;
+                    const k = e.key.toLowerCase();
+                    if (k === KEY_GO) { e.preventDefault(); press(true); }
+                    else if (k === KEY_SKIP) { e.preventDefault(); doSkip(); }
+                    else if (k === KEY_METHOD) { e.preventDefault(); switchMethod(); }
+                    else if (/^[1-3]$/.test(k) && !byNeed() && found.options.length) { e.preventDefault(); pick(Number(k) - 1); }
+                });
+
+                // Eigene Klicks auf AAOs mitschreiben, die normalen Alarm-Knöpfe des Spiels lernen und zählen ebenfalls mit
+                ctx.on(document, 'click', e => {
+                    if (!e.isTrusted) return;
+                    const el = e.target.closest?.('.aao[aao_id]');
+                    if (el) {
+                        if (el.getAttribute('reset') === 'true') own = [];
+                        if (!own.some(a => a.el === el)) own.push(toAao(el));
+                    }
+                    // Haken von Hand geändert
+                    if (e.target.closest?.('#mission_alarm_btn, .alert_next, #alert_next_btn, .alert_next_alliance') && checked()) { learn(); tick('done'); }
+                    drawSoon();
+                }, true);
+                ctx.on(document, 'change', drawSoon);
+                ctx.on(window, 'resize', place);
+
+                draw();
+                if (canAlarm) loadMissions().then(list => {
+                    needs = list?.[listId] || null;
+                    listState = needs ? 'da' : 'fehlt';
+                    if (!needs && method === 'bedarf') note = 'Keine Anforderungen gefunden, nehme die AAO.';
+                    draw();
+                    resume();
+                });
+                try { window.focus(); } catch (e) { /* egal */ }         // damit die Taste sofort im Einsatzfenster ankommt
+            }
+        },
+    });
+
+    // ======================================================================
+    // TEIL 5: START
+    // ======================================================================
+    if (theModule.match(location)) {
+        const tag = '[' + theModule.name + ']';
+        theModule.init({
+            log: (...a) => console.log(tag, ...a),
+            get: (k, d) => store.get(theModule.id + '.' + k, d),
+            set: (k, v) => store.set(theModule.id + '.' + k, v),
+            on: (t, type, fn, o) => t.addEventListener(type, fn, o),
+            interval: (fn, ms) => setInterval(fn, ms),
+            addStyle(css) { const s = document.createElement('style'); s.textContent = css; document.head.append(s); },
+            onCleanup() { /* nur in der Toolbox nötig */ },
+        });
+    }
+})();
