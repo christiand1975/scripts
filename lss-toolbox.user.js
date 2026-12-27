@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.23.0
+// @version      2.3.24.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter)
@@ -187,7 +187,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.3.23.0';      // muss zur @version im Header passen
+    const VERSION = '2.3.24.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -1308,7 +1308,7 @@
     // gespeichert (Cache). Die Schnellanfahrt benutzt dieselbe Liste: Wer sie zuerst braucht, lädt sie, der andere liest nur mit.
     // Wird compactMission() oder LIST_URL geändert, muss die Schnellanfahrt genauso geändert werden.
     // Die einzelne Hilfeseite wird nur noch geöffnet, wenn der Einsatz in der Liste fehlt oder etwas Unbekanntes verlangt.
-    const LIST_CACHE = 'lsstb-schnellanfahrt', LIST_URL = '/lsstb-einsatzliste-v7';
+    const LIST_CACHE = 'lsstb-schnellanfahrt', LIST_URL = '/lsstb-einsatzliste-v8';
     const LIST_AGE = 24 * 36e5;                  // so lange gilt die Liste, in Millisekunden
     const LIST_ERROR = 'lsstb.einsatzliste.fehler';
     // Anforderung in der Liste -> Name wie im Spiel (muss in REQ_TYPES weiter oben stehen)
@@ -1352,6 +1352,7 @@
             staff: Object.fromEntries(['fire', 'police', 'thw'].map(w => [w, Number(a[`average_min_${w}_personnel`]) || 0]).filter(x => x[1])),
             edu: a.personnel_educations || {}, pump: Number(a.pump_water_amount) || 0,
             care: Number(a.care_affected_people_max || a.care_affected_people_min) || 0, careStaff: !!a.care_includes_staff_members, p: Number(a.possible_patient) || 0, nef: Number(m.chances?.nef) || 0,
+            g: Number(a.max_possible_prisoners) || 0,
             ch: m.chances && !Array.isArray(m.chances) ? m.chances : {},
             f: [a.allow_rw_instead_of_lf && 'rw', a.allow_arff_instead_of_lf && 'arff', a.allow_ktw_instead_of_rtw && 'ktw'].filter(Boolean),
         };
@@ -1390,7 +1391,7 @@
             Object.values(await ctx.http.json('/einsaetze.json')).forEach(m => { list[m.id] = compactMission(m); });
             const c = await caches.open(LIST_CACHE);
             await c.put(LIST_URL, new Response(JSON.stringify({ t: Date.now(), list })));
-            await c.delete('/lsstb-einsatzliste-v6');
+            await c.delete('/lsstb-einsatzliste-v7');
             return list;
         } catch (e) {
             if (!left) { try { localStorage.setItem(LIST_ERROR, String(Date.now())); } catch (x) { /* egal */ } }
