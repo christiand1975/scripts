@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS AAO-Generator (Standalone)
 // @namespace    https://www.leitstellenspiel.de/
-// @version      0.9.0
+// @version      0.10.0
 // @description  Eigenständiger AAO-Generator: Fahrzeugspalten nach Gebäudetyp, Einsätze nach Tag, Varianten gruppiert.
 // @author       LSS Toolbox Erweiterung
 // @match        https://www.leitstellenspiel.de/*
@@ -112,7 +112,7 @@
 
       const modal = document.createElement('div');
       modal.id = MODAL_ID;
-      modal.innerHTML = `<section class="aao-window"><header class="aao-head"><h2>🧩 LSS Toolbox – AAO-Generator</h2><button class="secondary" data-close>Schließen ×</button></header><nav class="aao-tabs"><button data-tab="setup" class="active">1. Konfiguration</button><button data-tab="preview">2. Einsatzprüfung</button><button data-tab="export">3. Entwurf / Export</button><button data-tab="ingame">4. Ins Spiel übernehmen</button></nav><main class="aao-body"><div data-page="setup"><div class="aao-actions"><button data-load>Spieldaten laden / aktualisieren</button><span class="muted" data-status>Noch nicht geladen.</span></div><section class="aao-card" style="margin-bottom:12px"><h3>Dein Fahrzeugbestand – sortiert nach Fahrzeugtyp</h3><p class="muted">Alle Fahrzeuge aus deinem Account, nach Fahrzeugtyp alphabetisch sortiert. Haken entfernen, wenn ein Fahrzeugtyp bei der AAO-Erstellung nicht berücksichtigt werden soll. Die Zahl zeigt deinen tatsächlichen Bestand.</p><div data-vehicle-inventory class="muted">Bitte zuerst Spieldaten laden.</div></section><div class="aao-grid"><section class="aao-card"><h3>Eigene Wachentypen</h3><div class="muted">Erkannte Wachentypen aus deinem Account. Abgewählte Typen werden bei der Prüfung ignoriert.</div><div class="aao-list" data-buildings>Bitte zuerst Spieldaten laden.</div></section><section class="aao-card"><h3>Erweiterungen / Spezialisierungen</h3><div class="muted">Nur aktive Erweiterungen werden standardmäßig berücksichtigt.</div><div class="aao-list" data-extensions>Bitte zuerst Spieldaten laden.</div></section><section class="aao-card"><h3>Fahrzeug-Ersatzlogik</h3><label><input type="checkbox" data-sub="hlf" ${config.substitutions.hlf!==false?'checked':''}> HLF zählt als LF / Löschfahrzeug</label><label><input type="checkbox" data-sub="elw2" ${config.substitutions.elw2!==false?'checked':''}> ELW 2 zählt als ELW 1</label><label><input type="checkbox" data-sub="rw" ${config.substitutions.rw!==false?'checked':''}> HLF zählt als RW (wenn passend)</label><p class="muted">Diese Regeln beeinflussen die Prüfung und den AAO-Entwurf. Sie ändern keine Fahrzeuge im Spiel.</p></section></div></div><div data-page="preview" hidden><div class="aao-actions"><button data-analyze>Aktuelle Einsatzdaten prüfen</button><span class="muted" data-preview-status>Bitte zuerst Spieldaten laden.</span></div><div class="aao-grid" data-stats></div><section class="aao-card"><h3>Einsätze mit fehlenden Voraussetzungen</h3><div data-missing class="muted">Noch keine Prüfung durchgeführt.</div></section><section class="aao-card" style="margin-top:12px"><h3>Fahrzeuganforderungen (aus Einsatzkatalog)</h3><div data-vehicle-summary class="muted">Noch keine Prüfung durchgeführt.</div></section></div><div data-page="export" hidden><div class="aao-card"><h3>AAO-Entwurf</h3><p class="muted">Der Entwurf enthält die aus den Einsatzdaten ermittelten Anforderungen und deine Konfiguration. Er ist noch kein Import-Link. Der offizielle Import-Link referenziert bereits im Spiel gespeicherte AAO-Einträge; die Spiel-API dokumentiert derzeit nur das Auslesen der AAOs.</p><div class="aao-actions"><button data-build-draft>Entwurf erzeugen</button><button class="secondary" data-download disabled>JSON-Entwurf herunterladen</button><button class="secondary" data-copy disabled>JSON kopieren</button></div><div data-draft-info class="muted">Noch kein Entwurf erzeugt.</div><pre data-json> </pre></div></div><div data-page="ingame" hidden><div class="aao-card"><h3>AAOs ins Spiel übernehmen</h3><p class="muted">Ablauf: 1. Formular analysieren, 2. Liste berechnen, 3. Test mit einer AAO (wird im Spiel angelegt und gegengeprüft), 4. alle anlegen. Bestehende AAOs werden nicht verändert; gleichnamige werden übersprungen. Farbe und Hotkey bleiben unberührt.</p><div class="aao-actions"><button data-form-analyze>1. AAO-Formular analysieren</button><button class="secondary" data-form-copy disabled>Analyse kopieren</button></div><div data-form-info class="muted">Noch nicht analysiert.</div><div class="aao-actions" style="margin-top:12px"><label><input type="checkbox" data-opt-incomplete> auch unvollständige AAOs anlegen</label><label>max. Anzahl <input type="number" min="1" data-opt-limit style="width:80px"></label><button data-aao-plan disabled>2. AAO-Liste berechnen</button></div><div data-aao-summary class="muted"></div><div class="aao-actions"><button data-aao-test disabled>3. Test: 1 AAO anlegen und prüfen</button><button data-aao-all disabled>4. Alle anlegen</button><button class="secondary" data-aao-stop disabled>Stopp</button></div><pre data-ingame-log> </pre></div></div></main></section>`;
+      modal.innerHTML = `<section class="aao-window"><header class="aao-head"><h2>🧩 LSS Toolbox – AAO-Generator</h2><button class="secondary" data-close>Schließen ×</button></header><nav class="aao-tabs"><button data-tab="setup" class="active">1. Konfiguration</button><button data-tab="preview">2. Einsatzprüfung</button><button data-tab="export">3. Entwurf / Export</button><button data-tab="ingame">4. Ins Spiel übernehmen</button></nav><main class="aao-body"><div data-page="setup"><div class="aao-actions"><button data-load>Spieldaten laden / aktualisieren</button><span class="muted" data-status>Noch nicht geladen.</span></div><section class="aao-card" style="margin-bottom:12px"><h3>Dein Fahrzeugbestand – sortiert nach Fahrzeugtyp</h3><p class="muted">Alle Fahrzeuge aus deinem Account, nach Fahrzeugtyp alphabetisch sortiert. Haken entfernen, wenn ein Fahrzeugtyp bei der AAO-Erstellung nicht berücksichtigt werden soll. Die Zahl zeigt deinen tatsächlichen Bestand.</p><div data-vehicle-inventory class="muted">Bitte zuerst Spieldaten laden.</div></section><div class="aao-grid"><section class="aao-card"><h3>Eigene Wachentypen</h3><div class="muted">Erkannte Wachentypen aus deinem Account. Abgewählte Typen werden bei der Prüfung ignoriert.</div><div class="aao-list" data-buildings>Bitte zuerst Spieldaten laden.</div></section><section class="aao-card"><h3>Erweiterungen / Spezialisierungen</h3><div class="muted">Nur aktive Erweiterungen werden standardmäßig berücksichtigt.</div><div class="aao-list" data-extensions>Bitte zuerst Spieldaten laden.</div></section><section class="aao-card"><h3>Fahrzeug-Ersatzlogik</h3><label><input type="checkbox" data-sub="hlf" ${config.substitutions.hlf!==false?'checked':''}> HLF zählt als LF / Löschfahrzeug</label><label><input type="checkbox" data-sub="elw2" ${config.substitutions.elw2!==false?'checked':''}> ELW 2 zählt als ELW 1</label><label><input type="checkbox" data-sub="rw" ${config.substitutions.rw!==false?'checked':''}> HLF zählt als RW (wenn passend)</label><p class="muted">Diese Regeln beeinflussen die Prüfung und den AAO-Entwurf. Sie ändern keine Fahrzeuge im Spiel.</p></section></div></div><div data-page="preview" hidden><div class="aao-actions"><button data-analyze>Aktuelle Einsatzdaten prüfen</button><span class="muted" data-preview-status>Bitte zuerst Spieldaten laden.</span></div><div class="aao-grid" data-stats></div><section class="aao-card"><h3>Einsätze mit fehlenden Voraussetzungen</h3><div data-missing class="muted">Noch keine Prüfung durchgeführt.</div></section><section class="aao-card" style="margin-top:12px"><h3>Fahrzeuganforderungen (aus Einsatzkatalog)</h3><div data-vehicle-summary class="muted">Noch keine Prüfung durchgeführt.</div></section></div><div data-page="export" hidden><div class="aao-card"><h3>AAO-Entwurf</h3><p class="muted">Der Entwurf enthält die aus den Einsatzdaten ermittelten Anforderungen und deine Konfiguration. Er ist noch kein Import-Link. Der offizielle Import-Link referenziert bereits im Spiel gespeicherte AAO-Einträge; die Spiel-API dokumentiert derzeit nur das Auslesen der AAOs.</p><div class="aao-actions"><button data-build-draft>Entwurf erzeugen</button><button class="secondary" data-download disabled>JSON-Entwurf herunterladen</button><button class="secondary" data-copy disabled>JSON kopieren</button></div><div data-draft-info class="muted">Noch kein Entwurf erzeugt.</div><pre data-json> </pre></div></div><div data-page="ingame" hidden><div class="aao-card"><h3>AAOs ins Spiel übernehmen</h3><p class="muted">Ablauf: 1. Formular analysieren, 2. Liste berechnen, 3. Test mit einer AAO (wird im Spiel angelegt und gegengeprüft), 4. alle anlegen. Gleichnamige AAOs werden übersprungen, außer du setzt den Haken bei „vorhandene überarbeiten“. Dann werden ihre Fahrzeuge komplett durch die berechneten ersetzt; Farbe, Hotkey, Kategorie und Spalte bleiben. Vorher wird eine Sicherung heruntergeladen.</p><div class="aao-actions"><button data-form-analyze>1. AAO-Formular analysieren</button><button class="secondary" data-form-copy disabled>Analyse kopieren</button></div><div data-form-info class="muted">Noch nicht analysiert.</div><div class="aao-actions" style="margin-top:12px"><label><input type="checkbox" data-opt-incomplete> auch unvollständige AAOs anlegen</label><label><input type="checkbox" data-opt-update> vorhandene AAOs mit gleichem Namen überarbeiten</label><label>max. Anzahl <input type="number" min="1" data-opt-limit style="width:80px"></label><button data-aao-plan disabled>2. AAO-Liste berechnen</button></div><div data-aao-summary class="muted"></div><div class="aao-actions"><button data-aao-test disabled>3. Test: 1 AAO speichern und prüfen</button><button data-aao-all disabled>4. Alle speichern</button><button class="secondary" data-aao-stop disabled>Stopp</button></div><pre data-ingame-log> </pre></div></div></main></section>`;
       document.body.appendChild(modal);
 
       const $ = sel => modal.querySelector(sel);
@@ -1091,8 +1091,6 @@
       // Einsätze mit mehr als 50 Patienten bekommen den festen Rettungsdienst-Satz.
       function aaoFromMission(m, categoryName, column, ownedFind) {
         const reqMap = lastReqMap;
-        const allowed = formInfo?.typeIds || null;
-        const typeUsable = id => !allowed || allowed.has(String(id));
 
         const evaluate = v => {
           const counts = {}, extra = {}, unresolved = [];
@@ -1105,9 +1103,8 @@
             if (r.status === 'meta') return;
             if (mci && r.org === 'rd') return;
             if (r.status === 'unmapped' || r.status === 'not_owned' || !r.options.length) { unresolved.push(key); return; }
-            const usable = r.options.filter(o => typeUsable(o.vehicle_type_id));
-            if (!usable.length) { unresolved.push(key + ' (kein Formularfeld)'); return; }
-            const best = usable.slice().sort((a, b) => b.owned - a.owned)[0];
+            // Das Formular zeigt nur einen Teil der Fahrzeugtypen, das Spiel speichert aber jeden Typ
+            const best = r.options.slice().sort((a, b) => b.owned - a.owned)[0];
             add(best.vehicle_type_id, count);
           });
 
@@ -1116,7 +1113,7 @@
             if (!formInfo?.rdField) needs.push(['NEF', 20], ['RTW', 20]);
             needs.forEach(([name, n]) => {
               const t = ownedFind(name);
-              if (!t || !typeUsable(t.id)) unresolved.push('RD-Satz: ' + name);
+              if (!t) unresolved.push('RD-Satz: ' + name);
               else add(t.id, n);
             });
             if (formInfo?.rdField) extra[formInfo.rdField] = 20;
@@ -1137,12 +1134,24 @@
         };
       }
 
+      // Unterschiede zwischen berechneter und gespeicherter AAO, leer = gleich
+      function aaoDiffs(item, saved) {
+        const diffs = sameCounts(item.counts, saved.vehicle_types);
+        const extra = {};
+        Object.entries(item.extra || {}).forEach(([name, n]) => { extra[name.replace(/^aao\[(.+)\]$/, '$1')] = n; });
+        return diffs.concat(sameCounts(extra, saved.vehicle_classes), sameCounts({}, saved.vehicle_type_captions));
+      }
+
       function buildAaoPlan(opts) {
         const ownedMap = new Map(ownedVehicleTypes().map(t => [norm(t.name), t]));
         const ownedFind = n => ownedMap.get(norm(n));
-        const existing = new Set(data.aaos.map(a => clean(a.caption).toLowerCase()));
+        const existing = new Map();
+        data.aaos.forEach(a => {
+          const key = clean(a.caption).toLowerCase();
+          existing.set(key, [...(existing.get(key) || []), a]);
+        });
         const max = formInfo?.captionMax || 0;
-        const items = [], skipped = { incomplete: [], existing: [] };
+        const items = [], skipped = { incomplete: [], existing: [], ambiguous: [] };
         const used = new Set();
         let renamed = 0;
 
@@ -1158,8 +1167,14 @@
             let cap = fitCaption(item.caption, '', max);
             if (used.has(cap.toLowerCase())) { cap = fitCaption(item.caption, ` (${item.mission_id})`, max); renamed++; }
             used.add(cap.toLowerCase());
-            if (existing.has(cap.toLowerCase())) { skipped.existing.push(item); return; }
             item.caption = cap;
+            const same = existing.get(cap.toLowerCase());
+            if (same) {
+              if (same.length > 1) { skipped.ambiguous.push(item); return; }
+              // Unvollständig berechnete Fahrzeuge dürfen nie eine vorhandene AAO ersetzen
+              if (!opts.update || item.incomplete || !aaoDiffs(item, same[0]).length) { skipped.existing.push(item); return; }
+              item.old = same[0];
+            }
             items.push(item);
           });
         });
@@ -1204,6 +1219,7 @@
         return out;
       }
 
+      const TYPE_FIELD = 'vehicle_type_ids[{id}]';
       // Findet das Namensmuster der Fahrzeugtyp-Felder, z. B. aao[vehicle_type_ids][{id}]
       function learnTypeTemplate(names, knownIds) {
         const tally = new Map();
@@ -1242,11 +1258,13 @@
           const elOf = name => els.find(e => e.getAttribute('name') === name);
 
           const known = new Set([...Object.keys(data.vehicleTypes), ...ownedVehicleTypes().map(t => String(t.id))]);
-          const learned = learnTypeTemplate(names, known);
+          // Bekanntes Feldmuster zuerst, sonst aus den Feldnamen lernen
+          const typeIds = names.map(x => (x.match(/^vehicle_type_ids\[(\d+)\]$/) || [])[1]).filter(Boolean);
+          const learned = typeIds.length ? { tpl: TYPE_FIELD, ids: new Set(typeIds) } : learnTypeTemplate(names, known);
           const owned = ownedVehicleTypes();
           const ownedFound = learned ? owned.filter(t => learned.ids.has(String(t.id))).length : 0;
 
-          const n = { caption: pick('caption'), category: pick('aao_category_id'), column: pick('column') };
+          const n = { caption: pick('caption'), category: pick('aao_category_id'), column: pick('column_number') || pick('column') };
           const catEl = n.category ? elOf(n.category) : null;
           const colEl = n.column ? elOf(n.column) : null;
 
@@ -1271,10 +1289,10 @@
 
           formInfo = {
             action: form.action, method: (form.method || 'post').toUpperCase(),
-            defaults: formDefaults(form), names: n, template: learned?.tpl || null,
+            defaults: formDefaults(form), names: n, template: learned?.tpl || TYPE_FIELD,
             typeIds: learned ? new Set(learned.ids) : new Set(),
             ownedCovered: ownedFound, ownedTotal: owned.length,
-            captionMax: elOf(n.caption)?.maxLength > 0 ? elOf(n.caption).maxLength : 0,
+            captionMax: elOf(n.caption)?.maxLength > 0 ? elOf(n.caption).maxLength : 60,
             categoryMap, columnValues,
             columnNumeric: colEl && colEl.tagName !== 'SELECT' ? { min: Number(colEl.min) || 0 } : null,
             otherFields, rdField: rd ? rd.name : null, csrf
@@ -1286,9 +1304,9 @@
         return formInfo;
       }
 
+      // Wie viele Fahrzeugtypen das Formular selbst anbietet, ist egal. Ob es klappt, zeigt der Test mit einer AAO.
       function formReady() {
-        return !!(formInfo && formInfo.names.caption && formInfo.template &&
-          formInfo.ownedCovered >= Math.ceil(formInfo.ownedTotal * 0.8));
+        return !!(formInfo && formInfo.names.caption && formInfo.template && formInfo.csrf);
       }
 
       function renderFormInfo() {
@@ -1303,7 +1321,7 @@
           `<b>${ready ? 'Formular erkannt – bereit für den Test.' : 'Formular nur teilweise erkannt – bitte Analyse kopieren und mir schicken.'}</b>`,
           `Ziel: ${esc(f.method)} ${esc(f.action)}`,
           `Titel-Feld: <code>${esc(f.names.caption || '—')}</code>${f.captionMax ? ' (max. ' + f.captionMax + ' Zeichen)' : ''}`,
-          `Fahrzeugtyp-Felder: <code>${esc(f.template || '—')}</code> – ${f.ownedCovered} von ${f.ownedTotal} deiner Fahrzeugtypen gefunden`,
+          `Fahrzeugtyp-Felder: <code>${esc(f.template || '—')}</code> – ${f.ownedCovered} von ${f.ownedTotal} deiner Fahrzeugtypen stehen im Formular, die übrigen werden trotzdem gespeichert`,
           `Kategorie-Feld: <code>${esc(f.names.category || '—')}</code>${f.names.category ? ' – im Formular: ' + Object.keys(f.categoryMap).length + ' Kategorien' : ''}`,
           noCat.length ? `<span class="warn">Keine passende AAO-Kategorie für: ${esc(noCat.join(', '))} (diese AAOs landen ohne Kategorie; vorher im Spiel anlegen).</span>` : '',
           `Spalten-Feld: <code>${esc(f.names.column || '—')}</code>${f.columnValues ? ' (' + f.columnValues.length + ' Werte)' : ''}`,
@@ -1317,19 +1335,20 @@
       async function planAaos() {
         if (!lastPlan || !lastReqMap) await buildDraft();
         if (!lastPlan) return;
-        const opts = { incomplete: $('[data-opt-incomplete]').checked, limit: $('[data-opt-limit]').value };
+        data.aaos = await fetchAaoList();      // immer der aktuelle Stand, sonst entstehen doppelte AAOs
+        const opts = { update: $('[data-opt-update]').checked, incomplete: $('[data-opt-incomplete]').checked, limit: $('[data-opt-limit]').value };
         aaoPlan = buildAaoPlan(opts);
         const names = new Map(ownedVehicleTypes().map(t => [String(t.id), t.name]));
         const byCat = {};
         aaoPlan.items.forEach(i => byCat[i.category] = (byCat[i.category] || 0) + 1);
-        const rows = aaoPlan.items.slice(0, 25).map(i => `<tr><td>${esc(i.caption)}</td><td>${esc(i.category)}</td><td>${i.column}</td><td>${esc(Object.entries(i.counts).map(([id, n]) => n + '× ' + (names.get(id) || id)).join(', '))}${i.incomplete ? ' <span class="warn">(unvollständig)</span>' : ''}</td></tr>`).join('');
+        const rows = aaoPlan.items.slice(0, 25).map(i => `<tr><td>${esc(i.caption)}${i.old ? ' <span class="warn">(überarbeiten)</span>' : ''}</td><td>${esc(i.category)}</td><td>${i.column}</td><td>${esc(Object.entries(i.counts).map(([id, n]) => n + '× ' + (names.get(id) || id)).join(', '))}${i.incomplete ? ' <span class="warn">(unvollständig)</span>' : ''}</td></tr>`).join('');
         $('[data-aao-summary]').className = 'muted';
         $('[data-aao-summary]').innerHTML =
-          `<p><b>${aaoPlan.items.length}</b> AAOs bereit · ${aaoPlan.skipped.incomplete.length} wegen fehlender Fahrzeug-Zuordnung ausgelassen · ${aaoPlan.skipped.existing.length} gibt es schon (gleicher Name) · ${aaoPlan.renamed} wegen doppelter Namen mit Einsatz-ID ergänzt</p>` +
+          `<p><b>${aaoPlan.items.length}</b> AAOs bereit · ${aaoPlan.skipped.incomplete.length} wegen fehlender Fahrzeug-Zuordnung ausgelassen · davon ${aaoPlan.items.filter(i => i.old).length} vorhandene werden überarbeitet · ${aaoPlan.skipped.existing.length} vorhandene bleiben unverändert · ${aaoPlan.skipped.ambiguous.length} ausgelassen, weil der Name mehrfach vorkommt · ${aaoPlan.renamed} wegen doppelter Namen mit Einsatz-ID ergänzt</p>` +
           `<p>${Object.entries(byCat).map(([k, v]) => esc(k) + ': ' + v).join(' · ')}</p>` +
           `<table><thead><tr><th>Name</th><th>Kategorie</th><th>Spalte</th><th>Fahrzeuge</th></tr></thead><tbody>${rows}</tbody></table><p class="muted">Vorschau: die ersten 25.</p>`;
         $('[data-aao-test]').disabled = !(formReady() && aaoPlan.items.length);
-        $('[data-aao-all]').disabled = true;
+        $('[data-aao-all]').disabled = !(patternVerified && aaoPlan.items.length);
       }
 
       // --- Anlegen ---------------------------------------------------------
@@ -1351,9 +1370,69 @@
         if (formInfo.names.category && catValue) fd.set(formInfo.names.category, catValue);
         const colValue = formInfo.names.column ? columnValueFor(item.column) : null;
         if (colValue !== null) fd.set(formInfo.names.column, colValue);
-        const headers = {};
-        if (formInfo.csrf) headers['X-CSRF-Token'] = formInfo.csrf;
-        return fetch(formInfo.action, { method: 'POST', body: fd, credentials: 'same-origin', headers, redirect: 'follow' });
+        return sendForm(formInfo.action, fd, formInfo.csrf);
+      }
+
+      // Nach dem Speichern leitet das Spiel weiter. Kommt stattdessen wieder das Formular, wurde nichts gespeichert.
+      async function sendForm(url, fd, csrf) {
+        const r = await fetch(url, { method: 'POST', body: fd, credentials: 'same-origin', headers: csrf ? { 'X-CSRF-Token': csrf } : {}, redirect: 'follow' });
+        if (r.ok && r.redirected && !/\/users\/sign_in/.test(r.url)) return r;
+        const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+        const reason = [...doc.querySelectorAll('.alert-danger, .has-error, .error, .help-inline')].map(x => clean(x.textContent)).filter(Boolean).slice(0, 3).join(' | ');
+        if (!r.ok || reason || doc.querySelector('[name="aao[caption]"]') || r.redirected) {
+          throw new Error(`Spiel hat nicht gespeichert (HTTP ${r.status})${reason ? ': ' + reason.slice(0, 300) : ''}`);
+        }
+        return r;
+      }
+
+      // Vorhandene AAO überarbeiten: alles aus ihrem Bearbeiten-Formular übernehmen, nur die Fahrzeuge ersetzen
+      async function updateAao(item) {
+        const id = item.old.id;
+        const page = await fetch(`/aaos/${id}/edit`, { credentials: 'same-origin' });
+        if (!page.ok) throw new Error(`Bearbeiten-Seite: HTTP ${page.status}`);
+        const doc = new DOMParser().parseFromString(await page.text(), 'text/html');
+        const form = [...doc.forms].find(f => f.querySelector('[name="aao[caption]"]'));
+        if (!form) throw new Error('Bearbeiten-Formular nicht gefunden');
+        const fd = new FormData();
+        formDefaults(form).forEach(([k, v]) => fd.append(k, v));
+        form.querySelectorAll('input[type="number"][name]').forEach(el => {
+          if (el.name !== formInfo.names.column) fd.set(el.name, '0');
+        });
+        Object.keys(item.old.vehicle_classes || {}).forEach(k => fd.set(`aao[${k}]`, '0'));
+        Object.keys(item.old.vehicle_types || {}).forEach(k => fd.set(formInfo.template.replace('{id}', k), '0'));
+        Object.keys(item.old.vehicle_type_captions || {}).forEach(k => fd.set(`vehicle_type_caption[${k}]`, '0'));
+        Object.entries(item.counts).forEach(([k, n]) => fd.set(formInfo.template.replace('{id}', k), String(n)));
+        Object.entries(item.extra || {}).forEach(([name, v]) => fd.set(name, String(v)));
+        if (!fd.get('_method')) fd.set('_method', 'patch');
+        const csrf = form.querySelector('[name="authenticity_token"]')?.value || doc.querySelector('meta[name="csrf-token"]')?.content || formInfo.csrf;
+        await sendForm('/aaos/' + id, fd, csrf);
+        const now = await getJson('/api/v1/aaos/' + id);
+        const saved = now?.result ?? now;
+        const diffs = aaoDiffs(item, saved);
+        ['caption', 'color', 'text_color', 'hotkey', 'aao_category_id', 'column'].forEach(k => {
+          if (String(saved[k] ?? '') !== String(item.old[k] ?? '')) diffs.push(`${k}: vorher ${item.old[k]}, jetzt ${saved[k]}`);
+        });
+        if (diffs.length) {
+          const e = new Error(`AAO #${id} weicht nach dem Speichern ab: ${diffs.slice(0, 5).join('; ')}`);
+          e.stop = true;                      // nicht noch weitere vorhandene AAOs verändern
+          throw e;
+        }
+      }
+
+      // Vor der ersten Änderung vorhandener AAOs: bisherigen Stand als Datei sichern
+      let backupDone = null;
+      function confirmUpdates() {
+        const old = aaoPlan.items.filter(i => i.old && !i.created).map(i => i.old);
+        if (!old.length || backupDone === aaoPlan) return true;
+        if (!confirm(`${old.length} vorhandene AAOs werden überarbeitet. Ihre bisherigen Fahrzeuge werden komplett ersetzt.\n\nEine Sicherung wird jetzt heruntergeladen. Fortfahren?`)) return false;
+        const url = URL.createObjectURL(new Blob([JSON.stringify(old, null, 2)], { type: 'application/json' }));
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `LSS-AAO-Sicherung-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.json`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        backupDone = aaoPlan;
+        return true;
       }
 
       async function fetchAaoList() {
@@ -1389,10 +1468,22 @@
 
       async function runTest() {
         if (running || !aaoPlan?.items.length) return;
+        // Lieber mit einer neuen AAO testen, die lässt sich bei einem Fehler einfach wieder löschen
+        const open = aaoPlan.items.filter(i => !i.created);
+        const fresh = open.filter(i => !i.old);
+        if (!fresh.length && !confirmUpdates()) return;
         setRunning(true);
         try {
-          const item = aaoPlan.items.filter(i => !i.created).sort((a, b) => Object.keys(b.counts).length - Object.keys(a.counts).length)[0];
+          const item = (fresh.length ? fresh : open).sort((a, b) => Object.keys(b.counts).length - Object.keys(a.counts).length)[0];
           if (!item) { aaoLog('Keine offene AAO für den Test.'); return; }
+          if (item.old) {
+            aaoLog(`Test: überarbeite "${item.caption}" …`);
+            await updateAao(item);
+            item.created = true;
+            patternVerified = true;
+            aaoLog(`OK: AAO #${item.old.id} wurde überarbeitet, die Fahrzeuge stimmen. Jetzt kannst du alle speichern.`);
+            return;
+          }
           aaoLog(`Test: lege "${item.caption}" an …`);
           const r = await postAao(item);
           aaoLog(`Antwort des Spiels: HTTP ${r.status}`);
@@ -1404,7 +1495,7 @@
           if (!diffs.length) {
             item.created = true;
             patternVerified = true;
-            aaoLog(`OK: AAO #${found.id} wurde angelegt, die Fahrzeuge stimmen. Jetzt kannst du alle anlegen.`);
+            aaoLog(`OK: AAO #${found.id} wurde angelegt, die Fahrzeuge stimmen. Jetzt kannst du alle speichern.`);
           } else {
             aaoLog('FEHLER: Fahrzeuge weichen ab:\n  ' + diffs.slice(0, 8).join('\n  '));
             const deleted = await deleteAao(found.id).catch(() => false);
@@ -1417,7 +1508,7 @@
       }
 
       async function runAll() {
-        if (running || !patternVerified) return;
+        if (running || !patternVerified || !confirmUpdates()) return;
         setRunning(true);
         stopRequested = false;
         const todo = aaoPlan.items.filter(i => !i.created);
@@ -1426,12 +1517,12 @@
           for (let i = 0; i < todo.length; i++) {
             if (stopRequested) { aaoLog('Gestoppt.'); break; }
             try {
-              const r = await postAao(todo[i]);
-              if (r.status >= 400) throw new Error('HTTP ' + r.status);
+              await (todo[i].old ? updateAao(todo[i]) : postAao(todo[i]));
               todo[i].created = true; ok++; consecutive = 0;
             } catch (e) {
               failed++; consecutive++;
               aaoLog(`Fehler bei "${todo[i].caption}": ${e.message}`);
+              if (e.stop) { aaoLog('Abbruch, damit keine weiteren vorhandenen AAOs verändert werden. Der alte Stand steht in der Sicherungsdatei.'); break; }
               if (consecutive >= 5) { aaoLog('5 Fehler in Folge – Abbruch.'); break; }
               await sleep(2000);
             }
@@ -1449,7 +1540,7 @@
             const d = sameCounts(i.counts, a.vehicle_types);
             if (d.length) { bad++; if (bad <= 10) aaoLog(`Abweichung bei ${i.caption}: ${d[0]}`); }
           });
-          aaoLog(bad ? `Fertig mit ${bad} Auffälligkeiten (siehe oben).` : `Fertig: ${ok} AAOs angelegt und geprüft. Im Spiel jetzt ${list.length} AAOs.`);
+          aaoLog(bad ? `Fertig mit ${bad} Auffälligkeiten (siehe oben).` : `Fertig: ${ok} AAOs gespeichert und geprüft. Im Spiel jetzt ${list.length} AAOs.`);
         } catch (e) {
           aaoLog('FEHLER: ' + e.message);
           console.error('[AAO-Generator]', e);
@@ -1539,7 +1630,7 @@
         modal.remove();
       });
 
-      ctx.log('AAO-Generator 0.9.0 bereit. Daten werden erst nach Öffnen geladen.');
+      ctx.log('AAO-Generator 0.10.0 bereit. Daten werden erst nach Öffnen geladen.');
     }
   });
 
