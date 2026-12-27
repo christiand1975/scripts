@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Schnellanfahrt
 // @namespace    lss-schnellanfahrt
-// @version      1.22.0
+// @version      1.25.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Stellt im Einsatzfenster die benötigten Fahrzeuge zusammen (nach Einsatzanforderung oder AAO) und führt dich mit einer Taste durch deine eigenen freigegebenen Einsätze, bei denen du noch nicht dabei bist. Jede Auswahl und jede Alarmierung löst du selbst aus.
@@ -118,6 +118,13 @@
             //   Mit mehr Patienten wächst der Satz, aber nie über diese Zahlen je Einsatz (Kollegen und schon Alarmiertes zählen mit).
             const RD_MAX = { rtw: 20, arzt: 20, rth: 4 };
             const PATIENTS_PER_RTH = 20;     // ein RTH je so viele Patienten
+            // ★ ANPASSBAR: RTH bei kleineren Einsätzen (unter RD_SET_FROM Patienten). Er fährt mit, wenn mindestens mit dieser
+            //   Wahrscheinlichkeit (in Prozent) einer gebraucht wird. 1 = sobald überhaupt möglich, 101 = nie auf Verdacht.
+            //   Fordert ein Patient im Einsatz ausdrücklich einen RTH, kommt er immer. Der RTH ersetzt ein NEF, der RTW fährt trotzdem mit.
+            const RTH_FROM_PERCENT = 50;
+            // ★ ANPASSBAR: Gefangene. Ab so vielen möglichen Gefangenen fahren zusätzlich zum Bedarf ein FuStW (DGL) und einige Streifen mit.
+            //   dgl = so viele DGL mindestens, streifen = so viele FuStW mehr als gefordert. Beides 0 = keine Zusatzstreifen.
+            const PRISONERS = { from: 1, dgl: 1, streifen: 2 };
             // ★ ANPASSBAR: Ab so vielen Patienten fährt immer ein ELW 1 (SEG) mit.
             const SEG_ELW_FROM = 1;
             // ★ ANPASSBAR: Große Löschwassermengen. Aufgefüllt wird mit HLF 20 (sonst andere LF) und Schlauchwagen,
@@ -370,7 +377,7 @@
                 mountain_snow: ['Schneefahrzeug', [154]],
                 mountain_height_rescue: ['Höhenrettung (Berg)', [158, 155]],
                 // Kommt nicht aus der Einsatzliste, sondern aus der Zahl der Patienten
-                rd_nef: ['NEF', [29], [74, 97, 31, 157, 193]],
+                rd_nef: ['NEF', [29], [74, 97, 31, 157, 193]],          // ein RTH ersetzt das NEF
                 rd_arzt: ['Notarzt (NEF, NAW oder ITW)', [29, 74, 97]],
                 rd_rth: ['RTH', [31, 157], [193]],
                 rd_lna: ['LNA', [55]],
@@ -481,6 +488,9 @@
             }
 
             // Aus der Einsatzliste und den Patienten eine Bedarfsliste machen
+            let prisonersNow = () => 0;      // so viele Gefangene sind gerade im Einsatz (setzt das Einsatzfenster)
+            const PATROL = ['police_cars', 'oneof_police_patrol_or_motorcycle', 'oneof_police_patrol_or_civil_patrol', 'oneof_police_patrol_or_civil_patrol_or_motorcycle'];
+            let rthCalled = () => 0;         // so viele RTH fordern die Patienten gerade (setzt das Einsatzfenster)
             function needList(m, patientsNow) {
                 const need = {}, unknown = [];
                 Object.entries(m.r).forEach(([k, n]) => {
@@ -506,8 +516,25 @@
                 } else if (patients) {
                     atLeast('ambulances', patients);
                     atLeast('rd_nef', Math.ceil(patients * m.nef / 100));
+                    const rth = Math.min(1, (Number(m.ch?.helicopter) || 0) / 100);          // Wahrscheinlichkeit je Patient
+                    const anyRth = (1 - (1 - rth) ** patients) * 100;                         // dass mindestens einer einen braucht
+                    if (rth && anyRth >= RTH_FROM_PERCENT) {
+                        const n = Math.min(RD_MAX.rth, Math.max(1, Math.round(patients * rth)));
+                        atLeast('rd_rth', n);
+                        atLeast('rd_nef', n);                            // ist kein RTH frei, kommt dafür ein NEF
+                    }
                     if (patients >= 5) atLeast('rd_lna', 1);
                     if (patients >= 10) atLeast('rd_orgl', 1);
+                }
+                if (rthCalled()) atLeast('rd_rth', rthCalled());
+                // Gefangene: DGL und Zusatzstreifen. Ein DGL zählt auch als FuStW, deshalb wird ein zusätzlicher DGL oben draufgerechnet.
+                if (Math.max(m.g || 0, prisonersNow()) >= PRISONERS.from) {
+                    const own = 'police_service_group_leader';
+                    const moreDgl = owns(own) ? Math.max(0, PRISONERS.dgl - (m.r[own] || 0)) : 0;
+                    const more = PRISONERS.streifen + moreDgl;
+                    PATROL.filter(k => m.r[k]).forEach(k => atLeast(k, m.r[k] + more));
+                    if (more) atLeast('police_cars', more);
+                    if (PRISONERS.dgl) atLeast(own, PRISONERS.dgl);
                 }
                 // Eigene Zusatzregeln (SEG-ELW, LNA, RTH ...) nur, wenn es solche Fahrzeuge gibt. Was der Einsatz verlangt, bleibt immer stehen.
                 Object.keys(need).forEach(k => { if (!m.r[k] && !owns(k)) delete need[k]; });
@@ -559,7 +586,8 @@
                         }
                     }
                     const open = need[k] - have(k);
-                    if (open > 0) missing.push({ text: `${open}× ${NEED[k][0]}`, optional: OPTIONAL.has(k) || have(k) >= (core.need[k] || 0) || (k === 'seg_elw' && !m.r.seg_elw), load: !k.endsWith('_only_if_needed') && worthLoading(k), key: k });
+                    if (open > 0) missing.push({ text: `${open}× ${NEED[k][0]}`, optional: OPTIONAL.has(k) || have(k) >= (core.need[k] || 0) || (k === 'seg_elw' && !m.r.seg_elw)
+                        || ([...PATROL, 'police_service_group_leader'].includes(k) && have(k) >= ((m.base || m).r[k] || 0)), load: !k.endsWith('_only_if_needed') && worthLoading(k), key: k });
                 });
                 const sum = of => [...there, ...chosen].reduce((t, v) => t + of(v), 0);
                 // Nächstes HLF 20, sonst ein anderes Löschfahrzeug, das die Bedingung erfüllt
@@ -722,6 +750,7 @@
                     staff: Object.fromEntries(['fire', 'police', 'thw'].map(w => [w, Number(a[`average_min_${w}_personnel`]) || 0]).filter(x => x[1])),
                     edu: a.personnel_educations || {}, pump: Number(a.pump_water_amount) || 0,
                     care: Number(a.care_affected_people_max || a.care_affected_people_min) || 0, careStaff: !!a.care_includes_staff_members, p: Number(a.possible_patient) || 0, nef: Number(m.chances?.nef) || 0,
+                    g: Number(a.max_possible_prisoners) || 0,
                     ch: m.chances && !Array.isArray(m.chances) ? m.chances : {},      // nur für den Fahrzeug-Abgleich der Toolbox
                     f: [a.allow_rw_instead_of_lf && 'rw', a.allow_arff_instead_of_lf && 'arff', a.allow_ktw_instead_of_rtw && 'ktw'].filter(Boolean),
                 };
@@ -733,12 +762,12 @@
             // Die LSS Toolbox (Fahrzeug-Abgleich) benutzt dieselbe Liste. Wer sie zuerst braucht, lädt sie, der andere liest nur mit.
             // Wird compact() oder LIST_URL geändert, muss die Toolbox genauso geändert werden.
             const DAY = 864e5;
-            const LIST_CACHE = 'lsstb-schnellanfahrt', LIST_URL = '/lsstb-einsatzliste-v7';
+            const LIST_CACHE = 'lsstb-schnellanfahrt', LIST_URL = '/lsstb-einsatzliste-v8';
             async function readList() {
                 try { const r = await (await caches.open(LIST_CACHE)).match(LIST_URL); return r ? await r.json() : null; } catch (e) { return null; }
             }
             async function writeList(data) {
-                try { const c = await caches.open(LIST_CACHE); await c.put(LIST_URL, new Response(JSON.stringify(data))); await c.delete('/lsstb-einsatzliste-v6'); }
+                try { const c = await caches.open(LIST_CACHE); await c.put(LIST_URL, new Response(JSON.stringify(data))); await c.delete('/lsstb-einsatzliste-v7'); }
                 catch (e) { ctx.log('Einsatzliste ließ sich nicht speichern:', e); }
             }
             // Immer nur einer lädt, auch wenn Toolbox und mehrere Tabs gleichzeitig fragen. Die anderen warten und lesen dann mit.
@@ -1146,6 +1175,12 @@
 
                 // ---------- Bedarf berechnen ----------
                 const patientsNow = () => document.querySelectorAll('.mission_patient').length;
+                prisonersNow = () => Number(($('#h2_prisoners')?.textContent.match(/\d+/) || [])[0]) || 0;
+                // Patienten, bei denen "Wir benötigen ... RTH" steht. RTH vor Ort sind mit anderen beschäftigt und kommen deshalb obendrauf.
+                rthCalled = () => {
+                    const open = $$('.mission_patient').filter(x => /benötig[\s\S]{0,80}?\bRTH\b/i.test(x.textContent)).length;
+                    return open && open + $$('#mission_vehicle_at_mission tbody tr').filter(x => /^(31|157)$/.test(x.querySelector('[vehicle_type_id]')?.getAttribute('vehicle_type_id') || '')).length;
+                };
                 // Festes Zugfahrzeug eines Anhängers (Nummer und Typ), sonst null
                 const towOf = b => {
                     const x = b.getAttribute('tractive_vehicle_id');
@@ -1480,7 +1515,7 @@
                     const all = uniqueBoxes($$('.vehicle_checkbox')).map(readBox);
                     const game = $('#missing_text');
                     const lines = [
-                        `Schnellanfahrt-Prüfbericht 1.22.0`,
+                        `Schnellanfahrt-Prüfbericht 1.25.0`,
                         `Einsatz: ${title} | Art ${helpId ? helpId[1] : '?'} | Variante "${overlay}" "${extraOverlays}"${near ? ' (ähnliche genommen)' : ''}`,
                         `Methode: ${method} (${listState}) | Ausbreitung: ${spreadMode} ${needs?.spread ? needs.spread.used.join(', ') : ''}`,
                         `Angaben im Spiel: ${JSON.stringify(rawNeeds)}`,
@@ -1489,7 +1524,8 @@
                         `Zugfahrzeuge: ${towIds().map(x => towType(x) ?? '?').join(' ')}`,
                         `Unterwegs/vor Ort: ${perType($$('#mission_vehicle_driving tbody tr, #mission_vehicle_at_mission tbody tr').flatMap(readRow))}`,
                         `In der Liste: ${perType(all)} | ${boxes()} Zeilen, ${all.length} verschiedene | Banner: ${loadBtn() ? 'ja' : 'nein'}`,
-                        `Patienten: ${patientsNow()}`,
+                        `Gefangene: ${prisonersNow()}, laut Liste möglich: ${needs?.g || 0}`,
+                        `Patienten: ${patientsNow()}, davon fordern RTH: ${rthCalled()}, RTH-Wahrscheinlichkeit: ${Number(needs?.ch?.helicopter) || 0} %`,
                         `Eigene Fahrzeugtypen: ${owned ? [...owned].sort((x, y) => x - y).join(' ') : 'noch unbekannt'}`,
                         `Fehlt laut Spiel: ${game ? game.innerText.replace(/\s+/g, ' ').trim() : 'keine Angabe'}`,
                         `Ablauf: ${protocol.join(' | ') || 'noch nichts gewählt'}`,
