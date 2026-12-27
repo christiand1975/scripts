@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Schnellanfahrt
 // @namespace    lss-schnellanfahrt
-// @version      1.19.0
+// @version      1.20.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Stellt im Einsatzfenster die benötigten Fahrzeuge zusammen (nach Einsatzanforderung oder AAO) und führt dich mit einer Taste durch deine eigenen freigegebenen Einsätze, bei denen du noch nicht dabei bist. Jede Auswahl und jede Alarmierung löst du selbst aus.
@@ -140,6 +140,10 @@
             //   Einsatzstelle. Reicht es nicht, fährt ein GW-Wasserrettung zusätzlich, notfalls ein weiteres THW-Boot.
             const WATER_RESCUE = {
                 perBoat: 4,
+                // Fährt fest zu jedem THW-Boot mit (124 = MTW-OV), sofern vorhanden und frei. Ob die Leute ausgebildet sind, sieht das
+                // Script nicht: Als Wasserretter zählen sie erst, wenn der Typ über den Knopf "Wasserretter" eingetragen ist.
+                // Sind dort andere Fahrzeuge eingetragen, fahren stattdessen die mit. 0 = kein festes Fahrzeug.
+                helper: 124,
                 // Ausgebildete je Fahrzeugtyp: 64 = GW-Wasserrettung, 66/67/68 = THW-Boote (kommen mit dem LKW 7 Lkr 19 tm, 2 Leute).
                 // Eigene Fahrzeuge mit dieser Ausbildung bitte NICHT hier eintragen, sondern im Einsatz über den Knopf "Wasserretter".
                 // Das bleibt im Browser gespeichert und übersteht Updates. Zu jedem THW-Boot fährt dann immer eins davon mit.
@@ -645,9 +649,10 @@
                     const trained = () => towed + sum(v => crewOf(v.type));
                     const thwBoats = [66, 67, 68];
                     const own = Object.keys(WATER_RESCUE.crew).map(Number).filter(t => t !== 64 && !thwBoats.includes(t));
-                    // THW-Boot dabei: immer je Boot ein eigenes Ergänzungsfahrzeug mitschicken, sofern eins eingetragen und frei ist
+                    // THW-Boot dabei: immer je Boot ein Ergänzungsfahrzeug mitschicken (eingetragenes Fahrzeug, sonst MTW-OV)
                     const count = types => sum(v => Number(types.includes(v.type)));
-                    for (const v of pool) { if (count(own) >= count(thwBoats)) break; if (own.includes(v.type)) take(v); }
+                    const helpers = own.length ? own : [WATER_RESCUE.helper];
+                    for (const v of pool) { if (count(helpers) >= count(thwBoats)) break; if (helpers.includes(v.type)) take(v); }
                     // Reicht das Personal noch nicht: auffüllen
                     for (const types of [[64], own, thwBoats]) {
                         for (const v of pool) { if (trained() >= rescuers) break; if (types.includes(v.type)) take(v); }
@@ -1463,7 +1468,7 @@
                     const all = uniqueBoxes($$('.vehicle_checkbox')).map(readBox);
                     const game = $('#missing_text');
                     const lines = [
-                        `Schnellanfahrt-Prüfbericht 1.19.0`,
+                        `Schnellanfahrt-Prüfbericht 1.20.0`,
                         `Einsatz: ${title} | Art ${helpId ? helpId[1] : '?'} | Variante "${overlay}" "${extraOverlays}"${near ? ' (ähnliche genommen)' : ''}`,
                         `Methode: ${method} (${listState}) | Ausbreitung: ${spreadMode} ${needs?.spread ? needs.spread.used.join(', ') : ''}`,
                         `Angaben im Spiel: ${JSON.stringify(rawNeeds)}`,
@@ -1498,7 +1503,7 @@
                     if (busy || loading || finished) return;
                     const now = Object.entries(ctx.get('wasserretter', {})).map(([t, n]) => `${t}=${n}`).join(', ');
                     const typed = window.prompt('Tipp für THW-Boote: Der LKW 7 Lkr 19 tm bringt nur 2 Leute mit, pro Boot werden etwa 4 mit Wasserrettungs-Ausbildung gebraucht. ' +
-                        'Bilde die Besatzung eines THW-Fahrzeugs aus, das du sonst selten brauchst, und trage es hier ein. Es fährt dann zu jedem THW-Boot mit.\n\n' +
+                        'Bilde die Besatzung eines THW-Fahrzeugs aus, das du sonst selten brauchst, und trage es hier ein. Der MTW-OV fährt schon von allein zu jedem THW-Boot mit, zählt aber erst mit Eintrag als Wasserretter.\n\n' +
                         'Welche eigenen Fahrzeuge haben Personal mit Wasserrettungs-Ausbildung?\n' +
                         'Schreibweise: Fahrzeugtyp=Leute, mehrere mit Komma. Beispiel: 124=5\n\n' +
                         '39 = GKW, 40 = MTW-TZ, 41 = MzGW (FGr N), 124 = MTW-OV\n\n' +
