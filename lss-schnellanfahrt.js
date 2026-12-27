@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Schnellanfahrt
 // @namespace    lss-schnellanfahrt
-// @version      1.20.0
+// @version      1.21.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Stellt im Einsatzfenster die benötigten Fahrzeuge zusammen (nach Einsatzanforderung oder AAO) und führt dich mit einer Taste durch deine eigenen freigegebenen Einsätze, bei denen du noch nicht dabei bist. Jede Auswahl und jede Alarmierung löst du selbst aus.
@@ -1151,13 +1151,18 @@
                 });
                 // Fahrzeuge, die schon unterwegs oder vor Ort sind, auch die von anderen Spielern
                 // Stehen Anhänger und Zugfahrzeug zusammen in einer Zeile, zählen beide.
-                const readRow = row => {
+                // Oft hat jedes der beiden eine eigene Zeile, in der auch das andere steht: jedes Fahrzeug nur einmal zählen (seen).
+                const readRow = (row, seen) => {
                     const cells = $$('[vehicle_type_id]', row);
-                    const links = new Set($$('a[href^="/vehicles/"]', row).map(a => a.getAttribute('href')).filter(x => /^\/vehicles\/\d+$/.test(x)));
-                    return cells.slice(0, Math.max(1, links.size)).map((c, i) => {
+                    const links = [...new Set($$('a[href^="/vehicles/"]', row).map(a => a.getAttribute('href')).filter(x => /^\/vehicles\/\d+$/.test(x)))];
+                    return cells.slice(0, Math.max(1, links.length)).map((c, i) => {
                         const type = Number(c.getAttribute('vehicle_type_id'));
+                        const href = c.closest('a')?.getAttribute('href');
+                        const key = links.includes(href) ? href : links[i];
+                        if (key && seen.has(key)) return null;
+                        if (key) seen.add(key);
                         return { type, gear: i ? [] : $$('[data-equipment-type]', row).map(x => x.dataset.equipmentType), water: WATER[type] || 0 };
-                    });
+                    }).filter(Boolean);
                 };
                 const protocol = [];        // Ablauf für den Prüfbericht
                 const tries = {};           // Fahrzeugnummer -> so oft ist der Haken nicht geblieben
@@ -1211,8 +1216,9 @@
                         const box = towBox(x);
                         return box ? readBox(box) : { type: Number(towType(x)), gear: [], water: WATER[towType(x)] || 0, id: x };
                     });
+                    const seen = new Set();
                     return [...tickedBoxes().map(readBox), ...tows,
-                        ...$$('#mission_vehicle_driving tbody tr, #mission_vehicle_at_mission tbody tr').flatMap(readRow)].filter(v => v.type >= 0);
+                        ...$$('#mission_vehicle_driving tbody tr, #mission_vehicle_at_mission tbody tr').flatMap(x => readRow(x, seen))].filter(v => v.type >= 0);
                 }
 
                 // Fehlen laut Spiel Fahrzeuge für die AAO? Vorher lässt das Script das Spiel neu nachrechnen.
@@ -1468,7 +1474,7 @@
                     const all = uniqueBoxes($$('.vehicle_checkbox')).map(readBox);
                     const game = $('#missing_text');
                     const lines = [
-                        `Schnellanfahrt-Prüfbericht 1.20.0`,
+                        `Schnellanfahrt-Prüfbericht 1.21.0`,
                         `Einsatz: ${title} | Art ${helpId ? helpId[1] : '?'} | Variante "${overlay}" "${extraOverlays}"${near ? ' (ähnliche genommen)' : ''}`,
                         `Methode: ${method} (${listState}) | Ausbreitung: ${spreadMode} ${needs?.spread ? needs.spread.used.join(', ') : ''}`,
                         `Angaben im Spiel: ${JSON.stringify(rawNeeds)}`,
@@ -1566,6 +1572,17 @@
                     else if (k === KEY_METHOD) { e.preventDefault(); switchMethod(); }
                     else if (/^[1-3]$/.test(k) && !byNeed() && found.options.length) { e.preventDefault(); pick(Number(k) - 1); }
                 });
+
+                // Solange das Script noch lädt oder anhakt, sind auch die Alarm-Knöpfe des Spiels gesperrt.
+                // Sonst fährt nur los, was bis dahin angehakt ist, z. B. nur die Anhänger.
+                const GAME_ALARM = '#mission_alarm_btn, .alert_next, #alert_next_btn, .alert_next_alliance';
+                ctx.on(window, 'click', e => {
+                    if (!loading || !e.target.closest?.(GAME_ALARM)) return;
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    note = 'Moment, es sind noch nicht alle Fahrzeuge angehakt. Gleich noch einmal drücken.';
+                    draw();
+                }, true);
 
                 // Eigene Klicks auf AAOs mitschreiben, die normalen Alarm-Knöpfe des Spiels lernen und zählen ebenfalls mit
                 ctx.on(document, 'click', e => {
