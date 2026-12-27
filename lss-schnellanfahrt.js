@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Schnellanfahrt
 // @namespace    lss-schnellanfahrt
-// @version      1.15.0
+// @version      1.19.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Stellt im Einsatzfenster die benötigten Fahrzeuge zusammen (nach Einsatzanforderung oder AAO) und führt dich mit einer Taste durch deine eigenen freigegebenen Einsätze, bei denen du noch nicht dabei bist. Jede Auswahl und jede Alarmierung löst du selbst aus.
@@ -124,6 +124,9 @@
             //   nie mit Außenlast- oder Abrollbehältern. Die fahren nur, wenn der Einsatz sie ausdrücklich verlangt.
             const HOSE_FROM = 10000;     // ab so vielen Litern Wasserbedarf kommt ein Schlauchwagen dazu
             const HLF_PER_HOSE = 10;     // ein Schlauchwagen je so viele Löschfahrzeuge
+            // ★ ANPASSBAR: Sonderlöschmittel. Zuerst zählt, was die Löschfahrzeuge ohnehin mitbringen (HLF 20: 150 l).
+            //   Den Rest decken zusätzliche HLF, wenn höchstens so viele nötig sind. Sonst fahren SLF, AB oder GTLF.
+            const FOAM_MAX_HLF = 20;
             // ★ ANPASSBAR: Abpumpen (z. B. Keller unter Wasser, Dammbruch). THW-Pumpen fahren nur in geforderter Zahl,
             //   dafür kommen zusätzliche HLF 20 mit.
             const PUMP = {
@@ -132,6 +135,15 @@
                 bigNames: /damm|deich|hochwasser|überflut|überschwemm|flut/i,   // oder wenn der Name so klingt
                 bigMin: 20,              // große Einsätze: mindestens so viele HLF zusätzlich
                 max: 50,                 // nie mehr als so viele zusätzlich
+            };
+            // ★ ANPASSBAR: Personal mit Wasserrettungs-Ausbildung. Jedes geforderte Boot braucht so viele Ausgebildete an der
+            //   Einsatzstelle. Reicht es nicht, fährt ein GW-Wasserrettung zusätzlich, notfalls ein weiteres THW-Boot.
+            const WATER_RESCUE = {
+                perBoat: 4,
+                // Ausgebildete je Fahrzeugtyp: 64 = GW-Wasserrettung, 66/67/68 = THW-Boote (kommen mit dem LKW 7 Lkr 19 tm, 2 Leute).
+                // Eigene Fahrzeuge mit dieser Ausbildung bitte NICHT hier eintragen, sondern im Einsatz über den Knopf "Wasserretter".
+                // Das bleibt im Browser gespeichert und übersteht Updates. Zu jedem THW-Boot fährt dann immer eins davon mit.
+                crew: { 64: 6, 66: 2, 67: 2, 68: 2 },
             };
             // ★ ANPASSBAR: Mindestpersonal. Das Spiel nennt nur einen Durchschnitt und verlangt im Einsatz mal mehr, mal weniger.
             //   1.5 = rechnet mit 50 % mehr als dem Durchschnitt, 1 = nur der Durchschnitt, 0 = Personal nicht beachten.
@@ -157,6 +169,9 @@
             const MAX_LOADS = 50;
             // ★ ANPASSBAR: So oft wird höchstens nachgeladen, wenn nur noch Verzichtbares fehlt (Ausbreitung, Reserve, NEF ...).
             const SOFT_LOADS = 3;
+            // ★ ANPASSBAR: War eine Fahrzeugart in der kompletten Liste nicht mehr frei, wird so viele Minuten lang nicht
+            //   noch einmal extra dafür nachgeladen. Es wird trotzdem angezeigt, dass sie fehlt. 0 = immer neu suchen.
+            const EMPTY_MINUTES = 3;
             // Pause zwischen zwei Nachlade-Runden (1000 = 1 Sekunde). Bitte nicht verkürzen.
             const LOAD_PAUSE = 400;
             // ★ ANPASSBAR: Kürzel in deinen AAO-Namen, die nicht einfach Wortanfänge sind. Alles klein schreiben.
@@ -364,7 +379,12 @@
                 'care_affected_people_max', 'care_includes_staff_members', 'max_civil_patrol_replace_police_cars']);
             const HORSES = { 134: 2, 135: 4, 136: 2 };
             // Sonderlöschmittel je Fahrzeugtyp in Litern
-            const FOAM = { 22: 750, 23: 750, 25: 750, 75: 1500, 84: 3000, 87: 500, 121: 1500, 166: 1000, 167: 5000, 168: 250, 169: 10000, 170: 5000, 188: 500, 189: 1000 };
+            const FOAM = {
+                0: 150, 1: 150, 6: 150, 7: 150, 8: 150, 9: 150, 17: 150, 18: 150, 19: 150, 20: 150, 21: 150, 22: 750,
+                23: 750, 24: 150, 25: 750, 26: 150, 30: 150, 37: 150, 75: 1500, 84: 3000, 87: 500, 88: 150, 89: 150, 90: 150,
+                107: 150, 121: 1500, 163: 150, 166: 1000, 167: 5000, 168: 250, 169: 10000, 170: 5000, 187: 150, 188: 500, 189: 1000, 190: 50,
+                191: 50,
+            };
 
             // Wassertank je Fahrzeugtyp in Litern (falls das Spiel ihn nicht am Fahrzeug angibt)
             const WATER = {
@@ -417,6 +437,10 @@
             // bekommt dafür auch keine Fahrzeuge vorgeschlagen.
             let owned = null;
             const owns = k => !owned || !NEED[k] || [...NEED[k][1], ...(NEED[k][2] || [])].some(t => owned.has(String(t))) || (NEED[k][3] || []).some(g => owned.has('g:' + g));
+
+            // Fahrzeugarten, die eben erst in der kompletten Liste gesucht und nicht gefunden wurden: { Anforderung: Uhrzeit }
+            let emptyKeys = {};
+            const worthLoading = k => owns(k) && !(emptyKeys[k] > Date.now() - EMPTY_MINUTES * 6e4);
 
             // Bedarf der möglichen Ausbreitungen dazunehmen: je Fahrzeugart zählt der höchste Wert, nicht die Summe.
             // Rettungsdienst, Betreuung und Abpumpen bleiben beim eigentlichen Einsatz, sonst führen auf Verdacht Dutzende RTW los.
@@ -487,6 +511,11 @@
                     speed: m.r.min_pump_speed || 0, extra: extraPumps(m) };
             }
 
+            // So viele Leute mit Wasserrettungs-Ausbildung: 4 je Boot, oder mehr, wenn der Einsatz selbst eine höhere Zahl nennt
+            const IS_WATER_EDU = /^(gw-)?wasserrettung(?!s)/i;
+            const waterRescuers = (m, boats) => Math.max((boats || 0) * WATER_RESCUE.perBoat,
+                ...Object.entries(m.edu || {}).filter(([k]) => IS_WATER_EDU.test(k)).map(([, n]) => Number(n) || 0));
+
             // Fahrzeuge auswählen. free = freie Fahrzeuge, nächstes zuerst. there = schon gewählt, unterwegs oder vor Ort.
             // Ein Fahrzeug zählt wie im Spiel für alles, was es erfüllt (HLF = Löschfahrzeug und Rüstwagen).
             function plan(m, patientsNow, free, there, joinAnyway = true) {
@@ -526,7 +555,7 @@
                         }
                     }
                     const open = need[k] - have(k);
-                    if (open > 0) missing.push({ text: `${open}× ${NEED[k][0]}`, optional: OPTIONAL.has(k) || have(k) >= (core.need[k] || 0) || (k === 'seg_elw' && !m.r.seg_elw), load: !k.endsWith('_only_if_needed') });
+                    if (open > 0) missing.push({ text: `${open}× ${NEED[k][0]}`, optional: OPTIONAL.has(k) || have(k) >= (core.need[k] || 0) || (k === 'seg_elw' && !m.r.seg_elw), load: !k.endsWith('_only_if_needed') && worthLoading(k), key: k });
                 });
                 const sum = of => [...there, ...chosen].reduce((t, v) => t + of(v), 0);
                 // Nächstes HLF 20, sonst ein anderes Löschfahrzeug, das die Bedingung erfüllt
@@ -576,13 +605,59 @@
                     if (open > 0) missing.push({ text: `${open}× HLF extra zum Abpumpen`, optional: true, load: true });
                 }
 
-                // Sonderlöschmittel auffüllen, große Vorräte zuerst
+                // Sonderlöschmittel auffüllen: mit HLF, solange es nicht zu viele werden, sonst mit Sonderfahrzeugen
                 if (foam) {
                     const of = v => FOAM[v.type] || 0;
-                    const tanks = [...pool].filter(v => of(v) > 0).sort((x, y) => (of(y) >= 2000) - (of(x) >= 2000));
-                    for (const v of tanks) { if (sum(of) >= foam) break; take(v); }
+                    const isLf = v => LF.includes(v.type);
+                    const withLf = max => {
+                        for (let n = 0; n < max && sum(of) < foam; n++) {
+                            const v = nextLf(x => of(x) > 0);
+                            if (!v) break;
+                            take(v);
+                        }
+                    };
+                    const inLf = [...pool].filter(isLf).length * 150;                    // so viel könnten freie LF etwa liefern
+                    const few = foam - sum(of) <= Math.min(FOAM_MAX_HLF * FOAM[30], inLf);
+                    if (few) withLf(FOAM_MAX_HLF);
+                    // Das kleinste Sonderfahrzeug, das den Rest allein deckt, sonst das größte und weiter
+                    const special = () => [...pool].filter(v => of(v) > 0 && !isLf(v));
+                    while (sum(of) < foam) {
+                        const rest = foam - sum(of), all = special();
+                        if (!all.length) break;
+                        const enough = all.filter(v => of(v) >= rest);
+                        const best = enough.length ? Math.min(...enough.map(of)) : Math.max(...all.map(of));
+                        take(all.find(v => of(v) === best));
+                    }
+                    withLf(Infinity);                                                    // keine Sonderfahrzeuge frei: doch HLF
                     if (sum(of) < foam) missing.push({ text: `${foam - sum(of)} l Sonderlöschmittel`, optional: sum(of) >= core.foam, load: true });
                 }
+                // Boote: genug Leute mit Wasserrettungs-Ausbildung mitschicken
+                const rescuers = waterRescuers(m, need.boats);
+                if (rescuers) {
+                    const crewOf = type => WATER_RESCUE.crew[type] || 0;
+                    // Hat ein gewähltes Boot ein festes Zugfahrzeug, fährt das von allein mit: Besatzung mitzählen, nicht noch einmal wählen
+                    let towed = 0;
+                    chosen.filter(v => v.tow).forEach(v => {
+                        if (chosen.some(x => x.id === v.tow.id)) return;
+                        towed += crewOf(v.tow.type);
+                        for (const x of pool) if (x.id === v.tow.id) pool.delete(x);
+                    });
+                    const trained = () => towed + sum(v => crewOf(v.type));
+                    const thwBoats = [66, 67, 68];
+                    const own = Object.keys(WATER_RESCUE.crew).map(Number).filter(t => t !== 64 && !thwBoats.includes(t));
+                    // THW-Boot dabei: immer je Boot ein eigenes Ergänzungsfahrzeug mitschicken, sofern eins eingetragen und frei ist
+                    const count = types => sum(v => Number(types.includes(v.type)));
+                    for (const v of pool) { if (count(own) >= count(thwBoats)) break; if (own.includes(v.type)) take(v); }
+                    // Reicht das Personal noch nicht: auffüllen
+                    for (const types of [[64], own, thwBoats]) {
+                        for (const v of pool) { if (trained() >= rescuers) break; if (types.includes(v.type)) take(v); }
+                    }
+                    if (trained() < rescuers) {
+                        missing.push({ text: `${rescuers - trained()} Wasserretter${own.length ? '' : ' (Tipp: Knopf „Wasserretter“)'}`, optional: trained() >= waterRescuers(m.base || m, core.need.boats),
+                            load: worthLoading('wasserretter') && (!owned || Object.keys(WATER_RESCUE.crew).some(t => owned.has(t))), key: 'wasserretter' });
+                    }
+                }
+
                 // Mindestpersonal auffüllen
                 Object.entries(m.staff || {}).forEach(([who, average]) => {
                     const [name, types, fillers] = STAFF[who];
@@ -941,10 +1016,11 @@
                 const change = h('button', { type: 'button', title: 'Gemerkte AAO für diese Einsatzart löschen' }, 'AAO ändern');
                 const swap = h('button', { type: 'button', title: 'Zwischen Einsatzbedarf und AAO umschalten' });
                 const spreadBtn = h('button', { type: 'button', title: 'Fahrzeuge für mögliche Ausbreitungen mitschicken: immer, klug oder aus' });
+                const waterBtn = h('button', { type: 'button', title: 'Eigene Fahrzeuge mit Wasserrettungs-Ausbildung eintragen (bleibt bei Updates erhalten)' }, 'Wasserretter');
                 const report = h('button', { type: 'button', title: 'Kopiert alle Angaben zu diesem Einsatz, um einen Fehler zu melden' }, 'Bericht');
                 const again = h('button', { type: 'button', title: 'Einsatz noch einmal mit der Schnellanfahrt bearbeiten' }, 'Nochmal alarmieren');
                 const home = h('button', { type: 'button', hidden: true }, startTab() ? 'Tab schließen' : 'Zur Einsatzliste');
-                const bar = h('div', { id: 'lsstb-sa' }, text, go, skip, change, swap, spreadBtn, report, again, home);
+                const bar = h('div', { id: 'lsstb-sa' }, text, go, skip, change, swap, spreadBtn, waterBtn, report, again, home);
                 document.body.append(bar);
                 const oldPad = document.body.style.paddingBottom;
                 ctx.onCleanup(() => { bar.remove(); document.body.style.paddingBottom = oldPad; });
@@ -965,10 +1041,11 @@
                         const { need, water, foam, speed, extra } = needList(needs, patientsNow());
                         const parts = Object.entries(need).map(([k, n]) => `${n}× ${NEED[k][0]}`);
                         if (water) parts.push(`${water} l Wasser`);
+                        if (waterRescuers(needs, need.boats)) parts.push(`${waterRescuers(needs, need.boats)} Wasserretter`);
                         if (speed) parts.push(`${speed} l/min Pumpenleistung`);
                         if (extra) parts.push(`${extra} HLF extra zum Abpumpen`);
                         Object.entries(needs.staff || {}).forEach(([w, n]) => { if (STAFF_FACTOR) parts.push(`${Math.ceil(n * STAFF_FACTOR)} ${STAFF[w][0]}`); });
-                        Object.entries(needs.edu || {}).forEach(([k, n]) => parts.push(`${n}× Ausbildung ${k} (bitte selbst prüfen)`));
+                        Object.entries(needs.edu || {}).filter(([k]) => !IS_WATER_EDU.test(k)).forEach(([k, n]) => parts.push(`${n}× Ausbildung ${k} (bitte selbst prüfen)`));
                         if (needs.care) parts.push(`Betreuung für bis zu ${needs.care} Betroffene`);
                         if (needs.careStaff) parts.push('Verpflegung der Einsatzkräfte');
                         if (foam) parts.push(`${foam} l Sonderlöschmittel`);
@@ -1029,6 +1106,8 @@
                     label(spreadBtn, 'Ausbreitung: ' + spreadMode, KEY_EXPAND.toUpperCase());
                     spreadBtn.hidden = finished || !byNeed() || !needs?.spread;
                     spreadBtn.disabled = busy || loading;
+                    waterBtn.hidden = finished || !byNeed() || !needs || !waterRescuers(needs, needList(needs, patientsNow()).need.boats);
+                    waterBtn.disabled = busy || loading;
                     again.hidden = !finished || !canAlarm;
                     change.hidden = finished || byNeed() || found.how !== 'gemerkt' && found.how !== 'weg' && !found.list.length;
                     home.hidden = !(last && finished && window.top === window);   // nur wenn der Einsatz als ganze Seite offen ist
@@ -1056,8 +1135,13 @@
 
                 // ---------- Bedarf berechnen ----------
                 const patientsNow = () => document.querySelectorAll('.mission_patient').length;
+                // Festes Zugfahrzeug eines Anhängers (Nummer und Typ), sonst null
+                const towOf = b => {
+                    const x = b.getAttribute('tractive_vehicle_id');
+                    return /^[1-9]\d*$/.test(x || '') && b.getAttribute('tractive_random') !== '1' ? { id: x, type: Number(towType(x)) } : null;
+                };
                 const readBox = b => ({
-                    el: b, type: Number(b.getAttribute('vehicle_type_id') ?? -1),
+                    el: b, id: b.value, tow: towOf(b), type: Number(b.getAttribute('vehicle_type_id') ?? -1),
                     gear: (b.dataset.equipmentTypes || '').split(',').filter(Boolean), water: Number(b.getAttribute('wasser_amount')) || WATER[b.getAttribute('vehicle_type_id')] || 0,
                 });
                 // Fahrzeuge, die schon unterwegs oder vor Ort sind, auch die von anderen Spielern
@@ -1146,11 +1230,14 @@
                     ctx.set('resume', { id, round, boxes: before, method, how: found.how, aaos: found.list.map(a => a.id), t: Date.now() });
                     const began = Date.now();
                     loadBtn().click();
-                    for (let i = 0; i < 200 || leaving; i++) {                           // höchstens 40 Sekunden, große Listen brauchen länger
-                        await sleep(200);
+                    for (let i = 0; i < 800 || leaving; i++) {                           // höchstens 40 Sekunden, große Listen brauchen länger
+                        await sleep(50);
                         if (leaving) continue;                                           // Seite lädt neu: hier nichts mehr tun
-                        if (boxes() !== before) { await sleep(300); break; }             // kurz warten, bis alle Zeilen da sind
-                        if (!loadBtn()) break;                                           // Banner weg, nichts Neues dabei
+                        if (boxes() !== before) {                                        // neue Zeilen: warten, bis 150 ms lang keine mehr dazukommen
+                            for (let last = -1, k = 0; k < 40 && last !== boxes(); k++) { last = boxes(); await sleep(150); }
+                            break;
+                        }
+                        if (i % 4 === 3 && !loadBtn()) break;                            // Banner weg, nichts Neues dabei
                     }
                     ctx.set('resume', null);
                     protocol.push(`Runde ${round}: ${before} -> ${boxes()} Zeilen in ${((Date.now() - began) / 1000).toFixed(1)} s`);
@@ -1162,6 +1249,8 @@
                     if (!r || r.id !== id) return;
                     ctx.set('resume', null);
                     if (finished || Date.now() - r.t > 30000) return;
+                    // Seite von Hand neu geladen: nicht von allein weitermachen
+                    if (performance.getEntriesByType('navigation')[0]?.type === 'reload') return;
                     if (byNeed()) { if (needs) choose(boxes() > r.boxes ? r.round : MAX_LOADS); return; }
                     if (r.how === 'gewählt') {
                         const list = r.aaos.map(x => document.getElementById('aao_' + x)).filter(Boolean).map(toAao);
@@ -1232,6 +1321,11 @@
                         if (!more && loadBtn()) more = await loadMore(++round);          // einmal wiederholen, falls der Server hakte
                         incomplete = isShort(round);
                         if (!more) break;
+                    }
+                    // Ganze Liste durchsucht: merken, was nirgends frei war
+                    if (byNeed() && round > 0 && !loadBtn()) {
+                        makePlan().missing.forEach(x => { if (x.key) emptyKeys[x.key] = Date.now(); });
+                        ctx.set('leer', emptyKeys);
                     }
                     loading = false;
                     note = '';
@@ -1369,7 +1463,7 @@
                     const all = uniqueBoxes($$('.vehicle_checkbox')).map(readBox);
                     const game = $('#missing_text');
                     const lines = [
-                        `Schnellanfahrt-Prüfbericht 1.15.0`,
+                        `Schnellanfahrt-Prüfbericht 1.19.0`,
                         `Einsatz: ${title} | Art ${helpId ? helpId[1] : '?'} | Variante "${overlay}" "${extraOverlays}"${near ? ' (ähnliche genommen)' : ''}`,
                         `Methode: ${method} (${listState}) | Ausbreitung: ${spreadMode} ${needs?.spread ? needs.spread.used.join(', ') : ''}`,
                         `Angaben im Spiel: ${JSON.stringify(rawNeeds)}`,
@@ -1397,8 +1491,35 @@
                     if (typeof window.vehicleSelectionReset === 'function') window.vehicleSelectionReset();
                     draw();
                 }
+                // Eigene Fahrzeuge mit Wasserrettungs-Ausbildung: Fahrzeugtyp -> Zahl der Ausgebildeten. Liegt im Browser, nicht im Script.
+                const fixedCrew = { ...WATER_RESCUE.crew };
+                const useWaterCrew = () => { WATER_RESCUE.crew = { ...fixedCrew, ...ctx.get('wasserretter', {}) }; };
+                function editWaterCrew() {
+                    if (busy || loading || finished) return;
+                    const now = Object.entries(ctx.get('wasserretter', {})).map(([t, n]) => `${t}=${n}`).join(', ');
+                    const typed = window.prompt('Tipp für THW-Boote: Der LKW 7 Lkr 19 tm bringt nur 2 Leute mit, pro Boot werden etwa 4 mit Wasserrettungs-Ausbildung gebraucht. ' +
+                        'Bilde die Besatzung eines THW-Fahrzeugs aus, das du sonst selten brauchst, und trage es hier ein. Es fährt dann zu jedem THW-Boot mit.\n\n' +
+                        'Welche eigenen Fahrzeuge haben Personal mit Wasserrettungs-Ausbildung?\n' +
+                        'Schreibweise: Fahrzeugtyp=Leute, mehrere mit Komma. Beispiel: 124=5\n\n' +
+                        '39 = GKW, 40 = MTW-TZ, 41 = MzGW (FGr N), 124 = MTW-OV\n\n' +
+                        'Gilt für alle Fahrzeuge dieses Typs. Leer lassen = nichts eintragen.', now);
+                    if (typed === null) return;                          // Abbrechen
+                    const parts = typed.split(/[,;]/).map(x => x.trim()).filter(Boolean);
+                    const read = parts.map(x => x.match(/^(\d{1,3})\s*[=:]\s*([1-9]\d?)$/));
+                    if (read.some(x => !x)) { note = 'Nicht gespeichert. Bitte so schreiben: 124=5'; draw(); return; }
+                    ctx.set('wasserretter', Object.fromEntries(read.map(x => [Number(x[1]), Number(x[2])])));
+                    useWaterCrew();
+                    delete emptyKeys.wasserretter;
+                    ctx.set('leer', emptyKeys);
+                    chosenAt = 0; incomplete = false; own = [];          // bisherige Auswahl leeren, F wählt neu
+                    if (typeof window.vehicleSelectionReset === 'function') window.vehicleSelectionReset();
+                    note = parts.length ? 'Wasserretter gespeichert.' : 'Eigene Wasserretter gelöscht.';
+                    draw();
+                }
+                useWaterCrew();
                 function getNeeds(force) {
                     readOwned();
+                    emptyKeys = ctx.get('leer', {});
                     rememberTypes([...new Set($$('.vehicle_checkbox').flatMap(b => [b.getAttribute('vehicle_type_id'), ...readBox(b).gear.map(g => 'g:' + g)]).filter(Boolean))]);
                     return loadMissions(force).then(list => {
                         const hit = list && helpId ? findMission(list, helpId[1], overlay, extraOverlays) : null;
@@ -1418,6 +1539,7 @@
                 // ---------- Bedienung ----------
                 ctx.on(swap, 'click', switchMethod);
                 ctx.on(spreadBtn, 'click', switchSpread);
+                ctx.on(waterBtn, 'click', editWaterCrew);
                 ctx.on(report, 'click', copyReport);
                 ctx.on(again, 'click', () => { if (busy) return; reopen(); finished = false; note = ''; draw(); });
                 ctx.on(go, 'click', e => { if (e.isTrusted) press(false); });
