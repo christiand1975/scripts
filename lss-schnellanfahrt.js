@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Schnellanfahrt
 // @namespace    lss-schnellanfahrt
-// @version      1.14.0
+// @version      1.15.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Stellt im Einsatzfenster die benötigten Fahrzeuge zusammen (nach Einsatzanforderung oder AAO) und führt dich mit einer Taste durch deine eigenen freigegebenen Einsätze, bei denen du noch nicht dabei bist. Jede Auswahl und jede Alarmierung löst du selbst aus.
@@ -52,7 +52,7 @@
  * WAS DAS SCRIPT ABSICHTLICH NICHT TUT
  *  - Nichts läuft von allein. Ohne deinen Tastendruck oder Klick passiert nichts.
  *  - Eine gedrückt gehaltene Taste zählt nur einmal.
- *  - Keine Dauerabfragen. Eigene Abfragen: einmal am Tag die Liste der Einsatzanforderungen und einmalig
+ *  - Keine Dauerabfragen. Eigene Abfragen: einmal am Tag die Liste der Einsatzanforderungen und der eigene Fahrzeugbestand, einmalig
  *    der Typ von Zugfahrzeugen, die das Spiel nicht auflistet (danach gemerkt).
  *    Alles andere läuft über die Knöpfe des Spiels.
  */
@@ -155,6 +155,8 @@
             const LOAD_MODE = 'einmal';
             // Notbremse, damit es nie endlos lädt. Vorher hört es schon auf, wenn nichts Neues mehr kommt.
             const MAX_LOADS = 50;
+            // ★ ANPASSBAR: So oft wird höchstens nachgeladen, wenn nur noch Verzichtbares fehlt (Ausbreitung, Reserve, NEF ...).
+            const SOFT_LOADS = 3;
             // Pause zwischen zwei Nachlade-Runden (1000 = 1 Sekunde). Bitte nicht verkürzen.
             const LOAD_PAUSE = 400;
             // ★ ANPASSBAR: Kürzel in deinen AAO-Namen, die nicht einfach Wortanfänge sind. Alles klein schreiben.
@@ -411,9 +413,15 @@
                 return Math.min(PUMP.max, Math.max(Math.floor(m.pump / PUMP.literPerHlf), big ? PUMP.bigMin : 0));
             }
 
+            // Welche Fahrzeugtypen besitzt der Spieler? null = noch nicht bekannt. Wer z. B. kein TeSi ausgebaut hat,
+            // bekommt dafür auch keine Fahrzeuge vorgeschlagen.
+            let owned = null;
+            const owns = k => !owned || !NEED[k] || [...NEED[k][1], ...(NEED[k][2] || [])].some(t => owned.has(String(t))) || (NEED[k][3] || []).some(g => owned.has('g:' + g));
+
             // Bedarf der möglichen Ausbreitungen dazunehmen: je Fahrzeugart zählt der höchste Wert, nicht die Summe.
             // Rettungsdienst, Betreuung und Abpumpen bleiben beim eigentlichen Einsatz, sonst führen auf Verdacht Dutzende RTW los.
-            // Von jeder Ausbreitung wird die Variante mit den meisten Zusatzfahrzeugen genommen.
+            // Von jeder Ausbreitung wird die größte Variante genommen, für die der Spieler alle Fahrzeugarten besitzt.
+            // Ist der Bestand noch unbekannt, die Grundvariante.
             const NOT_AHEAD = new Set(['ambulances', 'min_pump_speed', 'pump', 'water_damage_pump', 'seg_elw', 'gw_san']);
             function withExpansion(m, list, mode) {
                 const found = [], seen = new Set();
@@ -425,13 +433,15 @@
                         seen.add(id);
                         const keys = Object.keys(list).filter(k => k === String(id) || k.startsWith(id + '/')).sort((x, y) => y.length - x.length);
                         if (!keys.length) return;
-                        found.push(list[keys[0]]);
-                        more.push(...(list[keys[0]].e || []));
+                        const fitting = owned && keys.find(k => Object.keys(list[k].r).every(owns));
+                        const hit = list[fitting || (keys.includes(String(id)) ? String(id) : keys[keys.length - 1])];
+                        found.push(hit);
+                        more.push(...(hit.e || []));
                     });
                     next = more;
                 }
                 if (!found.length) return { ...m, spread: null };
-                const usable = o => Object.entries(o.r).filter(([k]) => !NOT_AHEAD.has(k) && (NEED[k] || k === 'water_needed' || k === 'foam_needed'));
+                const usable = o => Object.entries(o.r).filter(([k]) => !NOT_AHEAD.has(k) && owns(k) && (NEED[k] || k === 'water_needed' || k === 'foam_needed'));
                 const size = o => usable(o).reduce((n, [k, v]) => n + (NEED[k] ? v : 0), 0);
                 const risky = (m.r.firetrucks || 0) >= EXPAND.fromLf || EXPAND.names.test(m.name);
                 const on = mode === 'immer' || (mode === 'klug' && risky);
@@ -471,6 +481,8 @@
                     if (patients >= 5) atLeast('rd_lna', 1);
                     if (patients >= 10) atLeast('rd_orgl', 1);
                 }
+                // Eigene Zusatzregeln (SEG-ELW, LNA, RTH ...) nur, wenn es solche Fahrzeuge gibt. Was der Einsatz verlangt, bleibt immer stehen.
+                Object.keys(need).forEach(k => { if (!m.r[k] && !owns(k)) delete need[k]; });
                 return { need, unknown, water: m.r.water_needed || 0, foam: m.r.foam_needed || 0,
                     speed: m.r.min_pump_speed || 0, extra: extraPumps(m) };
             }
@@ -669,6 +681,40 @@
                     return old?.list || null;
                 }
             }
+            // Eigene Fahrzeugtypen: Bestand der letzten 24 Stunden, dazu alles, was in Einsatzfenstern zu sehen war
+            function readOwned() {
+                const mine = ctx.get('typen', null);
+                let box = {};
+                try { box = JSON.parse(localStorage.getItem('lsstb.fahrzeug-abgleich.ownTypes') || '{}') || {}; } catch (e) { /* egal */ }
+                const full = mine?.full || Object.keys(box.map || {}).length > 0;       // ohne kompletten Bestand lieber "unbekannt"
+                owned = full ? new Set([...(mine?.list || []), ...Object.values(box.map || {}).map(String)]) : null;
+            }
+            function rememberTypes(list) {
+                const mine = ctx.get('typen', null) || { t: 0, full: false, list: [] };
+                const fresh = list.filter(x => !mine.list.includes(x));
+                if (fresh.length) { ctx.set('typen', { ...mine, list: [...mine.list, ...fresh] }); readOwned(); }
+            }
+            // Bestand einmal am Tag im Spiel-Tab laden, seitenweise. Gemerkt werden nur die Typ-Nummern.
+            async function loadOwned() {
+                const mine = ctx.get('typen', null);
+                if (mine?.full && Date.now() - mine.t < DAY) return;
+                const types = new Set((mine?.list || []).filter(x => x.startsWith('g:')));
+                let url = '/api/v2/vehicles?limit=10000';
+                try {
+                    for (let page = 0; url && page < 20; page++) {
+                        const res = await fetch(url);
+                        if (!res.ok) throw new Error('HTTP ' + res.status);
+                        const d = await res.json();
+                        Object.values(d.result || {}).forEach(v => types.add(String(v.vehicle_type ?? v.vehicle_type_id)));
+                        const next = d.paging?.next_page;
+                        const u = next ? new URL(next, location.origin) : null;
+                        url = u ? u.pathname + u.search : null;
+                        if (url) await new Promise(done => setTimeout(done, 500));
+                    }
+                    if (types.size) ctx.set('typen', { t: Date.now(), full: true, list: [...types] });
+                } catch (e) { ctx.log('Fahrzeugbestand nicht geladen:', e); }
+            }
+
             // <variante>
             // Eintrag zum Einsatz suchen. Gibt es genau diese Variante nicht, wird die ähnlichste genommen, im Zweifel die größere.
             function findMission(list, base, overlay, extra) {
@@ -682,7 +728,8 @@
                 if (same) return { m: list[same.k], near: false };
                 const score = v => {
                     const common = [...v.x].filter(c => (extra || '').includes(c)).length;
-                    return (v.o === overlay ? 1000 : 0) + common * 10 - ((extra || '').length - common) * 5 - (v.x.length - common);
+                    return (v.o === overlay ? 1000 : 0) + common * 10 - ((extra || '').length - common) * 5 - (v.x.length - common)
+                        - Object.keys(list[v.k].r).filter(k => !owns(k)).length * 50;       // keine Variante mit Fahrzeugen, die es nicht gibt
                 };
                 all.sort((p, q) => score(q) - score(p));
                 return all.length ? { m: list[all[0].k], near: true } : null;
@@ -738,6 +785,7 @@
                     return ids;
                 }
                 refresh();
+                setTimeout(loadOwned, 4000);                             // in Ruhe, wenn das Spiel fertig geladen ist
                 ctx.interval(() => { if (!document.hidden) refresh(); }, 10000);
                 ctx.on(window, 'resize', place);
 
@@ -1079,10 +1127,10 @@
                 }
 
                 // Fehlen laut Spiel Fahrzeuge für die AAO? Vorher lässt das Script das Spiel neu nachrechnen.
-                function isShort() {
+                function isShort(round = 0) {
                     if (byNeed()) {
                         const { missing, wantMore } = makePlan();
-                        return wantMore || missing.some(x => x.load);    // dafür lohnt sich Nachladen
+                        return missing.some(x => x.load && !x.optional) || (round < SOFT_LOADS && (wantMore || missing.some(x => x.load)));
                     }
                     found.list.forEach(a => {
                         try { window.aao_available?.(Number(a.id), false); } catch (e) { /* dann gilt die bisherige Anzeige */ }
@@ -1171,7 +1219,7 @@
 
                 async function choose(round = 0) {
                     // Verfügbarkeit VOR dem Anklicken prüfen: danach sind die Fahrzeuge schon verplant
-                    incomplete = isShort();
+                    incomplete = isShort(round);
                     note = '';
                     const wanted = () => incomplete || LOAD_MODE === 'alles' || (LOAD_MODE === 'einmal' && round === 0 && !byNeed());
                     while (wanted() && round < MAX_LOADS && loadBtn()) {
@@ -1182,7 +1230,7 @@
                         if (busy) return;                                // inzwischen übersprungen
                         let more = await loadMore(++round);
                         if (!more && loadBtn()) more = await loadMore(++round);          // einmal wiederholen, falls der Server hakte
-                        incomplete = isShort();
+                        incomplete = isShort(round);
                         if (!more) break;
                     }
                     loading = false;
@@ -1321,7 +1369,7 @@
                     const all = uniqueBoxes($$('.vehicle_checkbox')).map(readBox);
                     const game = $('#missing_text');
                     const lines = [
-                        `Schnellanfahrt-Prüfbericht 1.14.0`,
+                        `Schnellanfahrt-Prüfbericht 1.15.0`,
                         `Einsatz: ${title} | Art ${helpId ? helpId[1] : '?'} | Variante "${overlay}" "${extraOverlays}"${near ? ' (ähnliche genommen)' : ''}`,
                         `Methode: ${method} (${listState}) | Ausbreitung: ${spreadMode} ${needs?.spread ? needs.spread.used.join(', ') : ''}`,
                         `Angaben im Spiel: ${JSON.stringify(rawNeeds)}`,
@@ -1331,6 +1379,7 @@
                         `Unterwegs/vor Ort: ${perType($$('#mission_vehicle_driving tbody tr, #mission_vehicle_at_mission tbody tr').flatMap(readRow))}`,
                         `In der Liste: ${perType(all)} | ${boxes()} Zeilen, ${all.length} verschiedene | Banner: ${loadBtn() ? 'ja' : 'nein'}`,
                         `Patienten: ${patientsNow()}`,
+                        `Eigene Fahrzeugtypen: ${owned ? [...owned].sort((x, y) => x - y).join(' ') : 'noch unbekannt'}`,
                         `Fehlt laut Spiel: ${game ? game.innerText.replace(/\s+/g, ' ').trim() : 'keine Angabe'}`,
                         `Ablauf: ${protocol.join(' | ') || 'noch nichts gewählt'}`,
                     ].join('\n');
@@ -1349,6 +1398,8 @@
                     draw();
                 }
                 function getNeeds(force) {
+                    readOwned();
+                    rememberTypes([...new Set($$('.vehicle_checkbox').flatMap(b => [b.getAttribute('vehicle_type_id'), ...readBox(b).gear.map(g => 'g:' + g)]).filter(Boolean))]);
                     return loadMissions(force).then(list => {
                         const hit = list && helpId ? findMission(list, helpId[1], overlay, extraOverlays) : null;
                         missionList = list;
