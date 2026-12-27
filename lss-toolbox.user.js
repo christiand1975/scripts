@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.25.0
+// @version      2.3.26.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter)
@@ -187,7 +187,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.3.25.0';      // muss zur @version im Header passen
+    const VERSION = '2.3.26.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -2694,7 +2694,7 @@
     // Lizenz: unbekannt, vor Veröffentlichung klären.
     // ======================================================================
     // KURZ ERKLÄRT
-    //   Was es tut:   Gibt gefilterte Einsätze (Credits, Uhrzeit) und alle geplanten Einsätze im Verband frei, auf Wunsch mit einer Rückmeldung.
+    //   Was es tut:   Gibt gefilterte Einsätze (Credits, Uhrzeit) und alle geplanten Einsätze im Verband frei. Auf Wunsch mit Rückmeldung, bei geplanten immer ohne.
     //   Wann es lädt: Nur nach Klick auf "Freigeben". Dann nacheinander alle gefilterten und geplanten Einsätze.
     //   Braucht:      jQuery des Spiels. Filter und Texte stellst du im Fenster ein.
     //   Anpassbar:    SHARE_DELAY_MS, filterByMission (Suche nach "★ ANPASSBAR")
@@ -2787,7 +2787,7 @@
                         </td>
                         <td></td>
                     </tr>
-                    <tr title="Geplante Einsätze (Sicherheitswachen) werden immer mit freigegeben, unabhängig von Credits und Uhrzeit">
+                    <tr title="Geplante Einsätze (Sicherheitswachen) werden immer mit freigegeben, unabhängig von Credits und Uhrzeit. Eine Nachricht bekommen sie nicht.">
                         <td>
                             <strong>
                                 Geplante:
@@ -2795,7 +2795,7 @@
                         </td>
                         <td></td>
                         <td>
-                            <small>werden immer mit freigegeben</small>
+                            <small>werden immer mit freigegeben, ohne Nachricht</small>
                         </td>
                         <td></td>
                     </tr>
@@ -3202,10 +3202,15 @@
         form.set('mission_reply[content]', msgText);
         form.set('button', '');
 
-        const setPrg = (sel, n) => $(sel)
-            .attr('aria-valuenow', n)
-            .css({ width: Math.round(n / total * 100) + '%' })
-            .text(n + ' / ' + total.toLocaleString());
+        // Geplante Einsätze sind zeitlich begrenzt und bekommen keine Rückmeldung. Vorab merken, weil das Spiel die Liste neu aufbauen kann.
+        const planned = new Set(missions.filter(m => $(m).closest(PLANNED_LIST).length));
+        const msgTotal = total - planned.size;
+
+        const setPrg = (sel, n, max = total) => $(sel)
+            .attr({ 'aria-valuenow': n, 'aria-valuemax': max })
+            .css({ width: (max ? Math.round(n / max * 100) : 0) + '%' })
+            .text(n + ' / ' + max.toLocaleString());
+        setPrg('#shMiPrgsMessage', 0, msgTotal);
 
         let nInit = 0, nShare = 0, nMsg = 0;
 
@@ -3222,16 +3227,18 @@
                 await $.get('/missions/' + missionId + '/alliance');
                 setPrg('#shMiPrgsShare', ++nShare);
 
-                if (msgText !== '') {
-                    form.set('mission_reply[mission_id]', missionId);
-                    const res = await fetch('/mission_replies', {
-                        method: 'POST',
-                        credentials: 'same-origin',
-                        body: new URLSearchParams(form),
-                    });
-                    if (!res.ok) throw new Error('Rückmeldung HTTP ' + res.status);
+                if (!planned.has(m)) {
+                    if (msgText !== '') {
+                        form.set('mission_reply[mission_id]', missionId);
+                        const res = await fetch('/mission_replies', {
+                            method: 'POST',
+                            credentials: 'same-origin',
+                            body: new URLSearchParams(form),
+                        });
+                        if (!res.ok) throw new Error('Rückmeldung HTTP ' + res.status);
+                    }
+                    setPrg('#shMiPrgsMessage', ++nMsg, msgTotal);
                 }
-                setPrg('#shMiPrgsMessage', ++nMsg);
             } catch (e) {
                 ctx.warn('Freigabe fehlgeschlagen für', m.id, e);
             }
