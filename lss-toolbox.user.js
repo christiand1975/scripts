@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.24.0
+// @version      2.3.25.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter)
@@ -187,7 +187,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.3.24.0';      // muss zur @version im Header passen
+    const VERSION = '2.3.25.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -2694,8 +2694,8 @@
     // Lizenz: unbekannt, vor Veröffentlichung klären.
     // ======================================================================
     // KURZ ERKLÄRT
-    //   Was es tut:   Gibt gefilterte Einsätze (Credits, Uhrzeit) im Verband frei, auf Wunsch mit einer Rückmeldung.
-    //   Wann es lädt: Nur nach Klick auf "Freigeben". Dann nacheinander alle gefilterten Einsätze.
+    //   Was es tut:   Gibt gefilterte Einsätze (Credits, Uhrzeit) und alle geplanten Einsätze im Verband frei, auf Wunsch mit einer Rückmeldung.
+    //   Wann es lädt: Nur nach Klick auf "Freigeben". Dann nacheinander alle gefilterten und geplanten Einsätze.
     //   Braucht:      jQuery des Spiels. Filter und Texte stellst du im Fenster ein.
     //   Anpassbar:    SHARE_DELAY_MS, filterByMission (Suche nach "★ ANPASSBAR")
     register({
@@ -2787,17 +2787,15 @@
                         </td>
                         <td></td>
                     </tr>
-                    <tr title="Geplante Einsätze (Sicherheitswachen) zusätzlich freigeben, wenn sie mindestens die Grenze &quot;Credits ab&quot; erreichen">
+                    <tr title="Geplante Einsätze (Sicherheitswachen) werden immer mit freigegeben, unabhängig von Credits und Uhrzeit">
                         <td>
                             <strong>
                                 Geplante:
                             </strong>
                         </td>
-                        <td style="text-align: center;">
-                            <input type="checkbox" id="shMiPlannedEnabled" title="Geplante Einsätze einbeziehen">
-                        </td>
+                        <td></td>
                         <td>
-                            <small>Geplante Eins&auml;tze ab &bdquo;Credits ab&ldquo; mitfreigeben</small>
+                            <small>werden immer mit freigegeben</small>
                         </td>
                         <td></td>
                     </tr>
@@ -2962,7 +2960,6 @@
         $("#shMiLow").val(data.low);
         $("#shMiHighEnabled").prop('checked', !!data.highEnabled);
         $("#shMiHigh").val(data.high);
-        $("#shMiPlannedEnabled").prop('checked', !!data.plannedEnabled);   // Standard: aus
         $("#shMiTimeEnabled").prop('checked', !!data.timeEnabled);   // alte Einstellungen: Zeitfilter aus
         $("#shMiTime").val(data.time || "04:00");
         $("#shMiTimeDirection").val(data.timeDirection || "before");
@@ -2977,7 +2974,7 @@
     });
 
     // credits input event handler
-    $("body").on("change" + NS, "#shMiLow, #shMiHigh, #shMiLowEnabled, #shMiHighEnabled, #shMiPlannedEnabled", function () {
+    $("body").on("change" + NS, "#shMiLow, #shMiHigh, #shMiLowEnabled, #shMiHighEnabled", function () {
         saveSettings();
     });
 
@@ -3109,7 +3106,6 @@
             low: $("#shMiLow").val(),
             highEnabled: $("#shMiHighEnabled").prop('checked'),
             high: $("#shMiHigh").val(),
-            plannedEnabled: $("#shMiPlannedEnabled").prop('checked'),
             messages: dataArray,
             timeEnabled: $("#shMiTimeEnabled").prop('checked'),
             time: $("#shMiTime").val(),
@@ -3132,21 +3128,8 @@
 
     const shareableIn = list => Array.from($(list + ' div.panel-default:not(.panel-success,.mission_panel_green)').parent());
 
-    // Geplante Einsätze: nur die Grenze "Credits ab" zählt (Bereich "bis", Uhrzeit- und Namensfilter gelten hier nicht)
-    function plannedMissions() {
-        if (!$('#shMiPlannedEnabled').prop('checked')) return [];
-        if (!$('#shMiHighEnabled').prop('checked') || $('#shMiHigh').val() === '') return [];
-        const limit = Number($('#shMiHigh').val());
-        let noCredits = 0;
-        const out = shareableIn(PLANNED_LIST).filter(el => {
-            const parsed = parseSortable(el);
-            const credits = parsed && parsed.average_credits != null ? Number(parsed.average_credits) : NaN;
-            if (!Number.isFinite(credits)) { noCredits++; return false; }   // ohne Credit-Angabe nicht teilen
-            return credits >= limit;
-        });
-        if (noCredits) ctx.log(noCredits + ' geplante Einsätze ohne Credit-Angabe übersprungen');
-        return out;
-    }
+    // Geplante Einsätze werden immer mit freigegeben, Credit-, Uhrzeit- und Namensfilter gelten hier nicht
+    const plannedMissions = () => shareableIn(PLANNED_LIST);
 
     // Mission selection
     async function updateShareableMissions() {
