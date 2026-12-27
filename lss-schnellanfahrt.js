@@ -1,14 +1,14 @@
 // ==UserScript==
 // @name         LSS Schnellanfahrt
 // @namespace    lss-schnellanfahrt
-// @version      1.25.0
+// @version      1.26.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Stellt im Einsatzfenster die benötigten Fahrzeuge zusammen (nach Einsatzanforderung oder AAO) und führt dich mit einer Taste durch deine eigenen freigegebenen Einsätze, bei denen du noch nicht dabei bist. Jede Auswahl und jede Alarmierung löst du selbst aus.
 // @match        https://www.leitstellenspiel.de/*
 // @run-at       document-idle
-// @updateURL    https://raw.githubusercontent.com/christiand1975/scripts/main/lss-schnellanfahrt.user.js
-// @downloadURL  https://raw.githubusercontent.com/christiand1975/scripts/main/lss-schnellanfahrt.user.js
+// @updateURL    https://raw.githubusercontent.com/christiand1975/scripts/main/lss-schnellanfahrt.js
+// @downloadURL  https://raw.githubusercontent.com/christiand1975/scripts/main/lss-schnellanfahrt.js
 // @grant        none
 // ==/UserScript==
 
@@ -122,6 +122,8 @@
             //   Wahrscheinlichkeit (in Prozent) einer gebraucht wird. 1 = sobald überhaupt möglich, 101 = nie auf Verdacht.
             //   Fordert ein Patient im Einsatz ausdrücklich einen RTH, kommt er immer. Der RTH ersetzt ein NEF, der RTW fährt trotzdem mit.
             const RTH_FROM_PERCENT = 50;
+            //   Ist kein NEF frei, dürfen höchstens so viele RTH zusätzlich zu den oben berechneten als Ersatz fliegen. 0 = keiner.
+            const RTH_AS_NEF_MAX = 1;
             // ★ ANPASSBAR: Gefangene. Ab so vielen möglichen Gefangenen fahren zusätzlich zum Bedarf ein FuStW (DGL) und einige Streifen mit.
             //   dgl = so viele DGL mindestens, streifen = so viele FuStW mehr als gefordert. Beides 0 = keine Zusatzstreifen.
             const PRISONERS = { from: 1, dgl: 1, streifen: 2 };
@@ -564,7 +566,11 @@
                 };
                 const worth = (v, k) => fits(v, k) ? (k === 'police_horse' ? HORSES[v.type] || 1 : 1) : 0;
                 const chosen = [], pool = new Set(free);
-                const have = k => [...there, ...chosen].reduce((sum, v) => sum + worth(v, k), 0);
+                // RTH statt NEF: Es zählen die eingeplanten RTH und höchstens RTH_AS_NEF_MAX weitere
+                const isRth = v => fits(v, 'rd_rth') > 0;
+                const rthCount = () => [...there, ...chosen].filter(isRth).length;
+                const rthLimit = (need.rd_rth || 0) + RTH_AS_NEF_MAX;
+                const have = k => [...there, ...chosen].reduce((sum, v) => sum + (k === 'rd_nef' && isRth(v) ? 0 : worth(v, k)), k === 'rd_nef' ? Math.min(rthCount(), rthLimit) : 0);
                 const take = v => { chosen.push(v); pool.delete(v); };
 
                 // Seltenes zuerst: Ein ELW 2 zählt danach schon als ELW 1 mit
@@ -574,6 +580,7 @@
                 const keys = Object.keys(need).sort((a, b) => late(a) - late(b) || width(a) - width(b));
                 const missing = [];
                 let wantMore = false;                                    // lohnt sich Nachladen, obwohl nichts fehlt?
+                const replaced = [];                                     // Anforderungen, für die nur ein Ersatz gefunden wurde
                 keys.forEach(k => {
                     for (const level of [1, 2]) {
                         for (const v of pool) {
@@ -581,7 +588,13 @@
                             if (fits(v, k) !== level) continue;
                             // NAW und ITW nur als Notarzt-Einheit losschicken, nicht als Ersatz-RTW über das Limit hinaus
                             if (k === 'ambulances' && need.rd_arzt && (v.type === 74 || v.type === 97)) continue;
+                            const forNef = k === 'rd_nef' && isRth(v);
+                            if (forNef && rthCount() >= rthLimit) continue;
                             take(v);
+                            if (forNef && (!owned || owned.has('29'))) {              // lieber erst weiter nach einem NEF suchen
+                                replaced.push(k);
+                                if (worthLoading(k)) wantMore = true;
+                            }
                             if (level === 2 && k === 'firetrucks') wantMore = true;   // lieber echte LF suchen
                         }
                     }
@@ -737,7 +750,7 @@
                     const one = free.find(v => keys.some(k => fits(v, k) === 1));
                     if (one) take(one);
                 }
-                return { chosen, missing, unknown, wantMore };
+                return { chosen, missing, unknown, wantMore, replaced };
             }
 
             // Eintrag aus der Einsatzliste auf das Nötige kürzen
@@ -1376,7 +1389,8 @@
                     }
                     // Ganze Liste durchsucht: merken, was nirgends frei war
                     if (byNeed() && round > 0 && !loadBtn()) {
-                        makePlan().missing.forEach(x => { if (x.key) emptyKeys[x.key] = Date.now(); });
+                        const { missing, replaced } = makePlan();
+                        [...missing.map(x => x.key), ...replaced].forEach(k => { if (k) emptyKeys[k] = Date.now(); });
                         ctx.set('leer', emptyKeys);
                     }
                     loading = false;
@@ -1515,7 +1529,7 @@
                     const all = uniqueBoxes($$('.vehicle_checkbox')).map(readBox);
                     const game = $('#missing_text');
                     const lines = [
-                        `Schnellanfahrt-Prüfbericht 1.25.0`,
+                        `Schnellanfahrt-Prüfbericht 1.26.0`,
                         `Einsatz: ${title} | Art ${helpId ? helpId[1] : '?'} | Variante "${overlay}" "${extraOverlays}"${near ? ' (ähnliche genommen)' : ''}`,
                         `Methode: ${method} (${listState}) | Ausbreitung: ${spreadMode} ${needs?.spread ? needs.spread.used.join(', ') : ''}`,
                         `Angaben im Spiel: ${JSON.stringify(rawNeeds)}`,
