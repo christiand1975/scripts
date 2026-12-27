@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.21.0
+// @version      2.3.23.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter)
@@ -187,7 +187,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.3.21.0';      // muss zur @version im Header passen
+    const VERSION = '2.3.23.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -892,6 +892,7 @@
         [['Anhänger Drucklufterzeugung'], [44]],
         [['Außenlastbehälter', 'Außenlastbehälter (allgemein)'], [96]],
         [['GW-Waldbrand'], [190, 191, 192]],
+        [['Großtankfahrzeug', 'Großtankfahrzeuge', 'Beliebiges Großtankfahrzeug'], [117, 118, 120, 121, 189]],
         [['TLF-W'], [187, 188, 189]],
         [['GW-Tierrettung'], [185, 186]],
         // Rettungsdienst
@@ -1301,12 +1302,137 @@
         }));
         return { rows, chances };
     }
+    // <einsatzliste>
+    // ---------- Gemeinsame Einsatzliste ----------
+    // Der Bedarf kommt aus der Liste aller Einsätze (/einsaetze.json). Sie wird höchstens einmal in 24 Stunden geladen und im Browser
+    // gespeichert (Cache). Die Schnellanfahrt benutzt dieselbe Liste: Wer sie zuerst braucht, lädt sie, der andere liest nur mit.
+    // Wird compactMission() oder LIST_URL geändert, muss die Schnellanfahrt genauso geändert werden.
+    // Die einzelne Hilfeseite wird nur noch geöffnet, wenn der Einsatz in der Liste fehlt oder etwas Unbekanntes verlangt.
+    const LIST_CACHE = 'lsstb-schnellanfahrt', LIST_URL = '/lsstb-einsatzliste-v7';
+    const LIST_AGE = 24 * 36e5;                  // so lange gilt die Liste, in Millisekunden
+    const LIST_ERROR = 'lsstb.einsatzliste.fehler';
+    // Anforderung in der Liste -> Name wie im Spiel (muss in REQ_TYPES weiter oben stehen)
+    const REQ_NAMES = {
+        firetrucks: 'Löschfahrzeuge', battalion_chief_vehicles: 'ELW 1', mobile_command_vehicles: 'ELW 2', platform_trucks: 'Drehleitern',
+        heavy_rescue_vehicles: 'Rüstwagen', mobile_air_vehicles: 'GW-Atemschutz', gwoil: 'GW-Öl', gwmess: 'GW-Messtechnik',
+        hazmat_vehicles: 'GW-Gefahrgut', hazmat_dekon: 'Dekon-P', height_rescue_units: 'GW-Höhenrettung', water_tankers: 'Schlauchwagen',
+        fwk: 'FwK', ventilation: 'Lüfter', drone: 'Drohneneinheiten', ulf: 'ULF mit Löscharm', turboloescher: 'Turbolöscher',
+        teleskopmast: 'Teleskopmasten', gw_werkfeuerwehr: 'GW-Werkfeuerwehr', rettungstreppe: 'Rettungstreppen', arff: 'Flugfeldlöschfahrzeuge',
+        helicopter_bucket: 'Außenlastbehälter', brush_truck: 'TLF-W', wildfire_equipment: 'GW-Waldbrand', railway_fire: 'Bahnrettungsfahrzeuge',
+        animal_rescue: 'GW-Tierrettung', water_carrier: 'Großtankfahrzeuge', oneof_fire_engine_or_rescue: 'Löschfahrzeuge oder Rüstwagen',
+        oneof_fire_engine_or_rescue_or_oil_equipment: 'Löschfahrzeug, Rüstwagen oder Gerätewagen Öl',
+        pump: 'Schmutzwasserpumpen', water_damage_pump: 'Feuerlöschpumpen',
+        thw_gkw: 'GKW', thw_mtwtz: 'MTW-TZ', thw_mzkw: 'MzGW (FGr N)', thw_brmg_r: 'BRmG R', thw_lkw: 'LKW K 9', thw_dle: 'Anhänger Drucklufterzeugung',
+        thw_command: 'FüKW (THW)', thw_command_2: 'FüKomKW', thw_command_3: 'FmKW', thw_command_4: 'MTW-FGr K', thw_command_trailer: 'Anh FüLa',
+        heavy_rescue: 'MzGW SB', energy_supply: 'NEA50', energy_supply_2: 'NEA200',
+        disaster_response_technology_equipment: 'GW-TeSi', disaster_response_technology_crew: 'MTW-TeSi', disaster_response_technology_trailer: 'Anh TeSi',
+        thw_bridge_construction_equipment: 'MzGW (FGr BrB)', thw_bridge_construction_crane: 'Mobilkran', thw_bridge_construction_trailer: 'Anh Plattform (FGr BrB)',
+        police_cars: 'Funkstreifenwagen', oneof_police_patrol_or_motorcycle: 'Funkstreifenwagen oder Polizeimotorrad',
+        oneof_police_patrol_or_civil_patrol: 'Funkstreifenwagen oder Zivilstreifenwagen',
+        oneof_police_patrol_or_civil_patrol_or_motorcycle: 'Funkstreifenwagen oder Zivilstreifenwagen oder Polizeimotorrad',
+        civil_patrolcar: 'Zivilstreifenwagen', police_motorcycle: 'Polizeimotorräder', police_service_group_leader: 'FuStW (DGL)', highway_police: 'FuStW (AP)',
+        grukw: 'GruKw', lebefkw: 'leBefKw', fukw: 'FüKW (Polizei)', gefkw: 'GefKw', wasserwerfer: 'Wasserwerfer', police_speaker: 'LauKw', k9: 'DHuFüKW',
+        police_helicopters: 'Polizeihubschrauber', police_horse: 'Polizeipferde', mek: 'MEK-Fahrzeuge', sek: 'SEK-Fahrzeuge',
+        ambulances: 'RTW', gw_san: 'GW-San', seg_elw: 'ELW 1 (SEG)', rescue_dog_units: 'Rettungshundestaffeln', boats: 'Boote', diver_units: 'GW-Taucher',
+        lift: 'Hubschrauber mit Winde', coastal_boat_large: 'Seenotrettungskreuzer',
+        oneof_coastal_rescue_boat_or_boat_large: 'Seenotrettungsboot oder Seenotrettungskreuzer', coastal_helicopter: 'Hubschrauber (Seenotrettung)',
+        mountain: 'Bergrettungsfahrzeuge', mountain_equipment: 'GW-Bergrettung', mountain_command: 'ELW Bergrettung', mountain_atv: 'ATV',
+        mountain_snow: 'Schneefahrzeuge', mountain_height_rescue: 'Höhenrettung (Bergrettung)',
+    };
+    // Angaben, die keine Fahrzeuge sind oder nur unter Bedingungen gelten
+    const REQ_SKIP = /^(water_needed|foam_needed|min_pump_speed|duration|possible_patient.*|care_.*|.*_only_if_needed|max_civil_patrol_replac.*|personnel.*)$/;
+
+    // Eintrag aus der Einsatzliste kürzen, gleiches Format wie in der Schnellanfahrt
+    function compactMission(m) {
+        const r = {};
+        Object.entries(m.requirements || {}).forEach(([k, v]) => { if (typeof v === 'number' && v > 0) r[k] = v; });
+        const a = m.additional || {};
+        return {
+            r, name: m.name || '', e: (a.expansion_missions_ids || []).map(Number),
+            staff: Object.fromEntries(['fire', 'police', 'thw'].map(w => [w, Number(a[`average_min_${w}_personnel`]) || 0]).filter(x => x[1])),
+            edu: a.personnel_educations || {}, pump: Number(a.pump_water_amount) || 0,
+            care: Number(a.care_affected_people_max || a.care_affected_people_min) || 0, careStaff: !!a.care_includes_staff_members, p: Number(a.possible_patient) || 0, nef: Number(m.chances?.nef) || 0,
+            ch: m.chances && !Array.isArray(m.chances) ? m.chances : {},
+            f: [a.allow_rw_instead_of_lf && 'rw', a.allow_arff_instead_of_lf && 'arff', a.allow_ktw_instead_of_rtw && 'ktw'].filter(Boolean),
+        };
+    }
+    // Eintrag -> Zeilen für den Abgleich. null = enthält etwas Unbekanntes, dann lieber die Hilfeseite nehmen.
+    function rowsFromMission(m) {
+        const keys = Object.keys(m.r).filter(k => !REQ_SKIP.test(k));
+        if (keys.some(k => !REQ_NAMES[k])) return null;
+        const special = { firetrucks: m.f.includes('rw') && 'Löschfahrzeuge oder Rüstwagen', ambulances: m.f.includes('ktw') && 'RTW oder KTW oder KTW-B' };
+        const rows = keys.map(k => ({ name: special[k] || REQ_NAMES[k], missing: m.r[k], note: '' }));
+        if (m.care || m.careStaff) rows.push({ name: 'Betreuungs- und Verpflegungsausstattung', missing: 1, note: `1 pro 250 ${m.careStaff ? 'Betroffene und Einsatzkräfte' : 'Betroffene'}` });
+        const other = { nef: 'NEF', helicopter: 'RTH', patient_other_treatment: 'Tragehilfe' };
+        const chances = Object.entries(m.ch || {}).map(([k, v]) => ({ name: REQ_NAMES[k] || other[k], pct: Number(v) || 0 })).filter(c => c.name && c.pct > 0);
+        return { rows, chances };
+    }
+    // Welche Variante des Einsatzes ist das? Nur ein genauer Treffer zählt.
+    function pickMission(list, base, overlay, extra) {
+        const head = base + (overlay ? '-' + overlay : ''), sorted = x => [...x].sort().join('');
+        const exact = list[head + (extra ? '/' + extra : '')];
+        if (exact || !extra) return exact || null;
+        const key = Object.keys(list).find(k => k.startsWith(head + '/') && sorted(k.slice(head.length + 1)) === sorted(extra));
+        return key ? list[key] : null;
+    }
+    // </einsatzliste>
+    async function readMissionList() {
+        try { const r = await (await caches.open(LIST_CACHE)).match(LIST_URL); return r ? await r.json() : null; } catch (e) { return null; }
+    }
+    async function loadMissionListNow() {
+        const old = await readMissionList();
+        if (old && Date.now() - old.t < LIST_AGE) return old.list;
+        if (Date.now() - Number(localStorage.getItem(LIST_ERROR) || 0) < 10 * 60000) return old ? old.list : null;     // nach einem Fehler 10 min Pause
+        let left = false;
+        window.addEventListener('pagehide', () => { left = true; }, { once: true });
+        try {
+            const list = {};
+            Object.values(await ctx.http.json('/einsaetze.json')).forEach(m => { list[m.id] = compactMission(m); });
+            const c = await caches.open(LIST_CACHE);
+            await c.put(LIST_URL, new Response(JSON.stringify({ t: Date.now(), list })));
+            await c.delete('/lsstb-einsatzliste-v6');
+            return list;
+        } catch (e) {
+            if (!left) { try { localStorage.setItem(LIST_ERROR, String(Date.now())); } catch (x) { /* egal */ } }
+            ctx.warn('Einsatzliste nicht ladbar:', e);
+            return old ? old.list : null;
+        }
+    }
+    // Immer nur einer lädt, auch wenn Schnellanfahrt und mehrere Tabs gleichzeitig fragen
+    const loadMissionList = () => navigator.locks ? navigator.locks.request('lsstb-einsatzliste', loadMissionListNow) : loadMissionListNow();
+
+    // Kennung des Einsatzes, erst aus der Seite, sonst aus dem Link zur Einsatzhilfe
+    function helpVariant(href) {
+        const info = document.getElementById('mission_general_info');
+        const attr = n => { const v = info && info.getAttribute(n); return v && v !== 'null' && v !== 'undefined' ? v : ''; };
+        const q = new URLSearchParams(href.split('?')[1] || '');
+        return { base: href.match(/\/einsaetze\/(\d+)/)[1], overlay: attr('data-overlay-index') || q.get('overlay_index') || '',
+            extra: attr('data-additive-overlays') || q.get('additive_overlays') || '' };
+    }
+    const PAGES_KEY = 'lsstb.einsatzhilfe.seiten';
+    const readPages = () => { try { return JSON.parse(localStorage.getItem(PAGES_KEY) || '{}') || {}; } catch (e) { return {}; } };
+    async function loadHelp(href) {
+        const { base, overlay, extra } = helpVariant(href);
+        const list = await loadMissionList();
+        const m = list && pickMission(list, base, overlay, extra);
+        const hit = m && rowsFromMission(m);
+        if (hit) return hit;
+        // Ersatz: die einzelne Hilfeseite, je Einsatzart und Variante höchstens einmal in 24 Stunden
+        const key = [base, overlay, extra].join('|');
+        const saved = readPages()[key];
+        if (saved && Date.now() - saved.t < LIST_AGE) return saved.data;
+        const data = parseHelp(await ctx.http.text(href));
+        const pages = Object.fromEntries(Object.entries(readPages()).filter(([, v]) => Date.now() - v.t < LIST_AGE));     // Altes gleich aufräumen
+        pages[key] = { t: Date.now(), data };
+        try { localStorage.setItem(PAGES_KEY, JSON.stringify(pages)); } catch (e) { /* voll: gilt dann nur für diese Seite */ }
+        return data;
+    }
     function helpRequired() {
         const href = helpHref();
         if (!href) return undefined;
         if (helpCache.has(href)) return helpCache.get(href);
         helpCache.set(href, undefined);   // läuft
-        ctx.api.cached('missionHelp.v2:' + href, 6 * 36e5, () => ctx.http.text(href).then(parseHelp))
+        loadHelp(href)
             .then(r => { helpCache.set(href, r); schedule(); })
             .catch(e => { helpCache.set(href, null); ctx.warn('Einsatzhilfe nicht ladbar:', e); schedule(); });
         return undefined;
@@ -10839,12 +10965,24 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 return { pick, lacking, short };
             }
 
+            // Aktuellen Status frisch vom Spiel holen. no-store: sonst kann der Browser die Antwort von eben noch einmal liefern
+            async function readFms(id) {
+                const res = await request(`/api/v2/vehicles/${id}`, { cache: 'no-store' });
+                if (!res.ok) throw new Error(`Status nicht lesbar (${res.status}).`);
+                return Number((await res.json()).result?.fms_real);
+            }
+            // Status setzen und nachprüfen. Das Spiel zeigt den neuen Status manchmal erst nach ein paar Sekunden an,
+            // deshalb wird bis zu viermal nachgesehen. Gesetzt wird nur einmal.
             async function setStatus(id, to) {
-                const res = await request(`/vehicles/${id}/set_fms/${to}`);
+                const res = await request(`/vehicles/${id}/set_fms/${to}`, { cache: 'no-store' });
                 if (!res.ok) throw new Error(`Status ${to} nicht gesetzt (${res.status}).`);
-                const now = Number((await getJson(`/api/v2/vehicles/${id}`)).result?.fms_real);
-                if (now !== to) throw new Error(`Status ${to} wurde vom Spiel nicht übernommen.`);
-                Fleet.setLocal(Number(id), to);
+                let now;
+                for (const wait of [700, 1500, 2500, 4000]) {
+                    await sleep(wait);
+                    now = await readFms(id);
+                    if (now === to) { Fleet.setLocal(Number(id), to); return; }
+                }
+                throw new Error(`Status ${to} wurde gesetzt, das Spiel meldet aber weiter Status ${now}. Bitte am Fahrzeug nachsehen.`);
             }
 
             async function assignStaff(event, id) {
@@ -10899,7 +11037,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                         }).join('; ');
                         const text = `${done ? count + ' ' : ''}Nicht genügend ausgebildetes Personal. ${why}${short && courses.length > 1 ? `; insgesamt ${crew - short} von ${crew} Ausgebildeten` : ''}.`;
                         await sleep(CFG.assignPauseMs);
-                        const fms = Number((await getJson(`/api/v2/vehicles/${id}`)).result?.fms_real);
+                        const fms = await readFms(id);
                         if (fms === 6) say('err', `${text} Steht bereits auf Status 6.`);
                         else if (fms !== 2) say('err', `${text} Status 6 nicht gesetzt, weil das Fahrzeug gerade nicht auf Status 2 steht.`);
                         else {
