@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Schnellanfahrt
 // @namespace    lss-schnellanfahrt
-// @version      1.21.0
+// @version      1.22.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Stellt im Einsatzfenster die benötigten Fahrzeuge zusammen (nach Einsatzanforderung oder AAO) und führt dich mit einer Taste durch deine eigenen freigegebenen Einsätze, bei denen du noch nicht dabei bist. Jede Auswahl und jede Alarmierung löst du selbst aus.
@@ -722,6 +722,7 @@
                     staff: Object.fromEntries(['fire', 'police', 'thw'].map(w => [w, Number(a[`average_min_${w}_personnel`]) || 0]).filter(x => x[1])),
                     edu: a.personnel_educations || {}, pump: Number(a.pump_water_amount) || 0,
                     care: Number(a.care_affected_people_max || a.care_affected_people_min) || 0, careStaff: !!a.care_includes_staff_members, p: Number(a.possible_patient) || 0, nef: Number(m.chances?.nef) || 0,
+                    ch: m.chances && !Array.isArray(m.chances) ? m.chances : {},      // nur für den Fahrzeug-Abgleich der Toolbox
                     f: [a.allow_rw_instead_of_lf && 'rw', a.allow_arff_instead_of_lf && 'arff', a.allow_ktw_instead_of_rtw && 'ktw'].filter(Boolean),
                 };
             }
@@ -729,16 +730,21 @@
 
             // Einsatzliste des Spiels, höchstens einmal am Tag geladen. Sie liegt im großen Zwischenspeicher des Browsers (Cache),
             // weil der normale Speicher (localStorage) dafür zu klein ist und dann voll läuft.
+            // Die LSS Toolbox (Fahrzeug-Abgleich) benutzt dieselbe Liste. Wer sie zuerst braucht, lädt sie, der andere liest nur mit.
+            // Wird compact() oder LIST_URL geändert, muss die Toolbox genauso geändert werden.
             const DAY = 864e5;
-            const LIST_CACHE = 'lsstb-schnellanfahrt', LIST_URL = '/lsstb-einsatzliste-v6';
+            const LIST_CACHE = 'lsstb-schnellanfahrt', LIST_URL = '/lsstb-einsatzliste-v7';
             async function readList() {
                 try { const r = await (await caches.open(LIST_CACHE)).match(LIST_URL); return r ? await r.json() : null; } catch (e) { return null; }
             }
             async function writeList(data) {
-                try { await (await caches.open(LIST_CACHE)).put(LIST_URL, new Response(JSON.stringify(data))); }
+                try { const c = await caches.open(LIST_CACHE); await c.put(LIST_URL, new Response(JSON.stringify(data))); await c.delete('/lsstb-einsatzliste-v6'); }
                 catch (e) { ctx.log('Einsatzliste ließ sich nicht speichern:', e); }
             }
-            async function loadMissions(force = false) {
+            // Immer nur einer lädt, auch wenn Toolbox und mehrere Tabs gleichzeitig fragen. Die anderen warten und lesen dann mit.
+            const loadMissions = (force = false) => navigator.locks
+                ? navigator.locks.request('lsstb-einsatzliste', () => loadMissionsNow(force)) : loadMissionsNow(force);
+            async function loadMissionsNow(force) {
                 ['missions', 'missions2', 'missions3', 'missionsTry', 'missionsTry2', 'missionsTry3'].forEach(k => {     // alte Ablagen aufräumen
                     try { localStorage.removeItem('lsstb.schnellanfahrt.' + k); } catch (e) { /* egal */ }
                 });
@@ -1474,7 +1480,7 @@
                     const all = uniqueBoxes($$('.vehicle_checkbox')).map(readBox);
                     const game = $('#missing_text');
                     const lines = [
-                        `Schnellanfahrt-Prüfbericht 1.21.0`,
+                        `Schnellanfahrt-Prüfbericht 1.22.0`,
                         `Einsatz: ${title} | Art ${helpId ? helpId[1] : '?'} | Variante "${overlay}" "${extraOverlays}"${near ? ' (ähnliche genommen)' : ''}`,
                         `Methode: ${method} (${listState}) | Ausbreitung: ${spreadMode} ${needs?.spread ? needs.spread.used.join(', ') : ''}`,
                         `Angaben im Spiel: ${JSON.stringify(rawNeeds)}`,
