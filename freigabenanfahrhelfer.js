@@ -1,0 +1,373 @@
+// ==UserScript==
+// @name         LSS FR-Helfer (Verbandsfreigaben)
+// @namespace    lss-fr-helfer
+// @version      0.1.0
+// @author       Gr1su
+// @homepageURL  https://github.com/christiand1975/scripts
+// @description  Führt dich durch die Verbandseinsätze, bei denen du noch nicht dabei bist, und wählt den First Responder vor. Alarmiert wird nur, wenn du S drückst.
+// @match        https://www.leitstellenspiel.de/*
+// @run-at       document-idle
+// @updateURL    https://raw.githubusercontent.com/christiand1975/scripts/main/lss-fr-helfer.user.js
+// @downloadURL  https://raw.githubusercontent.com/christiand1975/scripts/main/lss-fr-helfer.user.js
+// @grant        none
+// ==/UserScript==
+
+/*
+ * HINWEIS ZUR ENTSTEHUNG
+ *  Mit KI-Unterstützung erstellt (Claude von Anthropic). Kann Fehler enthalten.
+ *
+ * INHALTSVERZEICHNIS (im Editor mit Strg+F suchen)
+ *  TEIL 1: EINSTELLUNGEN     Tasten und Listen, zum Selbst-Anpassen
+ *  TEIL 2: HILFSFUNKTIONEN   Speichern, Elemente bauen, passende Einsätze suchen
+ *  TEIL 3: HAUPTFENSTER      Knopf "FR-Helfer" und die Liste der Einsätze
+ *  TEIL 4: EINSATZFENSTER    First Responder vorwählen, Leiste unten, Tasten
+ *  TEIL 5: START             Entscheidet, welcher Teil läuft
+ *
+ * BRAUCHT
+ *  Das Script [LSS]FirstResponderReloaded (SaibotH), fertig eingestellt. Hier wird nur dessen Knopf gedrückt,
+ *  es ist kein Code daraus enthalten.
+ *
+ * SO FUNKTIONIERT ES
+ *  1. Auf der Startseite auf "FR-Helfer" klicken. Du siehst alle Verbandseinsätze, bei denen du noch nicht dabei bist.
+ *  2. "Starten" klicken oder einen Einsatz in der Liste anklicken. Er öffnet sich im normalen Einsatzfenster.
+ *  3. Der First Responder wird angehakt. Unten in der Leiste steht, welches Fahrzeug es ist.
+ *  4. Taste S: alarmieren, der nächste passende Einsatz öffnet sich. Taste G: überspringen.
+ *  Schließt du das Einsatzfenster oder klickst du auf "Beenden", ist der Helfer aus.
+ *
+ * WAS DAS SCRIPT ABSICHTLICH NICHT TUT
+ *  - Es alarmiert nie von allein. Jeder Alarm braucht deinen echten Tastendruck oder Klick.
+ *    Auch das automatische Alarmieren von FirstResponderReloaded ist gesperrt, solange der Helfer läuft.
+ *  - Es geht nie von allein zum nächsten Einsatz.
+ *  - Eine gedrückt gehaltene Taste zählt nur einmal.
+ *  - Es stellt keine eigenen Abfragen ans Spiel, es liest nur, was auf der Seite steht.
+ */
+
+(function () {
+    'use strict';
+
+    // ======================================================================
+    // TEIL 1: EINSTELLUNGEN
+    // ======================================================================
+    // ★ ANPASSBAR: Taste für "Alarmieren und weiter" (Kleinbuchstabe).
+    const KEY_ALARM = 's';
+    // ★ ANPASSBAR: Taste für "Überspringen" (Kleinbuchstabe).
+    const KEY_SKIP = 'g';
+    // ★ ANPASSBAR: Diese Listen werden ausgelassen. Voreingestellt: Krankentransporte.
+    //   Sollen auch geplante Einsätze (Sicherheitswachen) wegbleiben: /krankentransport|sicherheitswache/i
+    const SKIP_LISTS = /krankentransport/i;
+    // Mindestabstand zwischen zwei Alarmen in Millisekunden. Bitte nicht verkürzen.
+    const MIN_PAUSE = 1000;
+
+    // ======================================================================
+    // TEIL 2: HILFSFUNKTIONEN
+    // ======================================================================
+    const $ = (sel, root = document) => root.querySelector(sel);
+    const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+    // Der laufende Durchgang. Gilt nur in diesem Browser-Tab und ist weg, wenn der Tab geschlossen wird.
+    //   done = alarmiert, skipped = übersprungen, last = Zeitpunkt des letzten Alarms
+    const STORE = 'lss-fr-helfer';
+    const session = {
+        get() { try { return JSON.parse(sessionStorage.getItem(STORE)); } catch (e) { return null; } },
+        set(s) { try { sessionStorage.setItem(STORE, JSON.stringify(s)); } catch (e) { /* Speicher gesperrt */ } },
+        end() { try { sessionStorage.removeItem(STORE); } catch (e) { /* Speicher gesperrt */ } },
+    };
+
+    // Baut ein Element. Texte werden als reiner Text eingesetzt, nie als HTML.
+    function h(tag, props = {}, ...children) {
+        const el = Object.assign(document.createElement(tag), props);
+        el.append(...children);
+        return el;
+    }
+    function addStyle(css) { document.head.append(h('style', { textContent: css })); }
+
+    // Alle Verbandseinsätze aus der Einsatzliste, bei denen du noch nicht dabei bist.
+    // Die Filter-Knöpfe des Spiels spielen keine Rolle, auch gerade ausgeblendete Einsätze zählen mit.
+    function openMissions(doc) {
+        const s = session.get();
+        const handled = new Set(s ? [...s.done, ...s.skipped] : []);
+        const found = new Map();
+        $$('[id^="mission_list"][id*="alliance"] .missionSideBarEntry[id^="mission_"]', doc).forEach(el => {
+            if (SKIP_LISTS.test(el.closest('[id^="mission_list"]').id)) return;
+            if (el.classList.contains('mission_deleted')) return;                          // schon beendet
+            const id = (el.id.match(/^mission_(\d+)$/) || [])[1];
+            if (!id || handled.has(id) || found.has(id)) return;
+            if ($('#mission_participant_' + id + ':not(.hidden)', doc)) return;            // du bist schon dabei
+            const text = (doc.getElementById('mission_caption_' + id) || el).textContent.replace(/\s+/g, ' ').trim();
+            found.set(id, { id, name: text.slice(0, 100) || 'Einsatz ' + id });
+        });
+        return [...found.values()];
+    }
+
+    // ======================================================================
+    // TEIL 3: HAUPTFENSTER
+    // ======================================================================
+    function mainWindow() {
+        session.end();                                   // Seite neu geladen: alter Durchgang gilt nicht mehr
+
+        addStyle(`
+            #frh-start { margin-left: 4px; touch-action: manipulation; }
+            #frh-start.frh-float { position: fixed; left: 12px; bottom: 76px; z-index: 1020; margin: 0; }
+            #frh-panel { position: fixed; left: 50%; top: 70px; transform: translateX(-50%); z-index: 1030; width: min(520px, 94vw);
+                background: #20262d; color: #f2f4f6; border: 1px solid #3f8fd2; border-radius: 6px; padding: 12px; font-size: 14px; }
+            #frh-panel .frh-list { max-height: 50vh; overflow-y: auto; margin: 10px 0; }
+            #frh-panel .frh-list button { display: block; width: 100%; text-align: left; padding: 8px; border: 0;
+                border-bottom: 1px solid #3a434d; background: none; color: inherit; }
+            #frh-panel .frh-list button:hover { background: #2f3842; }
+        `);
+
+        const btn = h('button', { type: 'button', id: 'frh-start', title: 'Verbandseinsätze ohne eigene Beteiligung zeigen' });
+        const title = h('strong');
+        const list = h('div', { className: 'frh-list' });
+        const go = h('button', { type: 'button', className: 'btn btn-success', textContent: 'Starten' });
+        const close = h('button', { type: 'button', className: 'btn btn-default', textContent: 'Schließen' });
+        const panel = h('div', { id: 'frh-panel', hidden: true }, title, list, go, ' ', close);
+        document.body.append(panel);
+
+        // Knopf in die Filterleiste der Einsatzliste setzen, sonst schwebend unten links
+        function refresh() {
+            const filters = $('.mission-participation-filters');
+            const home = filters && filters.getClientRects().length ? filters : document.body;
+            if (btn.parentElement !== home) home.append(btn);
+            btn.className = 'btn btn-primary btn-xs' + (home === document.body ? ' frh-float' : '');
+            const missions = openMissions(document);
+            btn.textContent = '🚑 FR-Helfer (' + missions.length + ')';
+            return missions;
+        }
+
+        function start(id) {
+            if (typeof window.lightboxOpen !== 'function') { alert('FR-Helfer: Das Einsatzfenster des Spiels ließ sich nicht öffnen.'); return; }
+            session.set({ done: [], skipped: [], last: 0 });
+            seen = false; closedFor = 0; startedAt = Date.now();
+            panel.hidden = true;
+            window.lightboxOpen('/missions/' + id);
+        }
+
+        function showList() {
+            const missions = refresh();
+            title.textContent = missions.length + ' Verbandseinsätze, bei denen du noch nicht dabei bist';
+            list.replaceChildren(...missions.map(m => {
+                const row = h('button', { type: 'button', textContent: m.name });
+                row.addEventListener('click', e => { if (e.isTrusted) start(m.id); });
+                return row;
+            }));
+            go.disabled = !missions.length;
+            panel.hidden = false;
+        }
+
+        btn.addEventListener('click', e => {
+            e.preventDefault();
+            if (panel.hidden) showList(); else panel.hidden = true;
+        });
+        go.addEventListener('click', e => {
+            if (!e.isTrusted) return;                    // nur echte Klicks
+            const first = refresh()[0];
+            if (first) start(first.id); else showList();
+        });
+        close.addEventListener('click', () => { panel.hidden = true; });
+
+        // Einsatzfenster geschlossen? Dann ist der Durchgang beendet.
+        let seen = false, closedFor = 0, startedAt = 0;
+        const windowOpen = () => $$('iframe').some(f => {
+            try {
+                return f.getClientRects().length > 0 &&
+                    (/^\/missions\//.test(f.contentWindow.location.pathname) || f.contentDocument.readyState !== 'complete');
+            } catch (e) { return false; }                // fremde Seite, z. B. Werbung
+        });
+        setInterval(() => {
+            if (!session.get()) return;
+            if (windowOpen()) { seen = true; closedFor = 0; return; }
+            closedFor++;
+            if ((seen && closedFor >= 3) || Date.now() - startedAt > 30000) { session.end(); refresh(); }
+        }, 1000);
+
+        refresh();
+        setInterval(() => { if (!document.hidden) refresh(); }, 10000);
+    }
+
+    // ======================================================================
+    // TEIL 4: EINSATZFENSTER
+    // ======================================================================
+    function missionWindow(id) {
+        if (!session.get()) return;                      // Helfer läuft nicht: normales Einsatzfenster
+        const alarmBtn = document.getElementById('mission_alarm_btn');
+        const canAlarm = !!alarmBtn && !$('.mission-success');
+
+        let note = '';
+        let busy = false;                                // Seitenwechsel läuft
+        let choosing = false;                            // First Responder wird gerade gesucht
+        let own = false;                                 // unser eigener Klick auf den Alarm-Knopf
+        let active = true;
+
+        const checked = () => $$('.vehicle_checkbox:checked');
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        async function until(test, ms) {
+            const end = Date.now() + ms;
+            while (active) {
+                const r = test();
+                if (r) return r;
+                if (Date.now() >= end) return null;
+                await sleep(200);
+            }
+            return null;
+        }
+        const next = () => {
+            try { return openMissions(window.top.document).filter(m => m.id !== id); } catch (e) { return []; }
+        };
+
+        // Ist schon ein eigenes Fahrzeug vor Ort oder unterwegs?
+        function alreadyThere() {
+            const rows = $$('#mission_vehicle_driving tbody tr, #mission_vehicle_at_mission tbody tr').filter(r => $('[vehicle_type_id]', r));
+            if (rows.some(r => $('a[href*="backalarm"]', r))) return true;                 // Rückalarm geht nur bei eigenen
+            const me = window.user_id || window.top.user_id;
+            return !!me && rows.some(r => $('a[href="/profile/' + me + '"]', r));
+        }
+
+        // ---------- Leiste ----------
+        // Die Leiste der Schnellanfahrt wird hier ausgeblendet, sonst lägen beide übereinander
+        addStyle(`
+            body.frh-on #lsstb-sa { display: none !important; }
+            body.frh-on { padding-bottom: 80px; }
+            #frh-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 1041; display: flex; flex-wrap: wrap; gap: 8px;
+                align-items: center; padding: 8px 12px; background: #20262d; color: #f2f4f6; border-top: 2px solid #3f8fd2; font-size: 14px; }
+            #frh-bar .frh-text { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+            #frh-bar .frh-note { color: #ffc46b; }
+        `);
+        const main = h('div'), noteEl = h('div', { className: 'frh-note' });
+        const button = (text, cls) => h('button', { type: 'button', className: 'btn ' + cls, textContent: text });
+        const go = button('Alarmieren (' + KEY_ALARM.toUpperCase() + ')', 'btn-success');
+        const again = button('FR neu wählen', 'btn-default');
+        const skip = button('Überspringen (' + KEY_SKIP.toUpperCase() + ')', 'btn-default');
+        const quit = button('Beenden', 'btn-default');
+        const bar = h('div', { id: 'frh-bar' }, h('div', { className: 'frh-text' }, main, noteEl), go, again, skip, quit);
+        document.body.append(bar);
+        document.body.classList.add('frh-on');
+
+        const finished = () => !canAlarm || session.get()?.done.includes(id) || alreadyThere();
+
+        function vehicleText() {
+            const boxes = checked();
+            if (!boxes.length) return 'Noch kein Fahrzeug gewählt';
+            const label = document.getElementById('vehicle_element_content_' + boxes[0].value);
+            const name = label ? (label.getAttribute('vehicle_type') || label.textContent.trim().slice(0, 60)) : 'Fahrzeug';
+            return boxes.length === 1 ? 'Gewählt: ' + name : boxes.length + ' Fahrzeuge gewählt, zuerst: ' + name;
+        }
+        function draw() {
+            if (!active) return;
+            const s = session.get();
+            if (!s) { stop(); return; }
+            const done = finished(), n = next().length;
+            main.textContent = (busy ? 'Einen Moment …' : done ? (canAlarm ? 'Hier bist du schon dabei' : 'Hier gibt es nichts zu alarmieren')
+                : choosing ? 'First Responder wird gesucht …' : vehicleText()) + ' · noch ' + n + ' offen · ' + s.done.length + ' alarmiert';
+            noteEl.textContent = note || (done && !n ? 'Das war der letzte Einsatz.' : '');
+            go.disabled = busy || choosing || done || !checked().length;
+            again.disabled = busy || choosing || done;
+            skip.disabled = busy || !n;
+            skip.textContent = (done ? 'Weiter (' : 'Überspringen (') + KEY_SKIP.toUpperCase() + ')';
+        }
+        function stop() {
+            active = false;
+            bar.remove();
+            document.body.classList.remove('frh-on');
+        }
+
+        // ---------- First Responder vorwählen ----------
+        // Knopf von FirstResponderReloaded: eigener Knopf oder, falls dort eine AAO eingestellt ist, diese AAO
+        function frButton() {
+            const direct = document.getElementById('frrAlertButton');
+            if (direct) return direct;
+            const prev = document.getElementById('frrOpenModal')?.previousElementSibling;
+            const avail = prev && (prev.matches('[id^="available_aao_"]') ? prev : $('[id^="available_aao_"]', prev));
+            return avail ? document.getElementById('aao_' + avail.id.replace('available_aao_', '')) : null;
+        }
+        async function choose() {
+            if (choosing || busy || finished() || checked().length) return;
+            choosing = true; note = ''; draw();
+            const btn = await until(frButton, 15000);
+            if (btn) await until(() => $('.vehicle_checkbox'), 5000);
+            if (active && !busy) {
+                if (!btn) note = 'FirstResponderReloaded nicht gefunden. Ist das Script installiert und aktiv?';
+                else if (!checked().length) {            // du warst nicht schneller
+                    btn.click();
+                    await until(() => checked().length, 1500);
+                    if (!checked().length) note = 'Kein passendes Fahrzeug gefunden. Lade weitere Fahrzeuge nach und klick auf „FR neu wählen“, oder überspring den Einsatz.';
+                }
+            }
+            choosing = false; draw();
+        }
+
+        // ---------- Alarmieren und weiter ----------
+        function leaving(problem) {
+            busy = true; note = ''; draw();
+            setTimeout(() => { busy = false; note = problem; draw(); }, 8000);             // nur sichtbar, wenn die Seite stehen bleibt
+        }
+        function alarm() {
+            const s = session.get();
+            if (!s || busy || choosing || finished()) return;
+            if (!checked().length) { note = 'Es ist noch kein Fahrzeug gewählt.'; draw(); return; }
+            if (Date.now() - s.last < MIN_PAUSE) { note = 'Kurz warten, dann noch einmal drücken.'; draw(); return; }
+            const following = next()[0];
+            const field = document.getElementById('next_mission_id');
+            if (following && field) field.value = following.id;                            // sagt dem Spiel, welcher Einsatz danach kommt
+            s.done.push(id); s.last = Date.now();
+            session.set(s);
+            leaving('Die Seite hat nicht gewechselt. Bitte prüfen, ob alarmiert wurde.');
+            own = true;
+            try { alarmBtn.click(); } finally { own = false; }
+        }
+        function doSkip() {
+            const s = session.get();
+            if (!s || busy) return;
+            const following = next()[0];
+            if (!following) { note = 'Kein weiterer Einsatz offen.'; draw(); return; }
+            if (!s.done.includes(id)) { s.skipped.push(id); session.set(s); }
+            leaving('Der nächste Einsatz ließ sich nicht öffnen.');
+            location.href = '/missions/' + following.id;
+        }
+
+        // ---------- Bedienung: nur echte Klicks und Tastendrücke ----------
+        go.addEventListener('click', e => { if (e.isTrusted) alarm(); });
+        skip.addEventListener('click', e => { if (e.isTrusted) doSkip(); });
+        again.addEventListener('click', () => {
+            checked().forEach(b => b.click());                                             // alte Auswahl abwählen
+            choose();
+        });
+        quit.addEventListener('click', () => { session.end(); stop(); });
+
+        // Die Knöpfe des Spiels: Scripte dürfen sie hier nicht drücken. Drückst du selbst auf Alarmieren, übernimmt der Helfer,
+        // damit danach der nächste Einsatz aus der Liste kommt.
+        const ALARM = '#mission_alarm_btn, #alert_next_btn, .alert_next, .alert_next_alliance';
+        window.addEventListener('click', e => {
+            if (!active || own) return;
+            const isAlarm = e.target.closest?.(ALARM);
+            if (!isAlarm && !(e.target.closest?.('#mission_next_mission_btn') && !e.isTrusted)) return;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            if (isAlarm && e.isTrusted) alarm();
+        }, true);
+
+        // Tasten abfangen, bevor das Spiel oder andere Scripte sie sehen
+        const typing = t => t.closest?.('input:not([type="checkbox"]):not([type="radio"]), textarea, select, [contenteditable="true"]');
+        ['keydown', 'keypress', 'keyup'].forEach(type => window.addEventListener(type, e => {
+            if (!active || !e.isTrusted || !e.key || e.ctrlKey || e.altKey || e.metaKey || typing(e.target)) return;
+            const k = e.key.toLowerCase();
+            if (k !== KEY_ALARM && k !== KEY_SKIP) return;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            if (type !== 'keydown' || e.repeat) return;  // gehaltene Taste zählt nur einmal
+            if (k === KEY_ALARM) alarm(); else doSkip();
+        }, true));
+
+        setInterval(draw, 1000);                         // Auswahl und Zähler auffrischen
+        draw();
+        choose();
+        window.focus();                                  // damit die Tasten sofort im Einsatzfenster ankommen
+    }
+
+    // ======================================================================
+    // TEIL 5: START
+    // ======================================================================
+    const mission = location.pathname.match(/^\/missions\/(\d+)\/?$/);
+    if (location.pathname === '/' && window.top === window) mainWindow();
+    else if (mission && window.top !== window) missionWindow(mission[1]);
+})();
