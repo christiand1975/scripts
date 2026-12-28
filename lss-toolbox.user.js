@@ -1,11 +1,12 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.30.0
+// @version      2.3.31.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter)
 // @match        https://www.leitstellenspiel.de/*
+// @match        https://polizei.leitstellenspiel.de/*
 // @run-at       document-idle
 // @updateURL    https://raw.githubusercontent.com/christiand1975/scripts/main/lss-toolbox.user.js
 // @downloadURL  https://raw.githubusercontent.com/christiand1975/scripts/main/lss-toolbox.user.js
@@ -191,7 +192,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.3.30.0';      // muss zur @version im Header passen
+    const VERSION = '2.3.31.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'

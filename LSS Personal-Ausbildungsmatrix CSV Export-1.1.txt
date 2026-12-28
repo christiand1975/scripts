@@ -1,10 +1,11 @@
 // ==UserScript==
 // @name         LSS Personal-Ausbildungsmatrix CSV Export
 // @namespace    grisu.lss.tools
-// @version      1.1
+// @version      1.1.1
 // @description  Exportiert eine CSV (Wache x Ausbildung) für alle Wachen der aktuell geöffneten Leitstelle
 // @author       Grisu
 // @match        https://www.leitstellenspiel.de/*
+// @match        https://polizei.leitstellenspiel.de/*
 // @grant        GM_registerMenuCommand
 // @grant        GM_xmlhttpRequest
 // @connect      leitstellenspiel.de
@@ -77,7 +78,7 @@
         return new Promise((resolve, reject) => {
             GM_xmlhttpRequest({
                 method: 'GET',
-                url: `https://www.leitstellenspiel.de/buildings/${buildingId}/personals`,
+                url: `${location.origin}/buildings/${buildingId}/personals`,
                 onload: function (response) {
                     try {
                         resolve(parsePersonalResponse(response.responseText));

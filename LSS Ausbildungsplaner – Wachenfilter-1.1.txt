@@ -1,10 +1,11 @@
 // ==UserScript==
 // @name         LSS Ausbildungsplaner – Wachenfilter
 // @namespace    https://www.leitstellenspiel.de/
-// @version      1.1
+// @version      1.1.1
 // @description  Filtert Wachen-Panels auf Lehrgangsseiten nach Anzahl bereits Ausgebildeter
 // @author       Christian
 // @match        https://www.leitstellenspiel.de/buildings/*
+// @match        https://polizei.leitstellenspiel.de/buildings/*
 // @run-at       document-idle
 // @grant        GM_addStyle
 // ==/UserScript==

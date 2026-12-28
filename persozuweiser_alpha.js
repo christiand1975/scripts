@@ -1,9 +1,10 @@
 // ==UserScript==
 // @name         LSS Personal-Zuweisung
 // @namespace    lss-personal-zuweisung
-// @version      0.5.5
+// @version      0.5.6
 // @description  Leitstelle wählen, benötigte Ausbildungen je Fahrzeug von den Kaufseiten lesen, passendes Personal auf den Wachen suchen und zuweisen (nur per Klick, mit Vorschau)
 // @match        https://www.leitstellenspiel.de/*
+// @match        https://polizei.leitstellenspiel.de/*
 // @match        https://leitstellenspiel.de/*
 // @grant        GM_xmlhttpRequest
 // @connect      api.lss-manager.de

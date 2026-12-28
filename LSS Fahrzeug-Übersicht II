@@ -1,12 +1,14 @@
 // ==UserScript==
 // @name         LSS Fahrzeug-Übersicht
 // @namespace    https://www.leitstellenspiel.de/
-// @version      1.2.0
+// @version      1.2.1
 // @description  Zeigt in der Leitstelle einen Tab mit einer tabellarischen Übersicht aller Fahrzeuge der zugehörigen Wachen inkl. FMS-Status (S1-S6), sowie einen zweiten Tab mit einer Auswertung Fahrzeuge pro Wache (filterbar nach "hat Fahrzeug" / "fehlt Fahrzeug")
 // @author       Grisu
 // @match        https://www.leitstellenspiel.de/buildings/*
+// @match        https://polizei.leitstellenspiel.de/buildings/*
 // @grant        GM_xmlhttpRequest
 // @connect      www.leitstellenspiel.de
+// @connect      polizei.leitstellenspiel.de
 // ==/UserScript==
 
 (function () {
@@ -15,7 +17,7 @@
   const TAB_ID    = 'grisu-fahrzeug-uebersicht';
   const TAB_ID2   = 'grisu-fahrzeuge-pro-wache';
   const STYLE_ID  = 'grisu-fahrzeug-style';
-  const LSS_BASE  = 'https://www.leitstellenspiel.de';
+  const LSS_BASE  = location.origin;
 
   // FMS-Status (Standard BOS-Funk, gilt auch für LSS)
   const FMS_INFO = {

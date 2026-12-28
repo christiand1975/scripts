@@ -1,10 +1,11 @@
 // ==UserScript==
 // @name         LSS Fahrzeugstatus-Automatik
 // @namespace    https://www.leitstellenspiel.de/
-// @version      0.1.0
+// @version      0.1.1
 // @description  Setzt FMS-Status (S2/S6) automatisch je Fahrzeug: voll besetzt + (falls nötig) richtige Ausbildung -> S2, sonst S6. Läuft über alle Wachen aller Typen. Vorschau vor Ausführung.
 // @author       Christian / Grisu
 // @match        https://www.leitstellenspiel.de/*
+// @match        https://polizei.leitstellenspiel.de/*
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @run-at       document-idle
@@ -13,7 +14,7 @@
 (function () {
     'use strict';
 
-    const LSS_BASE = 'https://www.leitstellenspiel.de';
+    const LSS_BASE = location.origin;
     const STORAGE_KEY_LS = 'fsa_ls_ids';
 
     // ============================================================

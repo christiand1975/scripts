@@ -1,10 +1,11 @@
 // ==UserScript==
 // @name         LSS AAO-Generator (Standalone)
 // @namespace    https://www.leitstellenspiel.de/
-// @version      0.10.0
+// @version      0.10.1
 // @description  Eigenständiger AAO-Generator: Fahrzeugspalten nach Gebäudetyp, Einsätze nach Tag, Varianten gruppiert.
 // @author       LSS Toolbox Erweiterung
 // @match        https://www.leitstellenspiel.de/*
+// @match        https://polizei.leitstellenspiel.de/*
 // @match        https://leitstellenspiel.de/*
 // @grant        none
 // @run-at       document-idle
@@ -1630,7 +1631,7 @@
         modal.remove();
       });
 
-      ctx.log('AAO-Generator 0.10.0 bereit. Daten werden erst nach Öffnen geladen.');
+      ctx.log('AAO-Generator 0.10.1 bereit. Daten werden erst nach Öffnen geladen.');
     }
   });
 

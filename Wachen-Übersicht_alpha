@@ -1,12 +1,14 @@
 // ==UserScript==
 // @name         LSS Leitstellen Wachen-Übersicht mit status
 // @namespace    https://www.leitstellenspiel.de/
-// @version      2.2.0
+// @version      2.2.1
 // @description  Zeigt in der Leitstelle einen Tab mit allen zugehörigen Wachen, deren Ausbauten (inkl. Restzeit im Bau) und Personalstatus
 // @author       Grisu
 // @match        https://www.leitstellenspiel.de/buildings/*
+// @match        https://polizei.leitstellenspiel.de/buildings/*
 // @grant        GM_xmlhttpRequest
 // @connect      www.leitstellenspiel.de
+// @connect      polizei.leitstellenspiel.de
 // ==/UserScript==
 
 (function () {
@@ -14,7 +16,7 @@
 
   const TAB_ID   = 'grisu-leitstelle-uebersicht';
   const STYLE_ID = 'grisu-leitstelle-style';
-  const LSS_BASE = 'https://www.leitstellenspiel.de';
+  const LSS_BASE = location.origin;
 
   // ─── Hilfsfunktionen ───────────────────────────────────────────────────────
 

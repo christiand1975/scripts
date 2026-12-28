@@ -1,9 +1,10 @@
 // ==UserScript==
 // @name         LSS Leitstellen-Abriss
 // @namespace    lss-leitstellen-abriss
-// @version      0.1.0
+// @version      0.1.1
 // @description  Löscht alle Gebäude einer Leitstelle und danach optional die Leitstelle selbst (mit Testlauf, Bestätigung und Abbruch)
 // @match        https://www.leitstellenspiel.de/*
+// @match        https://polizei.leitstellenspiel.de/*
 // @grant        none
 // ==/UserScript==
 

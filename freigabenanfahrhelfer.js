@@ -1,11 +1,12 @@
 // ==UserScript==
 // @name         LSS FR-Helfer (Verbandsfreigaben)
 // @namespace    lss-fr-helfer
-// @version      0.2.0
+// @version      0.2.1
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Führt dich durch die Verbandseinsätze, bei denen du noch nicht dabei bist, und wählt den First Responder vor. Alarmiert wird nur, wenn du S drückst.
 // @match        https://www.leitstellenspiel.de/*
+// @match        https://polizei.leitstellenspiel.de/*
 // @run-at       document-idle
 // @updateURL    https://raw.githubusercontent.com/christiand1975/scripts/main/lss-fr-helfer.user.js
 // @downloadURL  https://raw.githubusercontent.com/christiand1975/scripts/main/lss-fr-helfer.user.js
