@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.28.0
+// @version      2.3.29.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter)
@@ -191,7 +191,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.3.28.0';      // muss zur @version im Header passen
+    const VERSION = '2.3.29.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -1384,9 +1384,14 @@
     async function readMissionList() {
         try { const r = await (await caches.open(LIST_CACHE)).match(LIST_URL); return r ? await r.json() : null; } catch (e) { return null; }
     }
-    async function loadMissionListNow() {
+    // base = Nummer der gebrauchten Einsatzart. Fehlt sie in der Liste (z. B. ein Event, das heute begonnen hat), wird vorzeitig
+    // neu geladen: je Einsatzart höchstens einmal am Tag, frühestens nach einer Stunde.
+    const hasBase = (list, base) => Object.keys(list).some(k => k === base || k.startsWith(base + '-') || k.startsWith(base + '/'));
+    async function loadMissionListNow(base) {
         const old = await readMissionList();
-        if (old && Date.now() - old.t < LIST_AGE) return old.list;
+        const miss = Object.fromEntries(Object.entries((old && old.miss) || {}).filter(([, t]) => Date.now() - t < LIST_AGE));     // vergeblich gesucht
+        const reload = old && base && !hasBase(old.list, base) && !miss[base] && Date.now() - old.t > 36e5;
+        if (old && Date.now() - old.t < LIST_AGE && !reload) return old.list;
         if (Date.now() - Number(localStorage.getItem(LIST_ERROR) || 0) < 10 * 60000) return old ? old.list : null;     // nach einem Fehler 10 min Pause
         let left = false;
         window.addEventListener('pagehide', () => { left = true; }, { once: true });
@@ -1394,7 +1399,8 @@
             const list = {};
             Object.values(await ctx.http.json('/einsaetze.json')).forEach(m => { list[m.id] = compactMission(m); });
             const c = await caches.open(LIST_CACHE);
-            await c.put(LIST_URL, new Response(JSON.stringify({ t: Date.now(), list })));
+            if (base && !hasBase(list, base)) miss[base] = Date.now();
+            await c.put(LIST_URL, new Response(JSON.stringify({ t: Date.now(), list, miss })));
             await c.delete('/lsstb-einsatzliste-v7');
             return list;
         } catch (e) {
@@ -1404,7 +1410,8 @@
         }
     }
     // Immer nur einer lädt, auch wenn Schnellanfahrt und mehrere Tabs gleichzeitig fragen
-    const loadMissionList = () => navigator.locks ? navigator.locks.request('lsstb-einsatzliste', loadMissionListNow) : loadMissionListNow();
+    const loadMissionList = base => navigator.locks
+        ? navigator.locks.request('lsstb-einsatzliste', () => loadMissionListNow(base)) : loadMissionListNow(base);
 
     // Kennung des Einsatzes, erst aus der Seite, sonst aus dem Link zur Einsatzhilfe
     function helpVariant(href) {
@@ -1418,7 +1425,7 @@
     const readPages = () => { try { return JSON.parse(localStorage.getItem(PAGES_KEY) || '{}') || {}; } catch (e) { return {}; } };
     async function loadHelp(href) {
         const { base, overlay, extra } = helpVariant(href);
-        const list = await loadMissionList();
+        const list = await loadMissionList(base);
         const m = list && pickMission(list, base, overlay, extra);
         const hit = m && rowsFromMission(m);
         if (hit) return hit;
