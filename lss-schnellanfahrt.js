@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Schnellanfahrt
 // @namespace    lss-schnellanfahrt
-// @version      1.29.0
+// @version      1.30.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Stellt im Einsatzfenster die benötigten Fahrzeuge zusammen (nach Einsatzanforderung oder AAO) und führt dich mit einer Taste durch deine eigenen freigegebenen Einsätze, bei denen du noch nicht dabei bist. Jede Auswahl und jede Alarmierung löst du selbst aus.
@@ -411,6 +411,12 @@
             // Anhänger und Abrollbehälter. Sie werden zuerst angehakt, weil das Spiel dabei oft das Zugfahrzeug mit anhakt.
             const TRAILERS = new Set([43, 44, 47, 48, 49, 54, 62, 66, 67, 68, 70, 71, 77, 78, 92, 96, 101, 102, 108, 110, 111, 112, 113, 115, 116,
                 117, 119, 132, 136, 141, 142, 143, 146, 155, 164, 168, 169, 170, 174, 175, 178, 179, 180, 183, 186, 191, 192]);
+            // Anhänger, die nur von einem einzigen Fahrzeugtyp gezogen werden: { Anhänger: Zugfahrzeug }. Damit zählt das Zugfahrzeug auch dann mit,
+            // wenn es im Spiel auf "zufällig" steht oder sein Typ noch nicht bekannt ist. Abrollbehälter fahren immer mit WLF (46).
+            const TOWED_BY = {
+                43: 42, 66: 65, 67: 65, 68: 65, 92: 93, 110: 41, 112: 122, 132: 133, 141: 138, 146: 145, 175: 172, 178: 176, 183: 181,
+                ...Object.fromEntries([47, 48, 49, 54, 62, 71, 77, 78, 108, 116, 117, 119, 142, 164, 169, 170, 179, 180, 192].map(t => [t, 46])),
+            };
             // Höchste Besatzung je Fahrzeugtyp, zum Berechnen der Verpflegung
             const CREW = {
                 0: 9, 1: 9, 2: 3, 3: 3, 4: 3, 5: 3, 6: 9, 7: 9, 8: 9, 9: 9, 10: 3, 11: 3, 12: 3, 13: 3, 14: 6, 15: 3, 16: 3, 17: 3,
@@ -575,23 +581,38 @@
                 };
                 const worth = (v, k) => fits(v, k) ? (k === 'police_horse' ? HORSES[v.type] || 1 : 1) : 0;
                 const chosen = [], pool = new Set(free);
+                const towed = [];                                        // Zugfahrzeuge der gewählten Anhänger: Das Spiel schickt sie von allein mit
+                const all = () => [...there, ...chosen, ...towed];
                 // RTH statt NEF: Es zählen die eingeplanten RTH und höchstens RTH_AS_NEF_MAX weitere
                 const isRth = v => fits(v, 'rd_rth') > 0;
-                const rthCount = () => [...there, ...chosen].filter(isRth).length;
+                const rthCount = () => all().filter(isRth).length;
                 const rthLimit = (need.rd_rth || 0) + RTH_AS_NEF_MAX;
-                const have = k => [...there, ...chosen].reduce((sum, v) => sum + (k === 'rd_nef' && isRth(v) ? 0 : worth(v, k)), k === 'rd_nef' ? Math.min(rthCount(), rthLimit) : 0);
-                const take = v => { chosen.push(v); pool.delete(v); };
+                const have = k => all().reduce((sum, v) => sum + (k === 'rd_nef' && isRth(v) ? 0 : worth(v, k)), k === 'rd_nef' ? Math.min(rthCount(), rthLimit) : 0);
+                const take = v => {
+                    chosen.push(v);
+                    pool.delete(v);
+                    if (!v.tow) return;
+                    // Zugfahrzeug gleich mitzählen und nicht noch einmal gesondert wählen (id leer = zufälliges Zugfahrzeug)
+                    const id = v.tow.id;
+                    if (id && all().some(x => x.id === id)) return;
+                    const inList = id && [...pool].find(x => x.id === id);
+                    if (inList) pool.delete(inList);
+                    const type = v.tow.type;
+                    if (inList || type >= 0) towed.push(inList || { id, type, gear: [], water: WATER[type] || 0 });
+                };
 
                 // Seltenes zuerst: Ein ELW 2 zählt danach schon als ELW 1 mit
                 const width = k => NEED[k][1].length + (NEED[k][2] || []).length;
                 // RTW zuletzt: NAW und ITW, die als Notarzt fahren, zählen dann schon mit
                 const late = k => Number(k === 'ambulances');
-                const keys = Object.keys(need).sort((a, b) => late(a) - late(b) || width(a) - width(b));
+                // Anhänger noch davor: Ihre Zugfahrzeuge zählen dann schon mit (BRmG R bringt den LKW K 9 mit)
+                const trailerFirst = k => Number(!NEED[k][1].every(t => TRAILERS.has(t)));
+                const keys = Object.keys(need).sort((a, b) => trailerFirst(a) - trailerFirst(b) || late(a) - late(b) || width(a) - width(b));
                 const missing = [];
                 // Reiter zuerst: Ihre Transporter zählen danach schon bei den Pferden mit. Fahrzeuge mit den meisten Reitern zuerst.
                 const riders = ridersNeeded(m);
                 if (riders) {
-                    const trained = () => [...there, ...chosen].reduce((t, v) => t + ridersIn(v), 0);
+                    const trained = () => all().reduce((t, v) => t + ridersIn(v), 0);
                     // Erst die Fahrzeuge der Reiterstaffel, dann andere mit Reitern an Bord (z. B. GruKw), bei Gleichstand das nächste
                     const horse = v => Number(HORSE_TYPES.includes(v.type));
                     const able = [...pool].filter(v => ridersIn(v) > 0).sort((a, b) => horse(b) - horse(a) || ridersIn(b) - ridersIn(a));
@@ -625,7 +646,7 @@
                     if (open > 0) missing.push({ text: `${open}× ${NEED[k][0]}`, optional: OPTIONAL.has(k) || have(k) >= (core.need[k] || 0) || (k === 'seg_elw' && !m.r.seg_elw)
                         || ([...PATROL, 'police_service_group_leader'].includes(k) && have(k) >= ((m.base || m).r[k] || 0)), load: !k.endsWith('_only_if_needed') && worthLoading(k), key: k });
                 });
-                const sum = of => [...there, ...chosen].reduce((t, v) => t + of(v), 0);
+                const sum = of => all().reduce((t, v) => t + of(v), 0);
                 // Nächstes HLF 20, sonst ein anderes Löschfahrzeug, das die Bedingung erfüllt
                 const nextLf = ok => {
                     let other = null;
@@ -690,11 +711,11 @@
                     // Das kleinste Sonderfahrzeug, das den Rest allein deckt, sonst das größte und weiter
                     const special = () => [...pool].filter(v => of(v) > 0 && !isLf(v));
                     while (sum(of) < foam) {
-                        const rest = foam - sum(of), all = special();
-                        if (!all.length) break;
-                        const enough = all.filter(v => of(v) >= rest);
-                        const best = enough.length ? Math.min(...enough.map(of)) : Math.max(...all.map(of));
-                        take(all.find(v => of(v) === best));
+                        const rest = foam - sum(of), left = special();
+                        if (!left.length) break;
+                        const enough = left.filter(v => of(v) >= rest);
+                        const best = enough.length ? Math.min(...enough.map(of)) : Math.max(...left.map(of));
+                        take(left.find(v => of(v) === best));
                     }
                     withLf(Infinity);                                                    // keine Sonderfahrzeuge frei: doch HLF
                     if (sum(of) < foam) missing.push({ text: `${foam - sum(of)} l Sonderlöschmittel`, optional: sum(of) >= core.foam, load: true });
@@ -703,14 +724,7 @@
                 const rescuers = waterRescuers(m, need.boats);
                 if (rescuers) {
                     const crewOf = type => WATER_RESCUE.crew[type] || 0;
-                    // Hat ein gewähltes Boot ein festes Zugfahrzeug, fährt das von allein mit: Besatzung mitzählen, nicht noch einmal wählen
-                    let towed = 0;
-                    chosen.filter(v => v.tow).forEach(v => {
-                        if (chosen.some(x => x.id === v.tow.id)) return;
-                        towed += crewOf(v.tow.type);
-                        for (const x of pool) if (x.id === v.tow.id) pool.delete(x);
-                    });
-                    const trained = () => towed + sum(v => crewOf(v.type));
+                    const trained = () => sum(v => crewOf(v.type));
                     const thwBoats = [66, 67, 68];
                     const own = Object.keys(WATER_RESCUE.crew).map(Number).filter(t => t !== 64 && !thwBoats.includes(t));
                     // THW-Boot dabei: immer je Boot ein Ergänzungsfahrzeug mitschicken (eingetragenes Fahrzeug, sonst MTW-OV)
@@ -1245,7 +1259,7 @@
                     const n = checked();
                     const ready = isReady(n);
                     const last = !!queue && !nextId();
-                    const tows = byNeed() && !finished ? towIds().length : 0;
+                    const tows = byNeed() && !finished ? autoTows().length : 0;
                     const info2 = finished ? [] : [`${n} Fahrzeuge gewählt${tows ? ` + ${tows} Zugfahrzeuge automatisch` : ''}`, loadBtn() ? 'Fahrzeuganzeige begrenzt' : 'alle Fahrzeuge geladen'];
                     if (queue) info2.push(`Einsatz ${queue.ids.indexOf(id) + 1} von ${queue.ids.length}`,
                         `${queue.done.length} alarmiert, ${queue.skipped.length} übersprungen`);
@@ -1323,10 +1337,12 @@
                     const open = $$('.mission_patient').filter(x => /benötig[\s\S]{0,80}?\bRTH\b/i.test(x.textContent)).length;
                     return open && open + $$('#mission_vehicle_at_mission tbody tr').filter(x => /^(31|157)$/.test(x.querySelector('[vehicle_type_id]')?.getAttribute('vehicle_type_id') || '')).length;
                 };
-                // Festes Zugfahrzeug eines Anhängers (Nummer und Typ), sonst null
+                // Zugfahrzeug eines Anhängers: fest zugeordnet mit Nummer und Typ, bei "zufällig" nur der Typ, wenn er feststeht. Sonst null.
                 const towOf = b => {
                     const x = b.getAttribute('tractive_vehicle_id');
-                    return /^[1-9]\d*$/.test(x || '') && b.getAttribute('tractive_random') !== '1' ? { id: x, type: Number(towType(x)) } : null;
+                    const only = TOWED_BY[b.getAttribute('vehicle_type_id')];
+                    if (/^[1-9]\d*$/.test(x || '') && b.getAttribute('tractive_random') !== '1') return { id: x, type: Number(towType(x) ?? only) };
+                    return only ? { id: '', type: only } : null;
                 };
                 const readBox = b => ({
                     el: b, id: b.value, tow: towOf(b), type: Number(b.getAttribute('vehicle_type_id') ?? -1),
@@ -1393,14 +1409,19 @@
                     }
                 }
 
+                // Zugfahrzeuge, die das Spiel zu den angehakten Anhängern von allein mitschickt (fest zugeordnet oder zufällig mit klarem Typ)
+                function autoTows(ticked = tickedBoxes().map(readBox)) {
+                    const ids = new Set(ticked.map(v => v.id));
+                    return ticked.map(v => v.tow).filter(t => t && (!t.id || (!ids.has(t.id) && ids.add(t.id)))).map(t => {
+                        const box = t.id && towBox(t.id);
+                        return box ? readBox(box) : { type: t.type, gear: [], water: WATER[t.type] || 0, id: t.id };
+                    });
+                }
                 // Angehakt (mit Zugfahrzeugen), unterwegs und vor Ort
                 function thereNow() {
-                    const tows = towIds().filter(x => towType(x) !== undefined).map(x => {
-                        const box = towBox(x);
-                        return box ? readBox(box) : { type: Number(towType(x)), gear: [], water: WATER[towType(x)] || 0, id: x };
-                    });
+                    const ticked = tickedBoxes().map(readBox);
                     const seen = new Set();
-                    return [...tickedBoxes().map(readBox), ...tows,
+                    return [...ticked, ...autoTows(ticked),
                         ...$$('#mission_vehicle_driving tbody tr, #mission_vehicle_at_mission tbody tr').flatMap(x => readRow(x, seen))].filter(v => v.type >= 0);
                 }
 
@@ -1660,14 +1681,14 @@
                     const all = uniqueBoxes($$('.vehicle_checkbox')).map(readBox);
                     const game = $('#missing_text');
                     const lines = [
-                        `Schnellanfahrt-Prüfbericht 1.29.0`,
+                        `Schnellanfahrt-Prüfbericht 1.30.0`,
                         `Einsatz: ${title} | Art ${helpId ? helpId[1] : '?'} | Variante "${overlay}" "${extraOverlays}"${near ? ' (ähnliche genommen)' : ''}`,
                         `Bedarf aus: ${source}, Liste geladen: ${listInfo?.t ? new Date(listInfo.t).toLocaleString('de-DE') : 'nie'}, ${Object.keys(listInfo?.list || {}).length} Einträge`,
                         `Methode: ${method} (${listState}) | Ausbreitung: ${spreadMode} ${needs?.spread ? needs.spread.used.join(', ') : ''}`,
                         `Angaben im Spiel: ${JSON.stringify(rawNeeds)}`,
                         `Leiste: ${text.innerText.replace(/\s+/g, ' ')}`,
                         `Gewählt (Typ:Anzahl): ${perType(tickedBoxes().map(readBox))}`,
-                        `Zugfahrzeuge: ${towIds().map(x => towType(x) ?? '?').join(' ')}`,
+                        `Zugfahrzeuge: ${autoTows().map(v => v.type >= 0 ? v.type : '?').join(' ')}`,
                         `Unterwegs/vor Ort: ${perType($$('#mission_vehicle_driving tbody tr, #mission_vehicle_at_mission tbody tr').flatMap((x => row => readRow(row, x))(new Set())))}`,
                         `In der Liste: ${perType(all)} | ${boxes()} Zeilen, ${all.length} verschiedene | Banner: ${loadBtn() ? 'ja' : 'nein'}`,
                         `Gefangene: ${prisonersNow()}, laut Liste möglich: ${needs?.g || 0}`,
