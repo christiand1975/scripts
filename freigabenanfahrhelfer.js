@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS FR-Helfer (Verbandsfreigaben)
 // @namespace    lss-fr-helfer
-// @version      0.1.0
+// @version      0.2.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Führt dich durch die Verbandseinsätze, bei denen du noch nicht dabei bist, und wählt den First Responder vor. Alarmiert wird nur, wenn du S drückst.
@@ -31,7 +31,9 @@
  *  1. Auf der Startseite auf "FR-Helfer" klicken. Du siehst alle Verbandseinsätze, bei denen du noch nicht dabei bist.
  *  2. "Starten" klicken oder einen Einsatz in der Liste anklicken. Er öffnet sich im normalen Einsatzfenster.
  *  3. Der First Responder wird angehakt. Unten in der Leiste steht, welches Fahrzeug es ist.
+ *     Mit Mindest-Credits und Wörtern im Namen bestimmst du, welche Einsätze überhaupt drankommen.
  *  4. Taste S: alarmieren, der nächste passende Einsatz öffnet sich. Taste G: überspringen.
+ *     Drückst du S, während der First Responder noch gesucht wird, merkt sich der Helfer das für genau diesen Einsatz.
  *  Schließt du das Einsatzfenster oder klickst du auf "Beenden", ist der Helfer aus.
  *
  * WAS DAS SCRIPT ABSICHTLICH NICHT TUT
@@ -81,9 +83,29 @@
     }
     function addStyle(css) { document.head.append(h('style', { textContent: css })); }
 
+    // Filter aus der Liste im Hauptfenster. Bleibt gespeichert.
+    //   credits = Mindest-Credits (0 = alle), only = nur mit diesen Wörtern, skip = ohne diese Wörter
+    const FILTER = 'lss-fr-helfer.filter';
+    function getFilter() {
+        let f = null;
+        try { f = JSON.parse(localStorage.getItem(FILTER)); } catch (e) { /* Speicher gesperrt oder defekt */ }
+        return { credits: Math.max(0, Number(f?.credits) || 0), only: String(f?.only || ''), skip: String(f?.skip || '') };
+    }
+    function setFilter(f) { try { localStorage.setItem(FILTER, JSON.stringify(f)); } catch (e) { /* Speicher gesperrt */ } }
+    const words = text => text.toLowerCase().split(',').map(w => w.trim()).filter(Boolean);
+
+    // Durchschnittliche Credits aus der Einsatzliste, null = das Spiel nennt keinen Wert
+    function creditsOf(el) {
+        try {
+            const c = JSON.parse(el.getAttribute('data-sortable-by')).average_credits;
+            return c === null || c === undefined || !Number.isFinite(Number(c)) ? null : Number(c);
+        } catch (e) { return null; }
+    }
+
     // Alle Verbandseinsätze aus der Einsatzliste, bei denen du noch nicht dabei bist.
     // Die Filter-Knöpfe des Spiels spielen keine Rolle, auch gerade ausgeblendete Einsätze zählen mit.
     function openMissions(doc) {
+        const filter = getFilter(), only = words(filter.only), skip = words(filter.skip);
         const s = session.get();
         const handled = new Set(s ? [...s.done, ...s.skipped] : []);
         const found = new Map();
@@ -94,7 +116,11 @@
             if (!id || handled.has(id) || found.has(id)) return;
             if ($('#mission_participant_' + id + ':not(.hidden)', doc)) return;            // du bist schon dabei
             const text = (doc.getElementById('mission_caption_' + id) || el).textContent.replace(/\s+/g, ' ').trim();
-            found.set(id, { id, name: text.slice(0, 100) || 'Einsatz ' + id });
+            const credits = creditsOf(el), low = text.toLowerCase();
+            if (credits !== null && credits < filter.credits) return;                      // ohne Angabe: lieber anzeigen
+            if (only.length && !only.some(w => low.includes(w))) return;
+            if (skip.some(w => low.includes(w))) return;
+            found.set(id, { id, credits, name: text.slice(0, 100) || 'Einsatz ' + id });
         });
         return [...found.values()];
     }
@@ -111,6 +137,9 @@
             #frh-panel { position: fixed; left: 50%; top: 70px; transform: translateX(-50%); z-index: 1030; width: min(520px, 94vw);
                 background: #20262d; color: #f2f4f6; border: 1px solid #3f8fd2; border-radius: 6px; padding: 12px; font-size: 14px; }
             #frh-panel .frh-list { max-height: 50vh; overflow-y: auto; margin: 10px 0; }
+            #frh-panel label { display: flex; gap: 8px; align-items: center; margin: 6px 0 0; font-weight: normal; }
+            #frh-panel label span { flex: 0 0 150px; }
+            #frh-panel input { flex: 1 1 auto; min-width: 0; padding: 4px 6px; color: #222; background: #fff; border: 1px solid #8a949e; border-radius: 4px; }
             #frh-panel .frh-list button { display: block; width: 100%; text-align: left; padding: 8px; border: 0;
                 border-bottom: 1px solid #3a434d; background: none; color: inherit; }
             #frh-panel .frh-list button:hover { background: #2f3842; }
@@ -121,7 +150,18 @@
         const list = h('div', { className: 'frh-list' });
         const go = h('button', { type: 'button', className: 'btn btn-success', textContent: 'Starten' });
         const close = h('button', { type: 'button', className: 'btn btn-default', textContent: 'Schließen' });
-        const panel = h('div', { id: 'frh-panel', hidden: true }, title, list, go, ' ', close);
+        // Filterfelder: wirken sofort und bleiben gespeichert
+        const field = (key, text, props) => {
+            const input = h('input', { value: getFilter()[key], ...props });
+            input.addEventListener('input', () => { setFilter({ ...getFilter(), [key]: input.value }); showList(); });
+            return h('label', {}, h('span', { textContent: text }), input);
+        };
+        const fields = [
+            field('credits', 'Mindest-Credits', { type: 'number', min: '0', step: '500' }),
+            field('only', 'Nur mit im Namen', { type: 'text', placeholder: 'z. B. Brand, Unfall (leer = alle)' }),
+            field('skip', 'Auslassen', { type: 'text', placeholder: 'z. B. Mülleimer, Ölspur' }),
+        ];
+        const panel = h('div', { id: 'frh-panel', hidden: true }, title, ...fields, list, go, ' ', close);
         document.body.append(panel);
 
         // Knopf in die Filterleiste der Einsatzliste setzen, sonst schwebend unten links
@@ -147,7 +187,7 @@
             const missions = refresh();
             title.textContent = missions.length + ' Verbandseinsätze, bei denen du noch nicht dabei bist';
             list.replaceChildren(...missions.map(m => {
-                const row = h('button', { type: 'button', textContent: m.name });
+                const row = h('button', { type: 'button', textContent: m.name + (m.credits === null ? '' : ' · ' + m.credits.toLocaleString('de-DE') + ' Credits') });
                 row.addEventListener('click', e => { if (e.isTrusted) start(m.id); });
                 return row;
             }));
@@ -196,20 +236,28 @@
         let note = '';
         let busy = false;                                // Seitenwechsel läuft
         let choosing = false;                            // First Responder wird gerade gesucht
+        let wanted = false;                              // S wurde schon gedrückt, der First Responder fehlt noch
         let own = false;                                 // unser eigener Klick auf den Alarm-Knopf
         let active = true;
 
         const checked = () => $$('.vehicle_checkbox:checked');
         const sleep = ms => new Promise(r => setTimeout(r, ms));
-        async function until(test, ms) {
-            const end = Date.now() + ms;
-            while (active) {
-                const r = test();
-                if (r) return r;
-                if (Date.now() >= end) return null;
-                await sleep(200);
-            }
-            return null;
+        // Wartet, bis test() zutrifft. Reagiert sofort auf Änderungen der Seite, zur Sicherheit wird zusätzlich alle 0,2 s geprüft.
+        function until(test, ms) {
+            return new Promise(resolve => {
+                const end = Date.now() + ms;
+                let timer = 0, watcher = null;
+                const check = () => {
+                    const r = active ? test() : null;
+                    if (!r && active && Date.now() < end) return;
+                    clearInterval(timer); watcher?.disconnect();
+                    resolve(r || null);
+                };
+                watcher = new MutationObserver(check);
+                watcher.observe(document.body, { childList: true, subtree: true });
+                timer = setInterval(check, 200);
+                check();
+            });
         }
         const next = () => {
             try { return openMissions(window.top.document).filter(m => m.id !== id); } catch (e) { return []; }
@@ -258,9 +306,9 @@
             if (!s) { stop(); return; }
             const done = finished(), n = next().length;
             main.textContent = (busy ? 'Einen Moment …' : done ? (canAlarm ? 'Hier bist du schon dabei' : 'Hier gibt es nichts zu alarmieren')
-                : choosing ? 'First Responder wird gesucht …' : vehicleText()) + ' · noch ' + n + ' offen · ' + s.done.length + ' alarmiert';
+                : choosing ? (wanted ? 'S vorgemerkt, First Responder wird gesucht …' : 'First Responder wird gesucht …') : vehicleText()) + ' · noch ' + n + ' offen · ' + s.done.length + ' alarmiert';
             noteEl.textContent = note || (done && !n ? 'Das war der letzte Einsatz.' : '');
-            go.disabled = busy || choosing || done || !checked().length;
+            go.disabled = busy || done || wanted || (!choosing && !checked().length);
             again.disabled = busy || choosing || done;
             skip.disabled = busy || !n;
             skip.textContent = (done ? 'Weiter (' : 'Überspringen (') + KEY_SKIP.toUpperCase() + ')';
@@ -293,7 +341,15 @@
                     if (!checked().length) note = 'Kein passendes Fahrzeug gefunden. Lade weitere Fahrzeuge nach und klick auf „FR neu wählen“, oder überspring den Einsatz.';
                 }
             }
-            choosing = false; draw();
+            choosing = false;
+            // Du hast S schon gedrückt: jetzt genau einmal alarmieren, aber nur, wenn wirklich ein Fahrzeug gewählt ist
+            if (wanted && active && !busy && checked().length) {
+                const rest = MIN_PAUSE - (Date.now() - (session.get()?.last || 0));
+                if (rest > 0) await sleep(rest);
+                if (wanted && active && !busy) { wanted = false; alarm(); return; }
+            }
+            wanted = false;
+            draw();
         }
 
         // ---------- Alarmieren und weiter ----------
@@ -303,7 +359,8 @@
         }
         function alarm() {
             const s = session.get();
-            if (!s || busy || choosing || finished()) return;
+            if (!s || busy || finished()) return;
+            if (choosing) { wanted = true; draw(); return; }                               // vormerken, choose() alarmiert dann
             if (!checked().length) { note = 'Es ist noch kein Fahrzeug gewählt.'; draw(); return; }
             if (Date.now() - s.last < MIN_PAUSE) { note = 'Kurz warten, dann noch einmal drücken.'; draw(); return; }
             const following = next()[0];
@@ -321,6 +378,7 @@
             const following = next()[0];
             if (!following) { note = 'Kein weiterer Einsatz offen.'; draw(); return; }
             if (!s.done.includes(id)) { s.skipped.push(id); session.set(s); }
+            wanted = false;                                                                // Überspringen hebt ein vorgemerktes S auf
             leaving('Der nächste Einsatz ließ sich nicht öffnen.');
             location.href = '/missions/' + following.id;
         }
