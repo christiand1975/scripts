@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.26.0
+// @version      2.3.27.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter)
@@ -56,7 +56,7 @@
  *  MODUL 3:   Personal-Übersicht
  *            Zusätzlicher Tab in der Leitstelle: Personal, Ausbildungen und Fahrzeugbindung aller zugehörigen Wachen.
  *  MODUL 4:   MissionShare
- *            Gibt gefilterte Einsätze (Credits, Uhrzeit) im Verband frei, auf Wunsch mit einer Rückmeldung.
+ *            Gibt gefilterte Einsätze (Credits) im Verband frei, auf Wunsch mit einer Rückmeldung.
  *  MODUL 5:   Massenausbau
  *            Baut Erweiterungen für viele Wachen und setzt sie einsatzbereit.
  *  MODUL 6:   Lehrgangszuweiser
@@ -187,7 +187,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.3.26.0';      // muss zur @version im Header passen
+    const VERSION = '2.3.27.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -2694,14 +2694,14 @@
     // Lizenz: unbekannt, vor Veröffentlichung klären.
     // ======================================================================
     // KURZ ERKLÄRT
-    //   Was es tut:   Gibt gefilterte Einsätze (Credits, Uhrzeit) und alle geplanten Einsätze im Verband frei. Auf Wunsch mit Rückmeldung, bei geplanten immer ohne.
+    //   Was es tut:   Gibt gefilterte Einsätze (Credits) und alle geplanten Einsätze im Verband frei. Auf Wunsch mit Rückmeldung, bei geplanten immer ohne.
     //   Wann es lädt: Nur nach Klick auf "Freigeben". Dann nacheinander alle gefilterten und geplanten Einsätze.
     //   Braucht:      jQuery des Spiels. Filter und Texte stellst du im Fenster ein.
     //   Anpassbar:    SHARE_DELAY_MS, filterByMission (Suche nach "★ ANPASSBAR")
     register({
         id: 'missionshare',
         name: 'MissionShare',
-        description: 'Einsätze mit Credit-/Zeit-Filter und Nachricht in der Allianz teilen.',
+        description: 'Einsätze mit Credit-Filter und Nachricht in der Allianz teilen.',
         where: 'Hauptseite (Einsatzliste)',
         match: loc => loc.pathname === '/' && window.top === window,
 
@@ -2787,7 +2787,7 @@
                         </td>
                         <td></td>
                     </tr>
-                    <tr title="Geplante Einsätze (Sicherheitswachen) werden immer mit freigegeben, unabhängig von Credits und Uhrzeit. Eine Nachricht bekommen sie nicht.">
+                    <tr title="Geplante Einsätze (Sicherheitswachen) werden immer mit freigegeben, unabhängig von den Credits. Eine Nachricht bekommen sie nicht.">
                         <td>
                             <strong>
                                 Geplante:
@@ -2796,24 +2796,6 @@
                         <td></td>
                         <td>
                             <small>werden immer mit freigegeben, ohne Nachricht</small>
-                        </td>
-                        <td></td>
-                    </tr>
-                    <tr title="Eins&auml;tze nach Uhrzeit filtern (Haken setzen, um den Filter zu aktivieren)">
-                        <td>
-                            <strong>
-                                Uhrzeit:
-                            </strong>
-                        </td>
-                        <td style="text-align: center;">
-                            <input type="checkbox" id="shMiTimeEnabled" title="Zeitfilter aktiv">
-                        </td>
-                        <td>
-                            <select id="shMiTimeDirection" class="form-control" style="width:100px; height:30px; text-align:center; display:inline-block;">
-                                <option value="before">Vor</option>
-                                <option value="after">Nach</option>
-                            </select>
-                            <input type="time" id="shMiTime" class="form-control" value="04:00" style="width:auto; display:inline-block;">
                         </td>
                         <td></td>
                     </tr>
@@ -2931,7 +2913,7 @@
     const form = new FormData;
 
     (function () {
-        const DEFAULT_SETTINGS = { credits: 0, messages: [{ c: true, m: '' }], time: "04:00", timeDirection: "before", timeEnabled: false };
+        const DEFAULT_SETTINGS = { credits: 0, messages: [{ c: true, m: '' }] };
         // migrate old settings
         try {
             if (localStorage.shMiSettings && !localStorage.shMiSettingsV2) {
@@ -2960,9 +2942,6 @@
         $("#shMiLow").val(data.low);
         $("#shMiHighEnabled").prop('checked', !!data.highEnabled);
         $("#shMiHigh").val(data.high);
-        $("#shMiTimeEnabled").prop('checked', !!data.timeEnabled);   // alte Einstellungen: Zeitfilter aus
-        $("#shMiTime").val(data.time || "04:00");
-        $("#shMiTimeDirection").val(data.timeDirection || "before");
         data.messages.forEach(message => {
             addMessageRow(message.c, message.m);
         });
@@ -2975,10 +2954,6 @@
 
     // credits input event handler
     $("body").on("change" + NS, "#shMiLow, #shMiHigh, #shMiLowEnabled, #shMiHighEnabled", function () {
-        saveSettings();
-    });
-
-    $("body").on("change" + NS, "#shMiTime, #shMiTimeDirection, #shMiTimeEnabled", function () {
         saveSettings();
     });
 
@@ -3106,10 +3081,7 @@
             low: $("#shMiLow").val(),
             highEnabled: $("#shMiHighEnabled").prop('checked'),
             high: $("#shMiHigh").val(),
-            messages: dataArray,
-            timeEnabled: $("#shMiTimeEnabled").prop('checked'),
-            time: $("#shMiTime").val(),
-            timeDirection: $("#shMiTimeDirection").val()
+            messages: dataArray
         }));
     }
 
@@ -3128,7 +3100,7 @@
 
     const shareableIn = list => Array.from($(list + ' div.panel-default:not(.panel-success,.mission_panel_green)').parent());
 
-    // Geplante Einsätze werden immer mit freigegeben, Credit-, Uhrzeit- und Namensfilter gelten hier nicht
+    // Geplante Einsätze werden immer mit freigegeben, Credit- und Namensfilter gelten hier nicht
     const plannedMissions = () => shareableIn(PLANNED_LIST);
 
     // Mission selection
@@ -3139,9 +3111,6 @@
     }
 
     function normalMissions() {
-        // Zeitfilter wird über die Checkbox im Dialog gesteuert
-        const filterByTime = $('#shMiTimeEnabled').prop('checked');
-
         return shareableIn('#mission_list').filter(el => {
             const parsed = parseSortable(el);
             if (!parsed) return false;
@@ -3163,22 +3132,7 @@
                 missionOk = !allowedNorm.length || allowedNorm.includes(normName(parsed.caption));
             }
 
-            // Zeit-Filter
-            let timeOk = true;
-            if (filterByTime) {
-                const createdAt = new Date(parsed.created_at * 1000);
-
-                const [h, m] = ($("#shMiTime").val() || "04:00").split(":");
-                const todayLimit = new Date();
-                todayLimit.setHours(Number(h), Number(m), 0, 0);
-
-                const direction = $("#shMiTimeDirection").val() || "before";
-                timeOk = direction === "before"
-                    ? createdAt <= todayLimit
-                    : createdAt >= todayLimit;
-            }
-
-            return creditsOk && missionOk && timeOk;
+            return creditsOk && missionOk;
         });
     }
 
