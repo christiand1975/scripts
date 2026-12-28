@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.31.0
+// @version      2.3.32.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter)
@@ -192,7 +192,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.3.31.0';      // muss zur @version im Header passen
+    const VERSION = '2.3.32.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -2900,15 +2900,50 @@
         #shMiModal .shMiMessage { width: 21ch; font: 11pt monospace; }
         #shMiModal .btn-shMiMessageRemove { font: 11pt monospace; }
         #shMiModal .btn-shMiMessageAdd { font: 11pt monospace; }
+        /* Handy: schwebender Knopf und Fenster in voller Breite. Schrift 16px, sonst zoomt das iPhone beim Tippen hinein. */
+        #shMiOpenModal { touch-action: manipulation; }
+        #shMiOpenModal.shMiFloat { position: fixed; right: 12px; z-index: 1020; margin: 0; min-height: 48px; padding: 12px 18px;
+            border-radius: 24px; font-size: 16px; line-height: 24px; font-weight: bold; box-shadow: 0 2px 8px rgba(0,0,0,.45); }
+        #shMiOpenModal:not(.shMiFloat) .shMiLabel { display: none; }
+        @media (max-width: 767px) {
+            #shMiModal.modal { padding-top: 0; }
+            #shMiModal .modal-dialog { width: auto !important; margin: 10px; }
+            #shMiModal .modal-header h3 { margin: 0; }
+            #shMiModal #shMiSettingsV2 { width: calc(100% - 20px) !important; }
+            #shMiModal .form-control { width: 100% !important; min-width: 0; font-size: 16px; }
+            #shMiModal .btn-shMiMessageRemove, #shMiModal .btn-shMiMessageAdd { min-width: 36px; padding: 8px 0; }
+            #shMiModal input[type="checkbox"], #shMiModal input[type="radio"] { width: 22px; height: 22px; }
+            #shMiModal .modal-footer { display: flex; gap: 10px; }
+            #shMiModal .modal-footer .btn { flex: 1; min-height: 48px; margin: 0; }
+        }
     `);
 
-    $(".mission-participation-filters").prepend(`<a href="#"
-        class="btn btn-xs btn-default"
+    // PC: Knopf in der Filterleiste der Einsatzliste.
+    // Handy: Dort ist die Liste samt Filterleiste oft ausgeblendet. Der Knopf schwebt deshalb über der Fußleiste,
+    // eine Zeile höher als der Knopf der Schnellanfahrt.
+    const openBtn = $(`<a href="#"
+        class="btn btn-default"
         id="shMiOpenModal"
+        title="Einsätze teilen (MissionShare)"
         data-toggle="modal"
         data-target="#shMiModal">
-        <span class="glyphicon glyphicon-forward"></span>&nbsp;
-    </a>`);
+        <span class="glyphicon glyphicon-forward"></span>&nbsp;<span class="shMiLabel">Teilen</span>
+    </a>`)[0];
+    function placeButton() {
+        const filters = document.querySelector('.mission-participation-filters');
+        // Fußleiste am Handy: im alten und im neuen Design (v2) des Spiels heißt sie verschieden
+        const footerH = Math.max(0, ...['navbar-mobile-footer', 'design-v2-navbar-spacer']
+            .map(id => document.getElementById(id)).filter(el => el && el.getClientRects().length).map(el => el.offsetHeight));
+        const float = footerH > 0 || window.innerWidth < 768 || !filters || !filters.getClientRects().length;
+        const home = float ? document.body : filters;
+        if (openBtn.parentElement !== home) home.prepend(openBtn);
+        openBtn.classList.toggle('shMiFloat', float);
+        openBtn.classList.toggle('btn-xs', !float);
+        openBtn.style.bottom = float ? `calc(${footerH + 72}px + env(safe-area-inset-bottom, 0px))` : '';
+    }
+    placeButton();
+    ctx.on(window, 'resize', placeButton);
+    ctx.interval(placeButton, 5000);          // falls das Spiel Leiste oder Fußleiste erst später aufbaut
 
     // Aufräumen beim Ausschalten
     ctx.onCleanup(() => {
