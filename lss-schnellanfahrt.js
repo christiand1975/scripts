@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Schnellanfahrt
 // @namespace    lss-schnellanfahrt
-// @version      1.28.0
+// @version      1.29.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Stellt im Einsatzfenster die benötigten Fahrzeuge zusammen (nach Einsatzanforderung oder AAO) und führt dich mit einer Taste durch deine eigenen freigegebenen Einsätze, bei denen du noch nicht dabei bist. Jede Auswahl und jede Alarmierung löst du selbst aus.
@@ -807,14 +807,19 @@
                 catch (e) { ctx.log('Einsatzliste ließ sich nicht speichern:', e); }
             }
             // Immer nur einer lädt, auch wenn Toolbox und mehrere Tabs gleichzeitig fragen. Die anderen warten und lesen dann mit.
-            const loadMissions = (force = false) => navigator.locks
-                ? navigator.locks.request('lsstb-einsatzliste', () => loadMissionsNow(force)) : loadMissionsNow(force);
-            async function loadMissionsNow(force) {
+            // base = Nummer der Einsatzart, die gerade gebraucht wird. Fehlt sie in der gespeicherten Liste (z. B. ein Event, das heute
+            // begonnen hat), wird die Liste vorzeitig neu geladen: je Einsatzart höchstens einmal am Tag, frühestens nach einer Stunde.
+            const hasBase = (list, base) => Object.keys(list).some(k => k === base || k.startsWith(base + '-') || k.startsWith(base + '/'));
+            const loadMissions = (force = false, base = '') => navigator.locks
+                ? navigator.locks.request('lsstb-einsatzliste', () => loadMissionsNow(force, base)) : loadMissionsNow(force, base);
+            async function loadMissionsNow(force, base) {
                 ['missions', 'missions2', 'missions3', 'missionsTry', 'missionsTry2', 'missionsTry3'].forEach(k => {     // alte Ablagen aufräumen
                     try { localStorage.removeItem('lsstb.schnellanfahrt.' + k); } catch (e) { /* egal */ }
                 });
                 const old = await readList();
-                if (old && Date.now() - old.t < DAY) return old.list;
+                const miss = Object.fromEntries(Object.entries(old?.miss || {}).filter(([, t]) => Date.now() - t < DAY));       // vergeblich gesucht
+                const reload = old && base && !hasBase(old.list, base) && !miss[base] && Date.now() - old.t > 36e5;
+                if (old && Date.now() - old.t < DAY && !reload) return old.list;
                 // Pause nur nach einem echten Fehler, nicht wenn die Seite während des Ladens gewechselt wurde
                 if (!force && Date.now() - ctx.get('listError', 0) < 6e4) return old?.list || null;
                 let left = false;
@@ -824,13 +829,55 @@
                     if (!res.ok) throw new Error('HTTP ' + res.status);
                     const list = {};
                     Object.values(await res.json()).forEach(m => { list[m.id] = compact(m); });
-                    await writeList({ t: Date.now(), list });
+                    if (base && !hasBase(list, base)) miss[base] = Date.now();
+                    await writeList({ t: Date.now(), list, miss });
                     return list;
                 } catch (e) {
                     if (!left) ctx.set('listError', Date.now());
                     ctx.log('Einsatzliste konnte nicht geladen werden:', e);
                     return old?.list || null;
                 }
+            }
+            // Ersatz, wenn eine Einsatzart gar nicht in der Liste steht: die Hilfeseite dieses einen Einsatzes lesen und 24 Stunden merken.
+            // Name auf der Seite (ohne "Benötigte") -> Anforderung. Unbekanntes wird in der Leiste zum Selbst-Prüfen angezeigt.
+            const PAGE_NAMES = [
+                [/^(lösch|feuerwehr)fahrzeuge?$/i, 'firetrucks'], [/^elw 1$/i, 'battalion_chief_vehicles'], [/^elw 2$/i, 'mobile_command_vehicles'],
+                [/^(drehleitern?|dlk.*)$/i, 'platform_trucks'], [/^rüstwagen/i, 'heavy_rescue_vehicles'], [/^gw-a(temschutz)?$/i, 'mobile_air_vehicles'],
+                [/^gw-öl$/i, 'gwoil'], [/^gw-mess(technik)?$/i, 'gwmess'], [/^gw-gefahrgut$/i, 'hazmat_vehicles'], [/^dekon-p$/i, 'hazmat_dekon'],
+                [/^gw-höhenrettung$/i, 'height_rescue_units'], [/^(schlauchwagen|gw-l2)/i, 'water_tankers'], [/^(fwk|feuerwehrkr[aä]ne?)$/i, 'fwk'],
+                [/^(funkstreifenwagen|fustw)$/i, 'police_cars'], [/^zivilstreifenwagen$/i, 'civil_patrolcar'], [/^fustw \(?dgl\)?$/i, 'police_service_group_leader'],
+                [/^grukw$/i, 'grukw'], [/^lebefkw$/i, 'lebefkw'], [/^gefkw$/i, 'gefkw'], [/^wasserwerfer$/i, 'wasserwerfer'], [/^polizeihubschrauber$/i, 'police_helicopters'],
+                [/^(rtw|rettungswagen)$/i, 'ambulances'], [/^gw-san$/i, 'gw_san'], [/^gkw$/i, 'thw_gkw'], [/^mtw-tz$/i, 'thw_mtwtz'], [/^mzgw \(fgr n\)$/i, 'thw_mzkw'],
+                [/^nea ?50$/i, 'energy_supply'], [/^nea ?200$/i, 'energy_supply_2'], [/^boote?$/i, 'boats'], [/^gw-taucher$/i, 'diver_units'],
+            ];
+            function parsePage(html) {
+                const m = { r: {}, name: '', e: [], staff: {}, edu: {}, pump: 0, care: 0, careStaff: false, p: 0, nef: 0, g: 0, ch: {}, f: [] };
+                const doc = new DOMParser().parseFromString(html, 'text/html');
+                m.name = (doc.querySelector('h1')?.textContent || '').trim();
+                doc.querySelectorAll('table tr').forEach(row => {
+                    const [a, b] = [...row.querySelectorAll('td')].map(x => x.textContent.replace(/\s+/g, ' ').trim());
+                    const n = /^[\d.]+$/.test(b || '') ? Number(b.replace(/\./g, '')) : 0;
+                    if (!a || !n) return;
+                    const need = a.match(/^Benötigte[rsn]? (.+)$/i);
+                    if (need) { const hit = PAGE_NAMES.find(([rx]) => rx.test(need[1])); m.r[hit ? hit[1] : need[1]] = n; }
+                    else if (/^Maximale Patientenanzahl/i.test(a)) m.p = n;
+                    else if (/^NEF Anforderungswahrscheinlichkeit/i.test(a)) { m.nef = n; m.ch.nef = n; }
+                    else if (/^RTH Anforderungswahrscheinlichkeit/i.test(a)) m.ch.helicopter = n;
+                    else if (/^Max.*Gefangene/i.test(a)) m.g = n;
+                    else if (/^Wasser abzupumpen/i.test(a)) m.pump = n;
+                });
+                return Object.keys(m.r).length || m.p ? m : null;          // nichts Brauchbares gefunden: dann lieber die AAO
+            }
+            async function loadPage(href, key) {
+                const pages = Object.fromEntries(Object.entries(ctx.get('hilfeseiten', {})).filter(([, x]) => Date.now() - x.t < DAY));
+                if (pages[key]) return pages[key].m;
+                try {
+                    const res = await fetch(href);
+                    if (!res.ok) throw new Error('HTTP ' + res.status);
+                    pages[key] = { t: Date.now(), m: parsePage(await res.text()) };
+                    ctx.set('hilfeseiten', pages);
+                    return pages[key].m;
+                } catch (e) { ctx.log('Hilfeseite nicht lesbar:', e); return null; }
             }
             // Eigene Fahrzeugtypen: Bestand der letzten 24 Stunden, dazu alles, was in Einsatzfenstern zu sehen war
             function readOwned() {
@@ -870,8 +917,9 @@
                     if (types.size) {
                         ctx.set('typen', { t: Date.now(), full: true, list: [...types] });
                         ctx.set('pferde', horses);
+                        ctx.set('typenFehler', '');
                     }
-                } catch (e) { ctx.log('Fahrzeugbestand nicht geladen:', e); }
+                } catch (e) { ctx.log('Fahrzeugbestand nicht geladen:', e); ctx.set('typenFehler', String(e?.message || e).slice(0, 80)); }
             }
 
             // Reiter einlesen: Personalliste jeder Wache mit Pferdetransportern, einmal am Tag, nacheinander und mit Pause.
@@ -1080,6 +1128,7 @@
                 let rawNeeds = null, missionList = null;          // Einsatz ohne Ausbreitung und die ganze Einsatzliste
                 let near = false;           // true = genaue Variante fehlt in der Einsatzliste, ähnlichste genommen
                 let needs = null;           // Anforderungen dieses Einsatzes, null = noch nicht geladen oder unbekannt
+                let source = '-';           // woher der Bedarf kommt: 'Liste' oder 'Hilfeseite'
                 let listState = 'lädt';     // Einsatzliste: 'lädt', 'da' oder 'fehlt'
                 const byNeed = () => method === 'bedarf' && listState !== 'fehlt';
                 let chosenAt = 0;           // Zeitpunkt von "AAO wählen", 0 = noch nicht gewählt
@@ -1602,6 +1651,7 @@
                 }
                 // Prüfbericht: alles, was man zum Suchen eines Fehlers braucht, als Text in die Zwischenablage. Er wird nirgendwohin gesendet.
                 async function copyReport() {
+                    const listInfo = await readList();
                     const perType = list => {
                         const n = {};
                         list.forEach(v => { n[v.type] = (n[v.type] || 0) + 1; });
@@ -1610,8 +1660,9 @@
                     const all = uniqueBoxes($$('.vehicle_checkbox')).map(readBox);
                     const game = $('#missing_text');
                     const lines = [
-                        `Schnellanfahrt-Prüfbericht 1.28.0`,
+                        `Schnellanfahrt-Prüfbericht 1.29.0`,
                         `Einsatz: ${title} | Art ${helpId ? helpId[1] : '?'} | Variante "${overlay}" "${extraOverlays}"${near ? ' (ähnliche genommen)' : ''}`,
+                        `Bedarf aus: ${source}, Liste geladen: ${listInfo?.t ? new Date(listInfo.t).toLocaleString('de-DE') : 'nie'}, ${Object.keys(listInfo?.list || {}).length} Einträge`,
                         `Methode: ${method} (${listState}) | Ausbreitung: ${spreadMode} ${needs?.spread ? needs.spread.used.join(', ') : ''}`,
                         `Angaben im Spiel: ${JSON.stringify(rawNeeds)}`,
                         `Leiste: ${text.innerText.replace(/\s+/g, ' ')}`,
@@ -1622,6 +1673,7 @@
                         `Gefangene: ${prisonersNow()}, laut Liste möglich: ${needs?.g || 0}`,
                         `Patienten: ${patientsNow()}, davon fordern RTH: ${rthCalled()}, RTH-Wahrscheinlichkeit: ${Number(needs?.ch?.helicopter) || 0} %`,
                         `Eigene Fahrzeugtypen: ${owned ? [...owned].sort((x, y) => x - y).join(' ') : 'noch unbekannt'}`,
+                        `Fehler beim Laden des Bestands: ${ctx.get('typenFehler', '') || 'keiner'}`,
                         `Reiter: ${JSON.stringify(Object.fromEntries(Object.entries(ctx.get('reiterAuto', {})).map(([b, w]) => [b, { v: w.v, ohne: w.loose }])))}`,
                         `Fehlt laut Spiel: ${game ? game.innerText.replace(/\s+/g, ' ').trim() : 'keine Angabe'}`,
                         `Ablauf: ${protocol.join(' | ') || 'noch nichts gewählt'}`,
@@ -1694,11 +1746,16 @@
                     useRiders();
                     emptyKeys = ctx.get('leer', {});
                     rememberTypes([...new Set($$('.vehicle_checkbox').flatMap(b => [b.getAttribute('vehicle_type_id'), ...readBox(b).gear.map(g => 'g:' + g)]).filter(Boolean))]);
-                    return loadMissions(force).then(list => {
-                        const hit = list && helpId ? findMission(list, helpId[1], overlay, extraOverlays) : null;
-                        missionList = list;
+                    return loadMissions(force, helpId ? helpId[1] : '').then(async list => {
+                        let hit = list && helpId ? findMission(list, helpId[1], overlay, extraOverlays) : null;
+                        source = hit ? 'Liste' : '-';
+                        if (!hit && helpId) {
+                            const m = await loadPage($('#mission_help').getAttribute('href'), [helpId[1], overlay, extraOverlays].join('|'));
+                            if (m) { hit = { m, near: false }; source = 'Hilfeseite'; }
+                        }
+                        missionList = list || {};
                         rawNeeds = hit ? hit.m : null;
-                        needs = hit ? withExpansion(rawNeeds, list, spreadMode) : null;
+                        needs = hit ? withExpansion(rawNeeds, list || {}, spreadMode) : null;
                         near = !!hit?.near;
                         listState = needs ? 'da' : 'fehlt';
                         if (method === 'bedarf') {
