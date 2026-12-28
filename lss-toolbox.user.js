@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.27.0
+// @version      2.3.28.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter)
@@ -21,7 +21,8 @@
  *
  * QUELLEN UND AUTOREN DER MODULE (Details jeweils beim Modul)
  *  - Eigene Module: Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht,
- *    Massenausbau, Kauf -> Zuweisungs-Tab, Einstellungsphase-Automat, Wachen-Ausstatter
+ *    Massenausbau, Kauf -> Zuweisungs-Tab, Einstellungsphase-Automat, Wachen-Ausstatter,
+ *    First-Responder-Automat (drückt den Knopf von [LSS]FirstResponderReloaded, SaibotH; kein Fremdcode enthalten)
  *  - Lehrgangszuweiser: neu aufgebaut, Grundidee [LSS] Schooling Assigner (BOS-Ernie)
  *  - Personalzuweiser: BOS-Ernie / leeSalami (v2.6.8)
  *  - Personalbeschaffer: BOS-Ernie, angepasst (Gr1su)
@@ -40,6 +41,7 @@
  * FAIR USE
  *  Aktionen laufen nach Klick bzw. mit Pausen zwischen den Requests.
  *  Der Einstellungsphase-Automat läuft zeitgesteuert (Intervall einstellbar).
+ *  Der First-Responder-Automat ist ab Werk aus und läuft nur nach Klick auf Start.
  */
 
 /*
@@ -81,6 +83,8 @@
  *            Tabelle: welcher Fahrzeugtyp ist wie oft in welchem Status. Jede Zahl öffnet die Fahrzeugliste.
  *  MODUL 16:  Wachen-Ausstatter
  *            Kauft die Fahrzeuge einer Vorlage-Wache für andere Wachen nach und weist ausgebildetes Personal zu.
+ *  MODUL 17:  First-Responder-Automat
+ *            Arbeitet nach manuellem Start Einsätze ab: First Responder, Taste S, nächster Einsatz.
  *  NEUES MODUL        Vorlage für ein weiteres Modul
  *  START              Update-Hinweis und Start der Module
  *
@@ -121,7 +125,7 @@
  *      im "Dashboard" des LSS-Manager V4 (CC BY-NC-SA 4.0). Übernommen sind nur Idee und Aufbau
  *      (Status-Kästchen über dem Funk, Tabelle Fahrzeugtyp × Status mit Fahrzeuglisten); der Code
  *      ist eigenständig geschrieben, LSSM-Code ist nicht enthalten.
- *  - Eigene Module (1, 2, 3, 5, 7, 8, 16): siehe oben, Lizenz noch offen.
+ *  - Eigene Module (1, 2, 3, 5, 7, 8, 16, 17): siehe oben, Lizenz noch offen.
  *  - @require API-Speicher (greasyfork.org/scripts/516844): Lizenz siehe dort.
  *
  * ---------------------------------------------------------------------------
@@ -187,7 +191,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.3.27.0';      // muss zur @version im Header passen
+    const VERSION = '2.3.28.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -11222,6 +11226,285 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 document.getElementById('lsstb-wa-menu')?.remove();
             });
             return { open };
+        },
+    });
+
+    // ======================================================================
+    // MODUL 17: First-Responder-Automat
+    // Herkunft: eigenes Modul (Gr1su), mit KI-Unterstützung erstellt (Claude).
+    // Arbeitet nach dem Start Einsatz für Einsatz ab: First Responder auslösen, dann Taste S (alarmieren und weiter).
+    // Braucht das Script [LSS]FirstResponderReloaded (SaibotH), dessen Knopf hier nur gedrückt wird.
+    // ======================================================================
+    // KURZ ERKLÄRT
+    //   Was es tut:   Drückt im offenen Einsatz "First Responder", danach die Taste S, und macht beim nächsten Einsatz weiter.
+    //   Wann es lädt: Nur nach Klick auf Start. Läuft bis Stopp, Höchstzahl oder bis das Einsatzfenster geschlossen wird.
+    //   Braucht:      [LSS]FirstResponderReloaded, fertig eingestellt. Der Spiel-Tab darf im Hintergrund liegen.
+    //   Anpassbar:    DEFAULTS und KEY (Suche nach "★ ANPASSBAR")
+    register({
+        id: 'fr-automat',
+        name: 'First-Responder-Automat',
+        description: 'Arbeitet nach manuellem Start Einsätze ab: First Responder, Taste S, nächster Einsatz. Achtung: automatisiertes Spielen, bitte vorher die Spielregeln prüfen.',
+        where: 'Startseite',
+        defaultEnabled: false,
+        match: loc => loc.pathname === '/' && IS_TOP,
+
+        init(ctx) {
+            // ★ ANPASSBAR: Startwerte. Sie gelten nur, solange im Spiel nichts eingestellt ist, dort geht es einfacher.
+            const DEFAULTS = {
+                max: 50,          // nach so vielen Alarmierungen anhalten
+                pauseS: 2,        // Pause vor jedem Einsatz in Sekunden
+                roundMin: 5,      // Pause nach einer kompletten Runde in Minuten, 0 = dann anhalten
+            };
+            // ★ ANPASSBAR: Taste, die nach dem First Responder gedrückt wird (ein Kleinbuchstabe).
+            const KEY = 's';
+            const LIMITS = { max: [1, 1000], pauseS: [1, 60], roundMin: [0, 120] };
+            const NEXT = '#mission_next_mission_btn';
+            const ALERT_NEXT = '#alert_next_btn, .alert_next';
+
+            const getCfg = () => {
+                const saved = ctx.get('cfg', {}), c = {};
+                Object.entries(LIMITS).forEach(([k, [lo, hi]]) => {
+                    const n = saved[k] === null || saved[k] === undefined || saved[k] === '' ? NaN : Number(saved[k]);
+                    c[k] = Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : DEFAULTS[k];
+                });
+                return c;
+            };
+
+            // ── Zeitgeber: Browser bremsen Timer in Hintergrund-Tabs, in einem Worker laufen sie normal weiter ──
+            const waiting = new Map();
+            let worker = null, sleepId = 0;
+            const wake = id => { const fn = waiting.get(id); waiting.delete(id); if (fn) fn(); };
+            try {
+                const url = URL.createObjectURL(new Blob(['onmessage=e=>setTimeout(()=>postMessage(e.data.id),e.data.ms)'], { type: 'text/javascript' }));
+                worker = new Worker(url);
+                worker.onmessage = e => wake(e.data);
+                worker.onerror = () => { ctx.warn('Worker nicht verfügbar, im Hintergrund läuft es langsamer.'); };
+                ctx.onCleanup(() => { worker.terminate(); URL.revokeObjectURL(url); });
+            } catch (e) { ctx.warn('Worker nicht verfügbar, im Hintergrund läuft es langsamer.', e); }
+            // Zusätzlich ein normaler Timer, falls der Worker gesperrt ist. Wer zuerst fertig ist, zählt.
+            const rawSleep = ms => new Promise(resolve => {
+                const id = ++sleepId;
+                waiting.set(id, resolve);
+                if (worker) worker.postMessage({ id, ms });
+                setTimeout(wake, ms, id);
+            });
+
+            // ── Ablauf ──
+            class Halt extends Error {}
+            let job = null;                              // laufender Durchgang, null = aus
+            const sleep = async (j, ms) => {
+                const end = Date.now() + ms;
+                do {
+                    await rawSleep(Math.max(0, Math.min(500, end - Date.now())));
+                    if (job !== j) throw new Halt('Gestoppt');
+                } while (Date.now() < end);
+            };
+            async function until(j, test, ms) {
+                const end = Date.now() + ms;
+                for (;;) {
+                    const r = test();
+                    if (r) return r;
+                    if (Date.now() >= end) return null;
+                    await sleep(j, 200);
+                }
+            }
+
+            // Offenes Einsatzfenster (Lightbox) suchen
+            function mission() {
+                for (const f of document.querySelectorAll('iframe')) {
+                    try {
+                        if (!f.getClientRects().length) continue;
+                        const win = f.contentWindow, doc = f.contentDocument;
+                        const m = win.location.pathname.match(/^\/missions\/(\d+)/);
+                        if (m && doc && doc.body) return { id: m[1], win, doc };
+                    } catch (e) { /* fremde Seite */ }
+                }
+                return null;
+            }
+            const frameOpen = () => [...document.querySelectorAll('iframe')].some(f => {
+                try { return f.getClientRects().length > 0 && !!f.contentWindow.location.pathname; } catch (e) { return false; }
+            });
+
+            // Erster offener Einsatz der Liste, bei dem du noch nicht dabei bist
+            function openFirst() {
+                const id = [...document.querySelectorAll('.missionSideBarEntry[id^="mission_"]')]
+                    .filter(el => el.getClientRects().length)
+                    .map(el => (el.id.match(/^mission_(\d+)$/) || [])[1])
+                    .find(x => x && !document.querySelector('#mission_participant_' + x + ':not(.hidden)'));
+                if (!id || typeof window.lightboxOpen !== 'function') return false;
+                window.lightboxOpen('/missions/' + id);
+                return true;
+            }
+
+            // Knopf des First Responders: eigener Knopf oder, falls dort eine AAO eingestellt ist, diese AAO
+            function frButton(doc) {
+                const own = doc.getElementById('frrAlertButton');
+                if (own) return own;
+                const prev = doc.getElementById('frrOpenModal')?.previousElementSibling;
+                const avail = prev && (prev.matches('[id^="available_aao_"]') ? prev : prev.querySelector('[id^="available_aao_"]'));
+                return avail ? doc.getElementById('aao_' + avail.id.replace('available_aao_', '')) : null;
+            }
+
+            function pressKey(m) {
+                const upper = KEY.toUpperCase(), code = upper.charCodeAt(0);
+                ['keydown', 'keypress', 'keyup'].forEach(type => {
+                    const n = type === 'keypress' ? KEY.charCodeAt(0) : code;
+                    const ev = new m.win.KeyboardEvent(type, { key: KEY, code: 'Key' + upper, bubbles: true, cancelable: true });
+                    // keyCode/which sind veraltet, das Spiel kann sie aber noch auswerten
+                    Object.entries({ keyCode: n, which: n, charCode: type === 'keypress' ? n : 0 })
+                        .forEach(([k, v]) => Object.defineProperty(ev, k, { get: () => v }));
+                    m.doc.body.dispatchEvent(ev);
+                });
+            }
+
+            // Merkt sich, ob die Einsatzseite verlassen wird (schon beim Absenden, nicht erst bei der Antwort)
+            function watchLeave(m) {
+                let left = false;
+                m.win.addEventListener('beforeunload', () => { left = true; });
+                m.win.addEventListener('pagehide', () => { left = true; });
+                return () => { if (left) return true; const n = mission(); return !n || n.doc !== m.doc; };
+            }
+
+            async function goNext(j, m, left) {
+                const btn = m.doc.querySelector(NEXT);
+                if (!btn) throw new Halt('Angehalten: kein Knopf für den nächsten Einsatz gefunden');
+                btn.click();
+                if (!await until(j, left, 10000)) throw new Halt('Angehalten: Der nächste Einsatz öffnet sich nicht');
+            }
+
+            // Nach der Pause neu bei der Einsatzliste anfangen
+            async function endRound(j, cfg) {
+                if (!cfg.roundMin) throw new Halt('Fertig: Runde beendet');
+                const end = Date.now() + cfg.roundMin * 60000;
+                while (Date.now() < end) {
+                    say('Runde beendet, weiter in ' + Math.ceil((end - Date.now()) / 60000) + ' Min.');
+                    await sleep(j, Math.min(5000, end - Date.now()));
+                }
+                j.visited.clear();
+                j.last = null;
+                if (openFirst()) { j.oldDoc = mission()?.doc || null; await sleep(j, 3000); return true; }
+                return false;                            // gerade kein passender Einsatz: noch eine Pause
+            }
+
+            async function step(j) {
+                const cfg = getCfg();
+                // Fertig geladene Einsatzseite abwarten, die nicht mehr die alte ist
+                const m = await until(j, () => {
+                    const x = mission();
+                    return x && x.doc !== j.oldDoc && x.doc.readyState === 'complete' ? x : null;
+                }, 60000);
+                if (!m) throw new Halt(frameOpen() ? 'Angehalten: Es wurde kein weiterer Einsatz geladen' : 'Angehalten: Einsatzfenster geschlossen');
+                const left = watchLeave(m);
+                const finish = action => { j.oldDoc = m.doc; j.last = { id: m.id, action }; };
+
+                // Nach dem Alarm wieder derselbe Einsatz (z. B. Personal fehlt): einfach weiter
+                if (j.last && j.last.id === m.id && j.last.action === 'alarm') {
+                    say('Einsatz ' + m.id + ': kein Wechsel nach dem Alarm, gehe weiter');
+                    await sleep(j, cfg.pauseS * 1000);
+                    if (!left()) await goNext(j, m, left);
+                    return finish('next');
+                }
+                if (j.visited.has(m.id)) {
+                    while (!await endRound(j, cfg)) { /* nächste Pause */ }
+                    return;
+                }
+                if (j.alarms >= cfg.max) throw new Halt('Fertig: Höchstzahl erreicht');
+                j.visited.add(m.id);
+                say('Einsatz ' + m.id + ' …');
+                await sleep(j, cfg.pauseS * 1000);
+
+                if (m.doc.querySelector('.mission-success')) {
+                    if (!left()) await goNext(j, m, left);
+                    return finish('next');
+                }
+                const btn = await until(j, () => left() || frButton(m.doc), 30000);
+                if (!btn) throw new Halt('Angehalten: First Responder nicht gefunden (Script installiert und aktiv?)');
+                if (btn === true) return finish('next');                       // du hast selbst weitergeklickt
+                await until(j, () => left() || m.doc.querySelector('.vehicle_checkbox'), 5000);
+                if (left()) return finish('next');
+
+                btn.click();
+                // Findet der First Responder nichts oder bist du schon dort, springt er selbst zum nächsten Einsatz
+                await until(j, () => left() || m.doc.querySelector('.vehicle_checkbox:checked'), 4000);
+                if (left()) return finish('next');
+                if (!m.doc.querySelector('.vehicle_checkbox:checked')) {
+                    await goNext(j, m, left);
+                    return finish('next');
+                }
+                await sleep(j, 500);
+                if (!left()) {
+                    pressKey(m);
+                    if (!await until(j, left, 5000)) {
+                        // Taste ohne Wirkung: denselben Knopf im Spiel drücken
+                        const alertBtn = m.doc.querySelector(ALERT_NEXT);
+                        if (!alertBtn) throw new Halt('Angehalten: Taste ' + KEY.toUpperCase() + ' hat nicht reagiert');
+                        ctx.warn('Taste ohne Wirkung, nutze den Alarm-Knopf');
+                        alertBtn.click();
+                        if (!await until(j, left, 10000)) throw new Halt('Angehalten: Alarm wurde nicht abgeschickt');
+                    }
+                }
+                j.alarms++;
+                finish('alarm');
+            }
+
+            async function start() {
+                if (job) return;
+                const j = job = { alarms: 0, visited: new Set(), last: null, oldDoc: null };
+                draw();
+                let end = '';
+                try {
+                    say('Startet …');
+                    if (!mission() && !openFirst()) throw new Halt('Kein offener Einsatz gefunden');
+                    while (job === j) await step(j);
+                } catch (e) {
+                    end = e instanceof Halt ? e.message : 'Fehler: ' + e.message;
+                    if (!(e instanceof Halt)) ctx.error(e);
+                }
+                if (job && job !== j) return;            // inzwischen neu gestartet
+                job = null;
+                draw();
+                say(end + ' (' + j.alarms + ' alarmiert)', false);
+            }
+            const stop = () => { job = null; draw(); };
+
+            // ── Bedienfeld unten in der Mitte, liegt über dem Einsatzfenster, damit Stopp immer erreichbar ist ──
+            const cfg0 = getCfg();
+            const field = (k, label) => '<label style="display:block;margin:2px 0;font-weight:normal">' + label + ': <input type="number" min="' + LIMITS[k][0] + '" max="' + LIMITS[k][1] +
+                '" data-k="' + k + '" value="' + cfg0[k] + '" style="width:60px;color:#222"></label>';
+            const box = document.createElement('div');
+            box.id = 'tb-fra';
+            box.style.cssText = 'position:fixed;left:50%;bottom:8px;transform:translateX(-50%);z-index:2147483000;font:12px "Segoe UI",sans-serif;' +
+                'color:#e8eaf6;background:#1a1a2e;border:1px solid #2d2d5e;border-radius:8px;padding:4px 8px';
+            box.innerHTML =
+                '<div id="tb-fra-cfg" style="display:none;margin-bottom:4px">' +
+                field('max', 'Höchstzahl Alarme') + field('pauseS', 'Pause je Einsatz (Sek.)') + field('roundMin', 'Pause nach Runde (Min., 0 = Stopp)') + '</div>' +
+                '<button type="button" class="btn btn-xs btn-success" id="tb-fra-go"></button> ' +
+                '<button type="button" class="btn btn-xs btn-default" id="tb-fra-set" title="Einstellungen">⚙</button> ' +
+                '<span id="tb-fra-status">bereit</span>';
+            document.body.appendChild(box);
+            ctx.onCleanup(() => { job = null; box.remove(); });
+
+            const go = box.querySelector('#tb-fra-go');
+            const statusEl = box.querySelector('#tb-fra-status');
+            function say(text, count = true) {
+                statusEl.textContent = text + (count && job ? ' · ' + job.alarms + '/' + getCfg().max : '');
+            }
+            function draw() {
+                go.textContent = job ? '■ Stopp' : '▶ FR-Automat';
+                go.className = 'btn btn-xs ' + (job ? 'btn-danger' : 'btn-success');
+            }
+            draw();
+            ctx.on(go, 'click', () => { if (job) stop(); else start(); });
+            ctx.on(box.querySelector('#tb-fra-set'), 'click', () => {
+                const p = box.querySelector('#tb-fra-cfg');
+                p.style.display = p.style.display === 'none' ? '' : 'none';
+            });
+            ctx.on(box, 'change', e => {
+                const k = e.target.dataset?.k;
+                if (!k) return;
+                ctx.set('cfg', { ...ctx.get('cfg', {}), [k]: e.target.value });
+                e.target.value = getCfg()[k];            // ungültige Eingabe sichtbar korrigieren
+            });
         },
     });
 
