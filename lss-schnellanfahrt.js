@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Schnellanfahrt
 // @namespace    lss-schnellanfahrt
-// @version      1.27.0
+// @version      1.28.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Stellt im Einsatzfenster die benötigten Fahrzeuge zusammen (nach Einsatzanforderung oder AAO) und führt dich mit einer Taste durch deine eigenen freigegebenen Einsätze, bei denen du noch nicht dabei bist. Jede Auswahl und jede Alarmierung löst du selbst aus.
@@ -52,8 +52,8 @@
  * WAS DAS SCRIPT ABSICHTLICH NICHT TUT
  *  - Nichts läuft von allein. Ohne deinen Tastendruck oder Klick passiert nichts.
  *  - Eine gedrückt gehaltene Taste zählt nur einmal.
- *  - Keine Dauerabfragen. Eigene Abfragen: einmal am Tag die Liste der Einsatzanforderungen und der eigene Fahrzeugbestand, einmalig
- *    der Typ von Zugfahrzeugen, die das Spiel nicht auflistet (danach gemerkt).
+ *  - Keine Dauerabfragen. Eigene Abfragen: einmal am Tag die Liste der Einsatzanforderungen und der eigene Fahrzeugbestand,
+ *    die Personallisten der eigenen Wachen mit Pferdetransportern (Reiter zählen), einmalig der Typ von Zugfahrzeugen, die das Spiel nicht auflistet (danach gemerkt).
  *    Alles andere läuft über die Knöpfe des Spiels.
  */
 
@@ -158,10 +158,6 @@
                 // Das bleibt im Browser gespeichert und übersteht Updates. Zu jedem THW-Boot fährt dann immer eins davon mit.
                 crew: { 64: 6, 66: 2, 67: 2, 68: 2 },
             };
-            // ★ ANPASSBAR: Personal mit Reiterstaffel-Ausbildung je Fahrzeugtyp. Der Einsatz verlangt Pferde UND ebenso viele Reiter.
-            //   134 = Pferdetransporter klein (mindestens 2 Reiter sind Pflicht). Beim Pferdetransporter groß (135) und beim Zugfahrzeug (137)
-            //   ist keine Ausbildung vorgeschrieben. Sind deine ausgebildet, bitte NICHT hier eintragen, sondern im Einsatz über den Knopf "Reiter".
-            const RIDERS = { 134: 2 };
             // ★ ANPASSBAR: Mindestpersonal. Das Spiel nennt nur einen Durchschnitt und verlangt im Einsatz mal mehr, mal weniger.
             //   1.5 = rechnet mit 50 % mehr als dem Durchschnitt, 1 = nur der Durchschnitt, 0 = Personal nicht beachten.
             //   Gerechnet wird mit voll besetzten Fahrzeugen.
@@ -395,6 +391,7 @@
             const NO_VEHICLE = new Set(['possible_patient', 'possible_patient_min', 'duration', 'care_affected_people_min',
                 'care_affected_people_max', 'care_includes_staff_members', 'max_civil_patrol_replace_police_cars']);
             const HORSES = { 134: 2, 135: 4, 136: 2 };
+            const HORSE_TYPES = [134, 135, 137];          // Fahrzeuge der Reiterstaffel mit Besatzung
             // Sonderlöschmittel je Fahrzeugtyp in Litern
             const FOAM = {
                 0: 150, 1: 150, 6: 150, 7: 150, 8: 150, 9: 150, 17: 150, 18: 150, 19: 150, 20: 150, 21: 150, 22: 750,
@@ -555,7 +552,10 @@
 
             // So viele Leute mit Reiterstaffel-Ausbildung verlangt der Einsatz
             const IS_RIDER_EDU = /^reiterstaffel/i;
-            let riderCrew = { ...RIDERS };                               // dazu die eigenen Einträge (setzt das Einsatzfenster)
+            // Ausgebildete Reiter je eigenem Fahrzeug: { Fahrzeugnummer: Leute }, einmal am Tag aus den Personallisten der Wachen gelesen.
+            let riderMap = {};
+            // Der Pferdetransporter klein (134) fährt nie ohne 2 Reiter, das gilt auch für Kollegen und noch nicht eingelesene Fahrzeuge.
+            const ridersIn = v => Math.min(CREW[v.type] || 0, Math.max(riderMap[v.id] || 0, v.type === 134 ? 2 : 0));
             const ridersNeeded = m => Math.max(0, ...Object.entries(m.edu || {}).filter(([k]) => IS_RIDER_EDU.test(k)).map(([, n]) => Number(n) || 0));
 
             // Fahrzeuge auswählen. free = freie Fahrzeuge, nächstes zuerst. there = schon gewählt, unterwegs oder vor Ort.
@@ -591,12 +591,15 @@
                 // Reiter zuerst: Ihre Transporter zählen danach schon bei den Pferden mit. Fahrzeuge mit den meisten Reitern zuerst.
                 const riders = ridersNeeded(m);
                 if (riders) {
-                    const trained = () => [...there, ...chosen].reduce((t, v) => t + (riderCrew[v.type] || 0), 0);
-                    const types = Object.keys(riderCrew).map(Number).sort((a, b) => riderCrew[b] - riderCrew[a]);
-                    for (const t of types) for (const v of pool) { if (trained() >= riders) break; if (v.type === t) take(v); }
+                    const trained = () => [...there, ...chosen].reduce((t, v) => t + ridersIn(v), 0);
+                    // Erst die Fahrzeuge der Reiterstaffel, dann andere mit Reitern an Bord (z. B. GruKw), bei Gleichstand das nächste
+                    const horse = v => Number(HORSE_TYPES.includes(v.type));
+                    const able = [...pool].filter(v => ridersIn(v) > 0).sort((a, b) => horse(b) - horse(a) || ridersIn(b) - ridersIn(a));
+                    for (const v of able) { if (trained() >= riders) break; take(v); }
                     if (trained() < riders) {
-                        missing.push({ text: `${riders - trained()} Reiter (Tipp: Knopf „Reiter“)`, optional: false,
-                            load: worthLoading('reiter') && (!owned || types.some(t => owned.has(String(t)))), key: 'reiter' });
+                        const known = Object.keys(riderMap).length > 0;
+                        missing.push({ text: `${riders - trained()} Reiter${known ? '' : ' (Tipp: Knopf „Reiter einlesen“)'}`, optional: false,
+                            load: worthLoading('reiter') && (!owned || owned.has('134') || known), key: 'reiter' });
                     }
                 }
                 let wantMore = false;                                    // lohnt sich Nachladen, obwohl nichts fehlt?
@@ -843,9 +846,10 @@
                 if (fresh.length) { ctx.set('typen', { ...mine, list: [...mine.list, ...fresh] }); readOwned(); }
             }
             // Bestand einmal am Tag im Spiel-Tab laden, seitenweise. Gemerkt werden nur die Typ-Nummern.
-            async function loadOwned() {
+            async function loadOwned(force = false) {
                 const mine = ctx.get('typen', null);
-                if (mine?.full && Date.now() - mine.t < DAY) return;
+                if (!force && mine?.full && Date.now() - mine.t < DAY && ctx.get('pferde', null)) return;
+                const horses = [];                                       // Fahrzeuge der Reiterstaffel: [Nummer, Wache]
                 const types = new Set((mine?.list || []).filter(x => x.startsWith('g:')));
                 let url = '/api/v2/vehicles?limit=10000';
                 try {
@@ -853,15 +857,67 @@
                         const res = await fetch(url);
                         if (!res.ok) throw new Error('HTTP ' + res.status);
                         const d = await res.json();
-                        Object.values(d.result || {}).forEach(v => types.add(String(v.vehicle_type ?? v.vehicle_type_id)));
+                        Object.values(d.result || {}).forEach(v => {
+                            const type = v.vehicle_type ?? v.vehicle_type_id;
+                            types.add(String(type));
+                            if (HORSE_TYPES.includes(Number(type)) && v.building_id) horses.push([v.id, v.building_id]);
+                        });
                         const next = d.paging?.next_page;
                         const u = next ? new URL(next, location.origin) : null;
                         url = u ? u.pathname + u.search : null;
                         if (url) await new Promise(done => setTimeout(done, 500));
                     }
-                    if (types.size) ctx.set('typen', { t: Date.now(), full: true, list: [...types] });
+                    if (types.size) {
+                        ctx.set('typen', { t: Date.now(), full: true, list: [...types] });
+                        ctx.set('pferde', horses);
+                    }
                 } catch (e) { ctx.log('Fahrzeugbestand nicht geladen:', e); }
             }
+
+            // Reiter einlesen: Personalliste jeder Wache mit Pferdetransportern, einmal am Tag, nacheinander und mit Pause.
+            // Gezählt wird, wer die Ausbildung hat UND einem Fahrzeug fest zugewiesen ist. Gemerkt wird nach jeder Wache,
+            // ein Neuladen der Seite macht also dort weiter, wo es aufgehört hat.
+            function parseRiders(html) {
+                const v = {};
+                let loose = 0;                                           // ausgebildet, aber keinem Fahrzeug zugewiesen
+                const doc = new DOMParser().parseFromString(html, 'text/html');
+                const table = doc.querySelector('#personal_table');
+                if (!table) throw new Error('Personalliste nicht gefunden');
+                table.querySelectorAll('tbody tr').forEach(row => {
+                    let keys = [];
+                    try { keys = JSON.parse(row.getAttribute('data-filterable-by') || '[]'); } catch (e) { /* egal */ }
+                    if (!Array.isArray(keys) || !keys.includes('police_horse')) return;
+                    const link = [...row.querySelectorAll('a[href*="/vehicles/"]')].map(a => a.getAttribute('href').match(/\/vehicles\/(\d+)\/?$/)).find(Boolean);
+                    if (link) v[link[1]] = (v[link[1]] || 0) + 1; else loose++;
+                });
+                return { v, loose };
+            }
+            const useRiders = () => { riderMap = Object.assign({}, ...Object.values(ctx.get('reiterAuto', {})).map(w => w.v)); };
+            async function loadRidersNow(force, onStep) {
+                const stations = [...new Set((ctx.get('pferde', null) || []).map(x => String(x[1])))];
+                const old = ctx.get('reiterAuto', {});
+                const data = Object.fromEntries(stations.filter(b => old[b]).map(b => [b, old[b]]));       // verkaufte Wachen vergessen
+                const todo = stations.filter(b => force || !data[b] || Date.now() - data[b].t > DAY);
+                let failed = 0;
+                for (const [i, b] of todo.entries()) {
+                    onStep?.(i + 1, todo.length);
+                    if (i) await new Promise(done => setTimeout(done, 500));
+                    try {
+                        const res = await fetch('/buildings/' + b + '/personals');
+                        if (!res.ok) throw new Error('HTTP ' + res.status);
+                        data[b] = { t: Date.now(), ...parseRiders(await res.text()) };
+                        ctx.set('reiterAuto', data);
+                    } catch (e) {
+                        ctx.log('Personal der Wache nicht lesbar:', b, e);
+                        if (++failed >= 3) break;                        // Spiel antwortet nicht: später noch einmal
+                    }
+                }
+                useRiders();
+                return { stations: stations.length, failed, loose: Object.values(data).reduce((n, w) => n + (w.loose || 0), 0) };
+            }
+            // Immer nur ein Tab liest ein
+            const loadRiders = (force = false, onStep = null) => navigator.locks
+                ? navigator.locks.request('lsstb-reiter', () => loadRidersNow(force, onStep)) : loadRidersNow(force, onStep);
 
             // <variante>
             // Eintrag zum Einsatz suchen. Gibt es genau diese Variante nicht, wird die ähnlichste genommen, im Zweifel die größere.
@@ -933,7 +989,7 @@
                     return ids;
                 }
                 refresh();
-                setTimeout(loadOwned, 4000);                             // in Ruhe, wenn das Spiel fertig geladen ist
+                setTimeout(() => loadOwned().then(() => loadRiders()), 4000);                             // in Ruhe, wenn das Spiel fertig geladen ist
                 ctx.interval(() => { if (!document.hidden) refresh(); }, 10000);
                 ctx.on(window, 'resize', place);
 
@@ -1090,7 +1146,7 @@
                 const swap = h('button', { type: 'button', title: 'Zwischen Einsatzbedarf und AAO umschalten' });
                 const spreadBtn = h('button', { type: 'button', title: 'Fahrzeuge für mögliche Ausbreitungen mitschicken: immer, klug oder aus' });
                 const waterBtn = h('button', { type: 'button', title: 'Eigene Fahrzeuge mit Wasserrettungs-Ausbildung eintragen (bleibt bei Updates erhalten)' }, 'Wasserretter');
-                const riderBtn = h('button', { type: 'button', title: 'Eigene Fahrzeuge mit Reiterstaffel-Ausbildung eintragen (bleibt bei Updates erhalten)' }, 'Reiter');
+                const riderBtn = h('button', { type: 'button', title: 'Liest neu ein, wie viele Leute mit Reiterstaffel-Ausbildung deinen Fahrzeugen zugewiesen sind (sonst einmal am Tag von allein)' }, 'Reiter einlesen');
                 const report = h('button', { type: 'button', title: 'Kopiert alle Angaben zu diesem Einsatz, um einen Fehler zu melden' }, 'Bericht');
                 const again = h('button', { type: 'button', title: 'Einsatz noch einmal mit der Schnellanfahrt bearbeiten' }, 'Nochmal alarmieren');
                 const home = h('button', { type: 'button', hidden: true }, startTab() ? 'Tab schließen' : 'Zur Einsatzliste');
@@ -1239,7 +1295,7 @@
                         const key = links.includes(href) ? href : links[i];
                         if (key && seen.has(key)) return null;
                         if (key) seen.add(key);
-                        return { type, gear: i ? [] : $$('[data-equipment-type]', row).map(x => x.dataset.equipmentType), water: WATER[type] || 0 };
+                        return { id: (key || '').replace(/\D/g, ''), type, gear: i ? [] : $$('[data-equipment-type]', row).map(x => x.dataset.equipmentType), water: WATER[type] || 0 };
                     }).filter(Boolean);
                 };
                 const protocol = [];        // Ablauf für den Prüfbericht
@@ -1396,6 +1452,7 @@
                 }
 
                 async function choose(round = 0) {
+                    useRiders();                                         // der Spiel-Tab hat inzwischen vielleicht eingelesen
                     // Verfügbarkeit VOR dem Anklicken prüfen: danach sind die Fahrzeuge schon verplant
                     incomplete = isShort(round);
                     note = '';
@@ -1553,19 +1610,19 @@
                     const all = uniqueBoxes($$('.vehicle_checkbox')).map(readBox);
                     const game = $('#missing_text');
                     const lines = [
-                        `Schnellanfahrt-Prüfbericht 1.27.0`,
+                        `Schnellanfahrt-Prüfbericht 1.28.0`,
                         `Einsatz: ${title} | Art ${helpId ? helpId[1] : '?'} | Variante "${overlay}" "${extraOverlays}"${near ? ' (ähnliche genommen)' : ''}`,
                         `Methode: ${method} (${listState}) | Ausbreitung: ${spreadMode} ${needs?.spread ? needs.spread.used.join(', ') : ''}`,
                         `Angaben im Spiel: ${JSON.stringify(rawNeeds)}`,
                         `Leiste: ${text.innerText.replace(/\s+/g, ' ')}`,
                         `Gewählt (Typ:Anzahl): ${perType(tickedBoxes().map(readBox))}`,
                         `Zugfahrzeuge: ${towIds().map(x => towType(x) ?? '?').join(' ')}`,
-                        `Unterwegs/vor Ort: ${perType($$('#mission_vehicle_driving tbody tr, #mission_vehicle_at_mission tbody tr').flatMap(readRow))}`,
+                        `Unterwegs/vor Ort: ${perType($$('#mission_vehicle_driving tbody tr, #mission_vehicle_at_mission tbody tr').flatMap((x => row => readRow(row, x))(new Set())))}`,
                         `In der Liste: ${perType(all)} | ${boxes()} Zeilen, ${all.length} verschiedene | Banner: ${loadBtn() ? 'ja' : 'nein'}`,
                         `Gefangene: ${prisonersNow()}, laut Liste möglich: ${needs?.g || 0}`,
                         `Patienten: ${patientsNow()}, davon fordern RTH: ${rthCalled()}, RTH-Wahrscheinlichkeit: ${Number(needs?.ch?.helicopter) || 0} %`,
                         `Eigene Fahrzeugtypen: ${owned ? [...owned].sort((x, y) => x - y).join(' ') : 'noch unbekannt'}`,
-                        `Reiter je Fahrzeugtyp: ${JSON.stringify(riderCrew)}`,
+                        `Reiter: ${JSON.stringify(Object.fromEntries(Object.entries(ctx.get('reiterAuto', {})).map(([b, w]) => [b, { v: w.v, ohne: w.loose }])))}`,
                         `Fehlt laut Spiel: ${game ? game.innerText.replace(/\s+/g, ' ').trim() : 'keine Angabe'}`,
                         `Ablauf: ${protocol.join(' | ') || 'noch nichts gewählt'}`,
                     ].join('\n');
@@ -1609,31 +1666,32 @@
                     draw();
                 }
                 useWaterCrew();
-                // Dasselbe für die Reiterstaffel
-                const useRiders = () => { riderCrew = { ...RIDERS, ...ctx.get('reiter', {}) }; };
-                function editRiders() {
+                // Reiter von Hand neu einlesen, z. B. nach neuen Zuweisungen
+                async function readRiders() {
                     if (busy || loading || finished) return;
-                    const now = Object.entries(ctx.get('reiter', {})).map(([t, n]) => `${t}=${n}`).join(', ');
-                    const typed = window.prompt('Wie viele Leute mit Reiterstaffel-Ausbildung sitzen in deinen Fahrzeugen?\n' +
-                        'Schreibweise: Fahrzeugtyp=Leute, mehrere mit Komma. Beispiel: 134=4, 135=2, 137=6\n\n' +
-                        '134 = Pferdetransporter klein (höchstens 4), 135 = Pferdetransporter groß (höchstens 2), 137 = Zugfahrzeug Pferdetransport (höchstens 6)\n\n' +
-                        'Gilt für alle Fahrzeuge dieses Typs, also nur eintragen, was überall stimmt. Ohne Eintrag zählt nur der Pferdetransporter klein mit 2.', now);
-                    if (typed === null) return;                          // Abbrechen
-                    const parts = typed.split(/[,;]/).map(x => x.trim()).filter(Boolean);
-                    const read = parts.map(x => x.match(/^(\d{1,3})\s*[=:]\s*([1-9]\d?)$/));
-                    if (read.some(x => !x)) { note = 'Nicht gespeichert. Bitte so schreiben: 134=4, 135=2'; draw(); return; }
-                    ctx.set('reiter', Object.fromEntries(read.map(x => [Number(x[1]), Number(x[2])])));
-                    useRiders();
+                    loading = true;
+                    note = 'Lese deine Fahrzeuge …';
+                    draw();
+                    let r = null;
+                    try {
+                        await loadOwned(true);
+                        r = await loadRiders(true, (i, n) => { note = `Lese Reiter ein, Wache ${i} von ${n} …`; draw(); });
+                    } catch (e) { ctx.log('Reiter nicht eingelesen:', e); }
+                    loading = false;
+                    if (busy) return;
                     delete emptyKeys.reiter;
                     ctx.set('leer', emptyKeys);
                     chosenAt = 0; incomplete = false; own = [];          // bisherige Auswahl leeren, F wählt neu
                     if (typeof window.vehicleSelectionReset === 'function') window.vehicleSelectionReset();
-                    note = parts.length ? 'Reiter gespeichert.' : 'Eigene Reiter gelöscht.';
+                    const total = Object.values(riderMap).reduce((a, b) => a + b, 0);
+                    note = !r ? 'Reiter konnten nicht eingelesen werden.' : !r.stations ? 'Keine eigenen Pferdetransporter gefunden.'
+                        : `${total} Reiter auf ${Object.keys(riderMap).length} Fahrzeugen gefunden.` +
+                            (r.loose ? ` ${r.loose} Ausgebildete sind keinem Fahrzeug zugewiesen und zählen nicht.` : '') + (r.failed ? ' Nicht alle Wachen waren lesbar.' : '');
                     draw();
                 }
-                useRiders();
                 function getNeeds(force) {
                     readOwned();
+                    useRiders();
                     emptyKeys = ctx.get('leer', {});
                     rememberTypes([...new Set($$('.vehicle_checkbox').flatMap(b => [b.getAttribute('vehicle_type_id'), ...readBox(b).gear.map(g => 'g:' + g)]).filter(Boolean))]);
                     return loadMissions(force).then(list => {
@@ -1655,7 +1713,7 @@
                 ctx.on(swap, 'click', switchMethod);
                 ctx.on(spreadBtn, 'click', switchSpread);
                 ctx.on(waterBtn, 'click', editWaterCrew);
-                ctx.on(riderBtn, 'click', editRiders);
+                ctx.on(riderBtn, 'click', readRiders);
                 ctx.on(report, 'click', copyReport);
                 ctx.on(again, 'click', () => { if (busy) return; reopen(); finished = false; note = ''; draw(); });
                 ctx.on(go, 'click', e => { if (e.isTrusted) press(false); });
