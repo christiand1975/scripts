@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.36.0
+// @version      2.3.37.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter)
@@ -89,6 +89,8 @@
  *            Arbeitet nach manuellem Start die Freigaben im Verband ab: First Responder, Taste S, nächster Einsatz.
  *  MODUL 18:  Einsatzfilter FW / POL / RD
  *            Knöpfe über der Einsatzliste: nur Feuerwehr-, Polizei- oder Rettungsdienst-Einsätze anzeigen, auf Wunsch passend zu den Aufgaben.
+ *  MODUL 19:  Tageszusammenfassung (Credits)
+ *            Fasst unter Credits > Zusammenfassung die Buchungen des Tages nach Kategorien zusammen.
  *  NEUES MODUL        Vorlage für ein weiteres Modul
  *  START              Update-Hinweis und Start der Module
  *
@@ -129,6 +131,8 @@
  *      im "Dashboard" des LSS-Manager V4 (CC BY-NC-SA 4.0). Übernommen sind nur Idee und Aufbau
  *      (Status-Kästchen über dem Funk, Tabelle Fahrzeugtyp × Status mit Fahrzeuglisten); der Code
  *      ist eigenständig geschrieben, LSSM-Code ist nicht enthalten.
+ *  - Modul 19 Tageszusammenfassung: Idee nach der "Creditszusammenfassung" des LSS-Manager V4 (CC BY-NC-SA 4.0).
+ *      Übernommen ist nur die Idee, der Code ist eigenständig geschrieben.
  *  - Eigene Module (1, 2, 3, 5, 7, 8, 16, 17, 18): siehe oben, Lizenz noch offen.
  *  - @require API-Speicher (greasyfork.org/scripts/516844): Lizenz siehe dort.
  *
@@ -195,7 +199,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.3.36.0';      // muss zur @version im Header passen
+    const VERSION = '2.3.37.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -11861,6 +11865,179 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 box?.remove();
                 document.querySelectorAll('[data-lsstb-org]').forEach(el => el.removeAttribute('data-lsstb-org'));
             });
+        },
+    });
+
+    // ======================================================================
+    // MODUL 19: Tageszusammenfassung (Credits)
+    // Herkunft: Idee nach der "Creditszusammenfassung" des LSS-Manager V4 (LSS-Manager-Team,
+    //   https://github.com/LSS-Manager, Lizenz CC BY-NC-SA 4.0). Danke! Der Code hier ist eigenständig geschrieben.
+    // ======================================================================
+    // KURZ ERKLÄRT
+    //   Was es tut:   Fasst die Seite Credits > Zusammenfassung nach Kategorien zusammen: Einnahmen, Ausgaben, Ergebnis.
+    //                 Ein Klick auf eine Kategorie zeigt in der Tabelle des Spiels nur deren Buchungen.
+    //   Wann es lädt: Nur auf dieser Seite. Die Namen der Einsätze kommen aus der Liste, die der Fahrzeug-Abgleich schon gespeichert hat,
+    //                 sonst höchstens einmal in 24 Stunden aus /einsaetze.json.
+    //   Braucht:      nichts
+    //   Anpassbar:    KINDS (Suche nach "★ ANPASSBAR")
+    register({
+        id: 'tageszusammenfassung',
+        name: 'Tageszusammenfassung (Credits)',
+        description: 'Zeigt unter Credits > Zusammenfassung Einnahmen, Ausgaben und Ergebnis des Tages, aufgeteilt nach Kategorien. Klick auf eine Kategorie filtert die Liste.',
+        where: 'Credits > Zusammenfassung',
+        match: loc => /^\/credits\/daily\/?$/.test(loc.pathname),
+
+        init(ctx) {
+            const table = document.getElementById('daily_table');
+            if (!table) { ctx.warn('Tabelle nicht gefunden'); return; }
+            // ★ ANPASSBAR: Kategorien in dieser Reihenfolge, die erste passende zählt. Links der Name, rechts woran die Buchung erkannt wird.
+            //   Eigene Einsätze werden vorher an ihrem Namen erkannt, alles Übrige landet unter "Sonstiges".
+            const OWN = 'Eigene Einsätze', CANCELLED = 'Abgebrochene Einsätze', OTHER = 'Sonstiges';
+            const KINDS = [
+                ['Verbands-Event', /Belohnung für das Verbands-Event/i],
+                ['Erfüllte Aufgaben', /^Erfüllte Aufgabe/i],
+                ['Login-Bonus', /Login-Bonus/i],
+                ['Patienten', /^Patienten.?Behandlung/i],
+                ['Verbandseinlieferungen', /Verbandseinlieferung/i],
+                ['Gefangene', /^Gefangenen? transportiert/i],
+                ['Fahrzeuge', /Fahrzeug (gekauft|umgerüstet)/i],
+                ['Ausrüstung', /Ausrüstung gekauft/i],
+                ['Gebäudekomplexe', /Gebäudekomplex/i],
+                ['Gebäude ausgebaut', /Wache (erweitert|ausgebaut)|^Abbrechen:|Rückerstattung Gebäudeausbau|Spezialisierung (gebaut|abgebrochen)/i],
+                ['Gebäude Bau/Abriss', /Gebäude (gebaut|abgerissen)|Rückerstattung Gebäude/i],
+                ['Lehrgänge', /Lehrgang|Ausbildung( fremdes)? Personal/i],
+            ];
+            const ID = 'lsstb-tz';
+            const fmt = n => Math.round(n).toLocaleString('de-DE');
+            const signed = n => (n > 0 ? '+' : n < 0 ? '−' : '') + fmt(Math.abs(n));
+
+            ctx.addStyle(`
+                #${ID} { --in:#2a78d6; --out:#e34948; --line:rgba(128,128,128,.3); --soft:#666; margin:10px 0 16px; font-size:13px; }
+                body.dark #${ID} { --in:#3987e5; --out:#e66767; --soft:#b5b5b5; }
+                #${ID} .tz-top { display:flex; flex-wrap:wrap; gap:8px 36px; margin-bottom:12px; }
+                #${ID} .tz-top small, #${ID} .tz-meta { color:var(--soft); }
+                #${ID} .tz-top small { display:block; font-size:12px; }
+                #${ID} .tz-top b { font-size:24px; font-weight:600; line-height:1.2; }
+                #${ID} .tz-cols { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap:14px 32px; }
+                #${ID} h4 { margin:0 0 4px; font-size:14px; }
+                #${ID} .tz-row { display:grid; grid-template-columns:minmax(110px, 170px) minmax(40px, 1fr) minmax(90px, auto); gap:2px 10px; align-items:center;
+                    width:100%; padding:5px 6px; border:0; border-bottom:1px solid var(--line); background:none; color:inherit; text-align:left; }
+                #${ID} .tz-row:hover, #${ID} .tz-row:focus-visible { background:rgba(128,128,128,.14); }
+                #${ID} .tz-row[aria-pressed="true"] { background:rgba(128,128,128,.24); box-shadow:inset 3px 0 0 currentColor; }
+                #${ID} .tz-bar { height:10px; }
+                #${ID} .tz-bar i { display:block; height:100%; min-width:2px; border-radius:0 4px 4px 0; background:var(--c); }
+                #${ID} .tz-sum { text-align:right; font-weight:600; font-variant-numeric:tabular-nums; }
+                #${ID} .tz-meta { grid-column:1 / -1; font-size:12px; }
+                #${ID} .tz-foot { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:10px; }
+                #daily_table tr.lsstb-tz-hide { display:none !important; }
+            `);
+
+            // Namen aller Einsätze, um eigene Einsätze zu erkennen
+            async function missionNames() {
+                try {
+                    const r = await (await caches.open('lsstb-schnellanfahrt')).match('/lsstb-einsatzliste-v8');
+                    const list = r && Object.values((await r.json()).list || {}).map(m => m.name).filter(Boolean);
+                    if (list && list.length) return new Set(list);
+                } catch (e) { /* Zwischenspeicher nicht verfügbar */ }
+                const saved = ctx.get('namen', null);
+                if (saved && Date.now() - saved.t < 24 * 36e5) return new Set(saved.list);
+                try {
+                    const list = [...new Set(Object.values(await ctx.http.json('/einsaetze.json')).map(m => m.name))];
+                    ctx.set('namen', { t: Date.now(), list });
+                    return new Set(list);
+                } catch (e) {
+                    ctx.warn('Einsatznamen nicht ladbar:', e);
+                    return saved ? new Set(saved.list) : null;
+                }
+            }
+
+            const clean = s => String(s || '').replace(/\s+/g, ' ').trim();
+            // "-1.234 Credits" -> -1234
+            const num = s => {
+                const m = clean(s).match(/([-−–]?)\s*(\d[\d.,]*)/);
+                return m ? (m[1] ? -1 : 1) * Number(m[2].replace(/\D/g, '')) : 0;
+            };
+            function kindOf(text, names) {
+                if (/ - abgebrochen$/i.test(text)) return CANCELLED;
+                if (/^\[Verband\]/i.test(text)) return 'Verbandseinsätze';
+                if (names && (names.has(text) || names.has(text.replace(/( - Fehlalarm)$/i, '').replace(/ \(Brandmeldeanlage\)$/i, '')))) return OWN;
+                const hit = KINDS.find(([, rx]) => rx.test(text));
+                return hit ? hit[0] : OTHER;
+            }
+            const readRows = names => [...table.querySelectorAll('tbody tr')].filter(tr => tr.children.length >= 4).map(tr => {
+                const total = num(tr.children[0].textContent);
+                return { tr, total, amount: Math.max(1, Math.abs(num(tr.children[2].textContent))), side: Math.sign(total), kind: kindOf(clean(tr.children[3].textContent), names) };
+            });
+
+            const el = (tag, cls, ...kids) => { const x = document.createElement(tag); if (cls) x.className = cls; x.append(...kids); return x; };
+            let box = null, rows = [], chosen = '';
+            const keyOf = (side, kind) => side + '|' + kind;
+            function applyFilter() {
+                rows.forEach(r => r.tr.classList.toggle('lsstb-tz-hide', !!chosen && keyOf(r.side, r.kind) !== chosen));
+                box.querySelectorAll('[data-key]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.key === chosen)));
+                box.querySelector('.tz-all').hidden = !chosen;
+            }
+            const choose = key => { chosen = chosen === key ? '' : key; applyFilter(); };
+
+            function groups(side) {
+                const map = new Map();
+                rows.filter(r => r.side === side).forEach(r => {
+                    const g = map.get(r.kind) || { kind: r.kind, sum: 0, n: 0 };
+                    g.sum += r.total; g.n += r.amount;
+                    map.set(r.kind, g);
+                });
+                return [...map.values()].sort((a, b) => Math.abs(b.sum) - Math.abs(a.sum));
+            }
+            function column(title, side, color) {
+                const list = groups(side), all = list.reduce((s, g) => s + Math.abs(g.sum), 0), max = Math.abs(list[0]?.sum || 0);
+                const col = el('div', '', el('h4', '', title));
+                if (!list.length) col.append(el('div', 'tz-meta', 'Keine Buchungen'));
+                list.forEach(g => {
+                    const fill = el('i');
+                    fill.style.cssText = `width:${Math.abs(g.sum) / max * 100}%;--c:var(${color})`;
+                    const share = (Math.abs(g.sum) / all * 100).toLocaleString('de-DE', { maximumFractionDigits: 1 });
+                    const row = el('button', 'tz-row', el('span', '', g.kind), el('span', 'tz-bar', fill), el('span', 'tz-sum', signed(g.sum)),
+                        el('span', 'tz-meta', `${fmt(g.n)}× · Ø ${fmt(Math.abs(g.sum) / g.n)} · ${share} %`));
+                    row.type = 'button';
+                    row.title = 'Nur diese Buchungen in der Liste zeigen, noch ein Klick zeigt wieder alle';
+                    row.dataset.key = keyOf(side, g.kind);
+                    row.addEventListener('click', () => choose(row.dataset.key));
+                    col.append(row);
+                });
+                return col;
+            }
+            function build(names) {
+                rows = readRows(names);
+                const plus = rows.reduce((s, r) => s + Math.max(0, r.total), 0), minus = rows.reduce((s, r) => s + Math.min(0, r.total), 0);
+                const figure = (label, n) => el('div', '', el('small', '', label), el('b', '', signed(n)));
+                const foot = el('div', 'tz-foot');
+                groups(0).forEach(g => {                         // Buchungen ohne Credits, vor allem abgebrochene Einsätze
+                    const b = el('button', 'btn btn-default btn-xs', `${g.kind}: ${fmt(g.n)}× ohne Credits`);
+                    b.type = 'button';
+                    b.dataset.key = keyOf(0, g.kind);
+                    b.addEventListener('click', () => choose(b.dataset.key));
+                    foot.append(b);
+                });
+                const reset = el('button', 'btn btn-primary btn-xs tz-all', 'Wieder alle Buchungen zeigen');
+                reset.type = 'button';
+                reset.addEventListener('click', () => choose(chosen));
+                foot.append(reset);
+                if (!names) foot.append(el('span', 'tz-meta', 'Die Einsatznamen ließen sich nicht laden, eigene Einsätze stehen deshalb unter „Sonstiges“.'));
+                const next = el('div', '', el('div', 'tz-top', figure('Einnahmen', plus), figure('Ausgaben', minus), figure('Ergebnis', plus + minus)),
+                    el('div', 'tz-cols', column('Einnahmen', 1, '--in'), column('Ausgaben', -1, '--out')), foot);
+                next.id = ID;
+                if (box) box.replaceWith(next); else table.before(next);
+                box = next;
+                applyFilter();
+            }
+
+            let stopped = false;
+            ctx.onCleanup(() => {
+                stopped = true;
+                rows.forEach(r => r.tr.classList.remove('lsstb-tz-hide'));
+                box?.remove();
+            });
+            missionNames().then(names => { if (!stopped) build(names); }).catch(e => ctx.error('Zusammenfassung nicht möglich:', e));
         },
     });
 
