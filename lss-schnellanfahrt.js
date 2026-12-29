@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Schnellanfahrt
 // @namespace    lss-schnellanfahrt
-// @version      1.33.0
+// @version      1.34.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Stellt im Einsatzfenster die benötigten Fahrzeuge zusammen (nach Einsatzanforderung oder AAO) und führt dich mit einer Taste durch deine eigenen freigegebenen Einsätze, bei denen du noch nicht dabei bist. Jede Auswahl und jede Alarmierung löst du selbst aus.
@@ -159,6 +159,9 @@
                 // Das bleibt im Browser gespeichert und übersteht Updates. Zu jedem THW-Boot fährt dann immer eins davon mit.
                 crew: { 64: 6, 66: 2, 67: 2, 68: 2 },
             };
+            // ★ ANPASSBAR: Reiterstaffel. Zu jedem dieser Pferdetransporter fährt ein Zugfahrzeug Pferdetransport (137) mit den Reitern mit.
+            //   135 = Pferdetransporter groß. Soll es auch für den kleinen gelten: [134, 135]. Leer [] = nur so viele, wie Reiter fehlen.
+            const HORSE_ESCORT = [135];
             // ★ ANPASSBAR: Mindestpersonal. Das Spiel nennt nur einen Durchschnitt und verlangt im Einsatz mal mehr, mal weniger.
             //   1.5 = rechnet mit 50 % mehr als dem Durchschnitt, 1 = nur der Durchschnitt, 0 = Personal nicht beachten.
             //   Gerechnet wird mit voll besetzten Fahrzeugen.
@@ -662,6 +665,12 @@
                         || ([...PATROL, 'police_service_group_leader'].includes(k) && have(k) >= ((m.base || m).r[k] || 0)), load: !k.endsWith('_only_if_needed') && worthLoading(k), key: k });
                 });
                 const sum = of => all().reduce((t, v) => t + of(v), 0);
+                // Je Pferdetransporter ein Zugfahrzeug mit Reitern
+                if (need.police_horse && (!owned || owned.has('137'))) {
+                    const open = () => sum(v => Number(HORSE_ESCORT.includes(v.type))) - sum(v => Number(v.type === 137));
+                    for (const v of [...pool]) { if (open() <= 0) break; if (v.type === 137) take(v); }
+                    if (open() > 0) missing.push({ text: `${open()}× Zugfahrzeug Pferdetransport`, optional: true, load: worthLoading('zugfahrzeug_pferde'), key: 'zugfahrzeug_pferde' });
+                }
                 // Nächstes HLF 20, sonst ein anderes Löschfahrzeug, das die Bedingung erfüllt
                 const nextLf = ok => {
                     let other = null;
@@ -1710,7 +1719,7 @@
                     const all = uniqueBoxes($$('.vehicle_checkbox')).map(readBox);
                     const game = $('#missing_text');
                     const lines = [
-                        `Schnellanfahrt-Prüfbericht 1.33.0`,
+                        `Schnellanfahrt-Prüfbericht 1.34.0`,
                         `Einsatz: ${title} | Art ${helpId ? helpId[1] : '?'} | Variante "${overlay}" "${extraOverlays}"${near ? ' (ähnliche genommen)' : ''}`,
                         `Bedarf aus: ${source}, Liste geladen: ${listInfo?.t ? new Date(listInfo.t).toLocaleString('de-DE') : 'nie'}, ${Object.keys(listInfo?.list || {}).length} Einträge`,
                         `Methode: ${method} (${listState}) | Ausbreitung: ${spreadMode} ${needs?.spread ? needs.spread.used.join(', ') : ''}`,
