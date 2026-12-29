@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS FR-Helfer (Verbandsfreigaben)
 // @namespace    lss-fr-helfer
-// @version      0.3.0
+// @version      0.4.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Führt dich durch die Verbandseinsätze, bei denen du noch nicht dabei bist, und wählt den First Responder vor. Alarmiert wird nur, wenn du S drückst.
@@ -33,7 +33,7 @@
  *  2. "Starten" klicken oder einen Einsatz in der Liste anklicken. Er öffnet sich in einem neuen Tab, alle weiteren im selben Tab.
  *     Den Tab mit der Startseite offen lassen: Von dort kommt die Liste der Einsätze.
  *  3. Der First Responder wird angehakt. Unten in der Leiste steht, welches Fahrzeug es ist.
- *     Mit Mindest-Credits und Wörtern im Namen bestimmst du, welche Einsätze überhaupt drankommen.
+ *     Mit Mindest-Credits, Entfernung und Wörtern im Namen bestimmst du, welche Einsätze überhaupt drankommen.
  *  4. Taste S: alarmieren, der nächste passende Einsatz öffnet sich. Taste G: überspringen.
  *     Drückst du S, während der First Responder noch gesucht wird, merkt sich der Helfer das für genau diesen Einsatz.
  *  Schließt du den Einsatz-Tab oder klickst du auf "Beenden", ist der Helfer aus.
@@ -43,7 +43,8 @@
  *    Auch das automatische Alarmieren von FirstResponderReloaded ist gesperrt, solange der Helfer läuft.
  *  - Es geht nie von allein zum nächsten Einsatz.
  *  - Eine gedrückt gehaltene Taste zählt nur einmal.
- *  - Es stellt keine eigenen Abfragen ans Spiel, es liest nur, was auf der Seite steht.
+ *  - Es fragt beim Spiel nur eines ab: einmal je Seitenaufruf deine Gebäude (/api/buildings), um Entfernungen zu berechnen.
+ *    Alles andere liest es von der Seite.
  */
 
 (function () {
@@ -59,6 +60,9 @@
     // ★ ANPASSBAR: Diese Listen werden ausgelassen. Voreingestellt: Krankentransporte.
     //   Sollen auch geplante Einsätze (Sicherheitswachen) wegbleiben: /krankentransport|sicherheitswache/i
     const SKIP_LISTS = /krankentransport/i;
+    // Gebäude ohne eigene Fahrzeuge, zählen bei der Entfernung nicht: Schulen, Krankenhäuser, Leitstelle, Zellen
+    // ★ ANPASSBAR: Nummern der Gebäudearten.
+    const NO_VEHICLES = [1, 3, 4, 7, 8, 10, 16, 27];
     // Mindestabstand zwischen zwei Alarmen in Millisekunden. Bitte nicht verkürzen.
     const MIN_PAUSE = 1000;
 
@@ -90,12 +94,12 @@
     function addStyle(css) { document.head.append(h('style', { textContent: css })); }
 
     // Filter aus der Liste im Hauptfenster. Bleibt gespeichert.
-    //   credits = Mindest-Credits (0 = alle), only = nur mit diesen Wörtern, skip = ohne diese Wörter
+    //   credits = Mindest-Credits (0 = alle), km = höchstens so weit von deiner nächsten Wache (0 = egal), only = nur mit diesen Wörtern, skip = ohne diese Wörter
     const FILTER = 'lss-fr-helfer.filter';
     function getFilter() {
         let f = null;
         try { f = JSON.parse(localStorage.getItem(FILTER)); } catch (e) { /* Speicher gesperrt oder defekt */ }
-        return { credits: Math.max(0, Number(f?.credits) || 0), only: String(f?.only || ''), skip: String(f?.skip || '') };
+        return { credits: Math.max(0, Number(f?.credits) || 0), km: Math.max(0, Number(f?.km) || 0), only: String(f?.only || ''), skip: String(f?.skip || '') };
     }
     function setFilter(f) { try { localStorage.setItem(FILTER, JSON.stringify(f)); } catch (e) { /* Speicher gesperrt */ } }
     const words = text => text.toLowerCase().split(',').map(w => w.trim()).filter(Boolean);
@@ -106,6 +110,48 @@
             const c = JSON.parse(el.getAttribute('data-sortable-by')).average_credits;
             return c === null || c === undefined || !Number.isFinite(Number(c)) ? null : Number(c);
         } catch (e) { return null; }
+    }
+
+    // ---------- Entfernung: Luftlinie vom Einsatz zu deiner nächsten Wache ----------
+    // Die Wachen liegen im Tab mit der Startseite, der Einsatz-Tab liest sie dort mit: { points: [[Breite, Länge]], km: Zwischenspeicher }
+    const HOME_DATA = '__lssFrHelferWachen';
+    let loading = null;
+    function loadStations() {
+        if (window[HOME_DATA]) return Promise.resolve(true);
+        return loading ??= (async () => {
+            try {
+                const res = await fetch('/api/buildings', { credentials: 'same-origin' });
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                const points = (await res.json())
+                    .filter(b => !NO_VEHICLES.includes(Number(b.building_type)))
+                    .map(b => [Number(b.latitude), Number(b.longitude)])
+                    .filter(([lat, lon]) => lat && lon);
+                if (!points.length) throw new Error('keine Wachen gefunden');
+                window[HOME_DATA] = { points, km: new Map() };
+                return true;
+            } catch (e) {
+                console.warn('[FR-Helfer] Wachen nicht ladbar:', e);
+                return false;
+            } finally { loading = null; }                // nach einem Fehler beim nächsten Öffnen neu versuchen
+        })();
+    }
+    // null = unbekannt (Wachen noch nicht geladen oder Einsatz ohne Koordinaten)
+    function distanceOf(el, doc) {
+        const data = doc.defaultView?.[HOME_DATA];
+        const lat = Number(el.getAttribute('latitude')), lon = Number(el.getAttribute('longitude'));
+        if (!data || !lat || !lon) return null;
+        const key = lat + '/' + lon;
+        if (!data.km.has(key)) {
+            // Ebene Näherung, bis einige hundert Kilometer genau genug und viel schneller als die exakte Formel
+            const perLon = 111.32 * Math.cos(lat * Math.PI / 180);
+            let best = Infinity;
+            for (const [a, b] of data.points) {
+                const y = (a - lat) * 111.19, x = (b - lon) * perLon, d = x * x + y * y;
+                if (d < best) best = d;
+            }
+            data.km.set(key, Math.sqrt(best));
+        }
+        return data.km.get(key);
     }
 
     // Alle Verbandseinsätze aus der Einsatzliste, bei denen du noch nicht dabei bist.
@@ -124,9 +170,11 @@
             const text = (doc.getElementById('mission_caption_' + id) || el).textContent.replace(/\s+/g, ' ').trim();
             const credits = creditsOf(el), low = text.toLowerCase();
             if (credits !== null && credits < filter.credits) return;                      // ohne Angabe: lieber anzeigen
+            const km = distanceOf(el, doc);
+            if (filter.km && km !== null && km > filter.km) return;                        // zu weit weg
             if (only.length && !only.some(w => low.includes(w))) return;
             if (skip.some(w => low.includes(w))) return;
-            found.set(id, { id, credits, name: text.slice(0, 100) || 'Einsatz ' + id });
+            found.set(id, { id, credits, km, name: text.slice(0, 100) || 'Einsatz ' + id });
         });
         return [...found.values()];
     }
@@ -146,6 +194,7 @@
             #frh-panel label { display: flex; gap: 8px; align-items: center; margin: 6px 0 0; font-weight: normal; }
             #frh-panel label span { flex: 0 0 150px; }
             #frh-panel input { flex: 1 1 auto; min-width: 0; padding: 4px 6px; color: #222; background: #fff; border: 1px solid #8a949e; border-radius: 4px; }
+            #frh-panel .frh-hint { margin-top: 6px; color: #ffc46b; }
             #frh-panel .frh-list button { display: block; width: 100%; text-align: left; padding: 8px; border: 0;
                 border-bottom: 1px solid #3a434d; background: none; color: inherit; }
             #frh-panel .frh-list button:hover { background: #2f3842; }
@@ -164,10 +213,12 @@
         };
         const fields = [
             field('credits', 'Mindest-Credits', { type: 'number', min: '0', step: '500' }),
+            field('km', 'Höchstens km entfernt', { type: 'number', min: '0', step: '5', title: 'Luftlinie zu deiner nächsten Wache, 0 = egal' }),
             field('only', 'Nur mit im Namen', { type: 'text', placeholder: 'z. B. Brand, Unfall (leer = alle)' }),
             field('skip', 'Auslassen', { type: 'text', placeholder: 'z. B. Mülleimer, Ölspur' }),
         ];
-        const panel = h('div', { id: 'frh-panel', hidden: true }, title, ...fields, list, go, ' ', close);
+        const hint = h('div', { className: 'frh-hint' });
+        const panel = h('div', { id: 'frh-panel', hidden: true }, title, ...fields, hint, list, go, ' ', close);
         document.body.append(panel);
 
         // Knopf in die Filterleiste der Einsatzliste setzen, sonst schwebend unten links
@@ -193,7 +244,8 @@
             const missions = refresh();
             title.textContent = missions.length + ' Verbandseinsätze, bei denen du noch nicht dabei bist';
             list.replaceChildren(...missions.map(m => {
-                const row = h('button', { type: 'button', textContent: m.name + (m.credits === null ? '' : ' · ' + m.credits.toLocaleString('de-DE') + ' Credits') });
+                const row = h('button', { type: 'button', textContent: m.name + (m.credits === null ? '' : ' · ' + m.credits.toLocaleString('de-DE') + ' Credits')
+                    + (m.km === null ? '' : ' · ' + (m.km < 10 ? m.km.toLocaleString('de-DE', { maximumFractionDigits: 1 }) : Math.round(m.km).toLocaleString('de-DE')) + ' km') });
                 row.addEventListener('click', e => { if (e.isTrusted) start(m.id); });
                 return row;
             }));
@@ -203,7 +255,13 @@
 
         btn.addEventListener('click', e => {
             e.preventDefault();
-            if (panel.hidden) showList(); else panel.hidden = true;
+            if (!panel.hidden) { panel.hidden = true; return; }
+            hint.textContent = window[HOME_DATA] ? '' : 'Entfernungen werden geladen …';
+            showList();
+            loadStations().then(ok => {
+                hint.textContent = ok ? '' : 'Deine Wachen ließen sich nicht laden, die Entfernung wird nicht berücksichtigt.';
+                if (!panel.hidden) showList();
+            });
         });
         go.addEventListener('click', e => {
             if (!e.isTrusted) return;                    // nur echte Klicks
@@ -213,6 +271,7 @@
         close.addEventListener('click', () => { panel.hidden = true; });
 
         refresh();
+        if (getFilter().km) loadStations().then(refresh);   // damit Knopf und ein laufender Einsatz-Tab gleich richtig zählen
         setInterval(() => { if (!document.hidden) refresh(); }, 10000);
     }
 
