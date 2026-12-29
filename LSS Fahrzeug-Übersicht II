@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Fahrzeug-Übersicht
 // @namespace    https://www.leitstellenspiel.de/
-// @version      1.2.1
+// @version      1.2.2
 // @description  Zeigt in der Leitstelle einen Tab mit einer tabellarischen Übersicht aller Fahrzeuge der zugehörigen Wachen inkl. FMS-Status (S1-S6), sowie einen zweiten Tab mit einer Auswertung Fahrzeuge pro Wache (filterbar nach "hat Fahrzeug" / "fehlt Fahrzeug")
 // @author       Grisu
 // @match        https://www.leitstellenspiel.de/buildings/*
@@ -27,6 +27,8 @@
     '4': { text: 'Ankunft Einsatzort', cls: 'badge-partial' },
     '5': { text: 'Sprechwunsch',     cls: 'badge-missing' },
     '6': { text: 'Nicht einsatzbereit', cls: 'badge-none' },
+    '7': { text: 'Patient aufgenommen', cls: 'badge-partial' },
+    '9': { text: 'Warten auf Transport', cls: 'badge-partial' },
     '0': { text: 'Notruf',           cls: 'badge-missing' },
   };
 
@@ -43,6 +45,7 @@
         url: LSS_BASE + url,
         responseType: 'document',
         onload: r => {
+          if (r.status !== 200) { reject(new Error('HTTP ' + r.status)); return; }
           if (r.response && r.response.querySelector) {
             resolve(r.response);
             return;
@@ -161,7 +164,7 @@
 
     let loaded = false;
     document.getElementById(TAB_ID + '-tab').addEventListener('click', () => {
-      if (!loaded) { loaded = true; loadData(panel); }
+      if (!loaded) { loaded = true; loadData(panel).then(() => { if (panel.querySelector('.grisu-error')) loaded = false; }); }   // nach Fehler erneut klickbar
     });
     return true;
   }
@@ -185,7 +188,7 @@
 
     let loaded = false;
     document.getElementById(TAB_ID2 + '-tab').addEventListener('click', () => {
-      if (!loaded) { loaded = true; loadDataPerWache(panel); }
+      if (!loaded) { loaded = true; loadDataPerWache(panel).then(() => { if (panel.querySelector('.grisu-error')) loaded = false; }); }   // nach Fehler erneut klickbar
     });
     return true;
   }
@@ -282,7 +285,7 @@
       if (searchVal && !hay.includes(searchVal.toLowerCase())) return false;
       if (filterMode === 'all')        return true;
       if (filterMode === 'free')       return v.fmsCode === '1' || v.fmsCode === '2';
-      if (filterMode === 'busy')       return v.fmsCode === '3' || v.fmsCode === '4';
+      if (filterMode === 'busy')       return ['3', '4', '7', '9'].includes(v.fmsCode);
       if (filterMode === 'sprech')     return v.fmsCode === '5';
       if (filterMode === 'notready')   return v.fmsCode === '6';
       return true;
@@ -311,7 +314,7 @@
       const sorted   = sortVehicles(filtered);
 
       const countFree     = vehicles.filter(v => v.fmsCode === '1' || v.fmsCode === '2').length;
-      const countBusy      = vehicles.filter(v => v.fmsCode === '3' || v.fmsCode === '4').length;
+      const countBusy      = vehicles.filter(v => ['3', '4', '7', '9'].includes(v.fmsCode)).length;
       const countSprech    = vehicles.filter(v => v.fmsCode === '5').length;
       const countNotReady  = vehicles.filter(v => v.fmsCode === '6').length;
 
@@ -404,12 +407,12 @@
 
   function renderPerWache(panel, vehicles) {
     // Gruppieren: Wache -> Fahrzeugname -> Anzahl
-    const wachen = new Map(); // buildingName -> { href, types: Map(name -> count) }
+    const wachen = new Map(); // Wachen-Link -> { name, href, types: Map(name -> count) }
 
     for (const v of vehicles) {
-      const key = v.buildingName || '(unbekannte Wache)';
+      const key = v.buildingHref || v.buildingName || '(unbekannte Wache)';   // gleichnamige Wachen getrennt halten
       if (!wachen.has(key)) {
-        wachen.set(key, { href: v.buildingHref || '', types: new Map() });
+        wachen.set(key, { name: v.buildingName || '(unbekannte Wache)', href: v.buildingHref || '', types: new Map() });
       }
       const entry = wachen.get(key);
       const nameKey = stripNumbering(v.name) || '(unbekanntes Fahrzeug)';
@@ -417,7 +420,7 @@
     }
 
     // Wachen alphabetisch sortieren
-    const wacheNames = [...wachen.keys()].sort((a, b) => a.localeCompare(b, 'de'));
+    const wacheNames = [...wachen.keys()].sort((a, b) => wachen.get(a).name.localeCompare(wachen.get(b).name, 'de'));
 
     // Filterzustand
     let terms = [];       // Suchbegriffe (klein geschrieben, Teilstring-Match)
@@ -465,7 +468,7 @@
         html += `
           <div class="grisu-wache-block">
             <div class="grisu-wache-title">
-              ${entry.href ? `<a class="grisu-link" href="${escHtml(entry.href)}" target="_blank">${escHtml(wacheName)}</a>` : escHtml(wacheName)}
+              ${entry.href ? `<a class="grisu-link" href="${escHtml(entry.href)}" target="_blank">${escHtml(entry.name)}</a>` : escHtml(entry.name)}
               <span style="font-weight:400;color:#555;">(${total} Fahrzeuge)</span>
             </div>
             <div class="grisu-table-wrap">

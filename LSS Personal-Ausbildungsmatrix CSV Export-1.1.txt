@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Personal-Ausbildungsmatrix CSV Export
 // @namespace    grisu.lss.tools
-// @version      1.1.1
+// @version      1.1.2
 // @description  Exportiert eine CSV (Wache x Ausbildung) für alle Wachen der aktuell geöffneten Leitstelle
 // @author       Grisu
 // @match        https://www.leitstellenspiel.de/*
@@ -40,7 +40,7 @@
                     console.log(`[Ausbildungsmatrix] (${results.length}/${wachen.length}) ${wache.name}: ${personal.length} Personen`);
                 } catch (e) {
                     console.error(`[Ausbildungsmatrix] Fehler bei Wache ${wache.name} (${wache.id}):`, e);
-                    results.push({ wache, personal: [] });
+                    results.push({ wache, personal: [], failed: true });
                 }
             }
         }
@@ -52,6 +52,11 @@
 
         const csv = buildCSV(results);
         downloadCSV(csv);
+        const failed = results.filter(r => r.failed);
+        if (failed.length) {
+            alert(`${failed.length} Wachen konnten nicht gelesen werden und stehen in der CSV mit 0:\n` +
+                failed.slice(0, 20).map(r => r.wache.name).join('\n') + (failed.length > 20 ? '\n…' : ''));
+        }
         console.log('[Ausbildungsmatrix] Fertig.');
     }
 
@@ -80,6 +85,7 @@
                 method: 'GET',
                 url: `${location.origin}/buildings/${buildingId}/personals`,
                 onload: function (response) {
+                    if (response.status !== 200) { reject(new Error('HTTP ' + response.status)); return; }
                     try {
                         resolve(parsePersonalResponse(response.responseText));
                     } catch (e) {

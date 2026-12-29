@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Personal-Zuweisung
 // @namespace    lss-personal-zuweisung
-// @version      0.5.6
+// @version      0.5.7
 // @description  Leitstelle wählen, benötigte Ausbildungen je Fahrzeug von den Kaufseiten lesen, passendes Personal auf den Wachen suchen und zuweisen (nur per Klick, mit Vorschau)
 // @match        https://www.leitstellenspiel.de/*
 // @match        https://polizei.leitstellenspiel.de/*
@@ -168,11 +168,31 @@
     return full;
   }
 
+  // /api/v2/vehicles liefert "result" als Objekt oder Liste und blättert über paging.next_page
+  async function loadVehiclesV2() {
+    const all = new Map(), seen = new Set();
+    let url = '/api/v2/vehicles?limit=10000';
+    while (url && !seen.has(url)) {
+      if (seen.size) await sleep(400);
+      seen.add(url);
+      const r = await fetch(url, { credentials: 'same-origin' });
+      if (!r.ok) throw new Error(url + ' -> HTTP ' + r.status);
+      const d = await r.json();
+      if (!d || typeof d.result !== 'object' || d.result === null) throw new Error(url + ' -> unerwartetes Format');
+      Object.values(d.result).forEach(v => all.set(v.id, { ...v, vehicle_type: v.vehicle_type ?? v.vehicle_type_id }));
+      const next = d.paging?.next_page;
+      const u = next ? new URL(next, location.origin) : null;
+      url = u ? u.pathname + u.search : null;
+    }
+    return [...all.values()];
+  }
+
   async function getList(kind) {
     let lastErr = new Error('Unbekannter Fehler');
     for (let attempt = 0; attempt < 3; attempt++) {
       for (const url of API_CANDIDATES[kind].slice()) {
         try {
+          if (url === '/api/v2/vehicles') return await loadVehiclesV2();
           const r = await fetch(url, { credentials: 'same-origin' });
           if (!r.ok) { lastErr = new Error(url + ' -> HTTP ' + r.status); continue; }
           const list = unwrapList(await r.json());
@@ -777,6 +797,7 @@
     $('#lsspz-scan').disabled = flag;
     $('#lsspz-calc').disabled = flag;
     $('#lsspz-diag').disabled = flag;
+    $('#lsspz-ls').disabled = flag;   // Wechsel mittendrin würde Daten zweier Leitstellen mischen
     $('#lsspz-abort').disabled = !flag;
   }
 

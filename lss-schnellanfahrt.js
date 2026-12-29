@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Schnellanfahrt
 // @namespace    lss-schnellanfahrt
-// @version      1.31.0
+// @version      1.32.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Stellt im Einsatzfenster die benötigten Fahrzeuge zusammen (nach Einsatzanforderung oder AAO) und führt dich mit einer Taste durch deine eigenen freigegebenen Einsätze, bei denen du noch nicht dabei bist. Jede Auswahl und jede Alarmierung löst du selbst aus.
@@ -276,7 +276,7 @@
             // Ist ein Einsatz noch offen und bist du noch nicht dabei?
             function isOpen(id, doc = mainDoc()) {
                 if (!$('.missionSideBarEntry', doc)) return true;       // Liste nicht erreichbar: nicht aussortieren
-                return !!doc.getElementById('mission_' + id) &&
+                return !!doc.getElementById('mission_' + id)?.matches(':not(.mission_deleted)') &&
                     !$('#mission_participant_' + id + ':not(.hidden)', doc);
             }
 
@@ -629,8 +629,8 @@
                 keys.forEach(k => {
                     for (const level of [1, 2]) {
                         for (const v of pool) {
+                            if (fits(v, k) !== level) continue;          // billige Prüfung zuerst, have() rechnet über alle Fahrzeuge
                             if (have(k) >= need[k]) break;
-                            if (fits(v, k) !== level) continue;
                             // NAW und ITW nur als Notarzt-Einheit losschicken, nicht als Ersatz-RTW über das Limit hinaus
                             if (k === 'ambulances' && need.rd_arzt && (v.type === 74 || v.type === 97)) continue;
                             const forNef = k === 'rd_nef' && isRth(v);
@@ -747,7 +747,7 @@
                     const [name, types, fillers] = STAFF[who];
                     const goal = Math.ceil(average * STAFF_FACTOR);
                     const crew = () => sum(v => types.includes(v.type) ? CREW[v.type] || 0 : 0);
-                    for (const t of fillers) for (const v of pool) { if (crew() >= goal) break; if (v.type === t) take(v); }
+                    for (const t of fillers) for (const v of pool) { if (v.type !== t) continue; if (crew() >= goal) break; take(v); }
                     if (crew() < goal) missing.push({ text: `${goal - crew()} ${name}`, optional: true, load: true });
                 });
 
@@ -1442,10 +1442,12 @@
                 let leaving = false;
                 ctx.on(window, 'beforeunload', () => { leaving = true; });
                 async function loadMore(round) {
+                    const more = loadBtn();
+                    if (!more) return false;                                         // Banner inzwischen weg
                     const before = boxes();
                     ctx.set('resume', { id, round, boxes: before, method, how: found.how, aaos: found.list.map(a => a.id), t: Date.now() });
                     const began = Date.now();
-                    loadBtn().click();
+                    more.click();
                     for (let i = 0; i < 800 || leaving; i++) {                           // höchstens 40 Sekunden, große Listen brauchen länger
                         await sleep(50);
                         if (leaving) continue;                                           // Seite lädt neu: hier nichts mehr tun
@@ -1522,7 +1524,19 @@
                         !checked() && 'Keine passenden Fahrzeuge gefunden.'].filter(Boolean).join(' ');
                 }
 
+                // Ein Fehler darf die Alarm-Knöpfe nicht dauerhaft gesperrt lassen
                 async function choose(round = 0) {
+                    try { await chooseNow(round); }
+                    catch (e) {
+                        console.error('[LSS Schnellanfahrt] Auswahl abgebrochen:', e);
+                        incomplete = true;
+                        loading = false;
+                        note = 'Fehler bei der Auswahl. Bitte prüfen und noch einmal versuchen.';
+                        draw();
+                    }
+                    finally { if (loading) { loading = false; draw(); } }
+                }
+                async function chooseNow(round) {
                     useRiders();                                         // der Spiel-Tab hat inzwischen vielleicht eingelesen
                     // Verfügbarkeit VOR dem Anklicken prüfen: danach sind die Fahrzeuge schon verplant
                     incomplete = isShort(round);
@@ -1682,7 +1696,7 @@
                     const all = uniqueBoxes($$('.vehicle_checkbox')).map(readBox);
                     const game = $('#missing_text');
                     const lines = [
-                        `Schnellanfahrt-Prüfbericht 1.31.0`,
+                        `Schnellanfahrt-Prüfbericht 1.32.0`,
                         `Einsatz: ${title} | Art ${helpId ? helpId[1] : '?'} | Variante "${overlay}" "${extraOverlays}"${near ? ' (ähnliche genommen)' : ''}`,
                         `Bedarf aus: ${source}, Liste geladen: ${listInfo?.t ? new Date(listInfo.t).toLocaleString('de-DE') : 'nie'}, ${Object.keys(listInfo?.list || {}).length} Einträge`,
                         `Methode: ${method} (${listState}) | Ausbreitung: ${spreadMode} ${needs?.spread ? needs.spread.used.join(', ') : ''}`,

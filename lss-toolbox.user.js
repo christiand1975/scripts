@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.32.0
+// @version      2.3.33.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter)
@@ -192,7 +192,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.3.32.0';      // muss zur @version im Header passen
+    const VERSION = '2.3.33.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -1166,6 +1166,7 @@
         const age = Date.now() - (ownTypes.t || 0);
         const due = age > 24 * 36e5 || (unknownIds.length && age > 10 * 60000);
         if (!due || ownTypesLoading) return ownTypesLoading || Promise.resolve(false);
+        if (Date.now() - ctx.get('ownTypesError', 0) < 10 * 60000) return Promise.resolve(false);   // Pause gilt auch für neu geöffnete Einsätze
         ownTypesLoading = ctx.api.allVehicles({ maxAge: 10 * 60000 }).then(list => {
             const map = {}, tow = {};
             list.forEach(v => {
@@ -1179,6 +1180,7 @@
             return true;
         }).catch(e => {
             ownTypes.t = Date.now();   // nach Fehler frühestens in 10 min erneut (bisherige Zuordnung bleibt gültig)
+            if (/HTTP/.test((e && e.message) || '')) ctx.set('ownTypesError', Date.now());
             ctx.warn('Eigene Fahrzeugliste nicht ladbar:', e);
             return false;
         }).finally(() => { ownTypesLoading = null; });
@@ -1588,7 +1590,8 @@
                 // Einsatzhilfe nicht ladbar, aber der Betreuungs-Kasten ist da: wenigstens den anzeigen
                 if (mode === 'nohelp' && readCareBox()) { help = { rows: [], chances: [] }; mode = 'help'; }
             }
-            const unknownOwn = vehicles.filter(v => !v.typeId && v.state !== 'atSite').map(v => v.id);
+            // Nur Fahrzeuge, deren Typ auch über den Namen unklar ist: Verbandsfahrzeuge stehen nie im eigenen Bestand und lösten sonst alle 10 min ein volles Neuladen aus
+            const unknownOwn = typeNames.size ? vehicles.filter(v => v.state !== 'atSite' && vehType(v) === null).map(v => v.id) : [];
             // Zugfahrzeuge eigener Anhänger einzeln nachschlagen, den kompletten Bestand nur außerhalb des Schnellanfahrt-Tabs laden
             const unknownTows = vehicles.filter(v => !v.typeId && v.viaTrailer).map(v => v.id);
             if (unknownTows.length) loadSingles(unknownTows).then(ok => { if (ok) schedule(); });
@@ -1938,13 +1941,11 @@
 
         // 2. Personal + Ausbildungen (via schooling_personal_select HTML)
         fetch(`/buildings/${buildingId}/schooling_personal_select`)
-            .then(r => r.ok ? r.text() : '')
-            .catch(() => ''),
+            .then(r => { if (!r.ok) throw new Error('Personal nicht ladbar (HTTP ' + r.status + ')'); return r.text(); }),
 
         // 3. Vorhandene Fahrzeuge der Wache
         fetch(`/api/buildings/${buildingId}/vehicles`)
-            .then(r => r.ok ? r.json() : [])
-            .catch(() => []),
+            .then(r => { if (!r.ok) throw new Error('Fahrzeuge der Wache nicht ladbar (HTTP ' + r.status + ')'); return r.json(); }),
 
         // 4. LSSM Fahrzeugtypen (Ausbildungs-Mapping), aus dem gemeinsamen Cache
         ctx.api.lssmVehicles().catch(() => ({})),
@@ -2312,7 +2313,7 @@
 
     let loaded = false;
     document.getElementById(TAB_ID + '-tab').addEventListener('click', () => {
-      if (!loaded) { loaded = true; loadData(panel); }
+      if (!loaded) { loaded = true; loadData(panel).then(ok => { if (ok === false) loaded = false; }); }   // nach Fehler erneut klickbar
     });
     return true;
   }
@@ -2324,6 +2325,7 @@
     return rows.map(tr => {
       const tds = tr.querySelectorAll('td');
       const name      = tds[1] ? tds[1].textContent.trim() : '';
+      if (tds[2]) tds[2].querySelectorAll('br').forEach(br => br.replaceWith('\n'));
       const education  = tds[2] ? tds[2].textContent.trim() : '';
       const boundTo   = tds[3] ? tds[3].textContent.trim() : '';
       const statusEl  = tds[4] ? tds[4].querySelector('span') : null;
@@ -2346,9 +2348,10 @@
       const st = p.status || 'Unbekannt';
       stats.byStatus[st] = (stats.byStatus[st] || 0) + 1;
 
-      const edu = p.education || '';
-      if (edu) {
-        stats.byEducation[edu] = (stats.byEducation[edu] || 0) + 1;
+      // Mehrere Ausbildungen einer Person einzeln zählen, nicht als Kombination
+      const edus = [...new Set((p.education || '').split(/[,;\n]+/).map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean))];
+      if (edus.length) {
+        edus.forEach(edu => { stats.byEducation[edu] = (stats.byEducation[edu] || 0) + 1; });
       } else {
         stats.noEducation++;
         stats.noEducationByStatus[st] = (stats.noEducationByStatus[st] || 0) + 1;
@@ -2415,7 +2418,8 @@
 
       renderTable(panel, results);
     } catch (e) {
-      panel.innerHTML = `<p class="grisu-error">Fehler: ${escHtml(e.message || e)}</p>`;
+      panel.innerHTML = `<p class="grisu-error">Fehler: ${escHtml(e.message || e)}<br>Zum Wiederholen den Tab erneut anklicken.</p>`;
+      return false;
     }
   }
 
@@ -3123,13 +3127,15 @@
             });
         });
 
-        localStorage.setItem("shMiSettingsV2", JSON.stringify({
+        const settings = JSON.stringify({
             lowEnabled: $("#shMiLowEnabled").prop('checked'),
             low: $("#shMiLow").val(),
             highEnabled: $("#shMiHighEnabled").prop('checked'),
             high: $("#shMiHigh").val(),
             messages: dataArray
-        }));
+        });
+        // Voller Speicher darf das Modul nicht beenden
+        try { localStorage.setItem("shMiSettingsV2", settings); } catch (e) { console.warn('[LSS-Toolbox] MissionShare: Einstellungen nicht speicherbar:', e); }
     }
 
     // Liste der geplanten Einsätze (Sicherheitswachen) im Spiel
@@ -3428,6 +3434,7 @@
         let lsList = [];
         let credits = null;
         let mode = 'build';                    // 'build' | 'activate'
+        let busy = false;                      // true: Bauen/Einsatzbereit-Setzen läuft (sperrt Knöpfe gegen Doppelstart)
         let scanPartial = false;               // true: Scan nur für "Einsatzbereit" (API-Vorfilter), Bauen-Liste wäre unvollständig
 
         // ---------- Cache ----------
@@ -3732,6 +3739,8 @@
             const fresh = $('mx-fresh').checked;
 
             scanning = true;
+            // Moduswechsel während des Scans ergäbe eine unvollständige Bauen-Liste
+            modal.querySelectorAll('input[name="mx-mode"]').forEach(r => { r.disabled = true; });
             scanAbort = false;
             scanned = [];
             scannedLs = {};
@@ -3803,6 +3812,7 @@
             if (!aborted) keys.forEach(function (k) { scannedLs[k] = true; });
 
             scanning = false;
+            modal.querySelectorAll('input[name="mx-mode"]').forEach(r => { r.disabled = false; });
             scanAbort = false;
             $('mx-scan').textContent = 'Erweiterungen suchen';
             rebuildTypeOptions();
@@ -3918,7 +3928,7 @@
                     ? 'Einsatzbereit setzen: <b>' + jobs.length + '</b> Erweiterungen in <b>' + new Set(jobs.map(j => j.b.id)).size +
                       '</b> Gebäuden (<b>' + new Set(jobs.map(j => lsKey(j.b))).size + '</b> Leitstellen)'
                     : 'Nichts ausgewählt.';
-                $('mx-act').disabled = !jobs.length;
+                $('mx-act').disabled = !jobs.length || busy;
                 return;
             }
 
@@ -3948,13 +3958,20 @@
                 'Ausbauten: <b>' + jobs.length + '</b> in <b>' + buildingsCount + '</b> Gebäuden (<b>' + lsCount + '</b> Leitstellen)<br>' +
                 'Gesamtkosten: <b>' + fmt(total) + ' Credits</b><br>' +
                 'Dein Guthaben: <b>' + creditsTxt + '</b><br>' + state;
-            $('mx-build').disabled = !canBuild;
+            $('mx-build').disabled = !canBuild || busy;
         }
 
         $('mx-refresh').onclick = refreshCredits;
 
         // ---------- Bauen ----------
-        $('mx-build').onclick = async () => {
+        const exclusive = run => async () => {
+            if (busy || scanning) return;
+            busy = true;
+            $('mx-build').disabled = $('mx-act').disabled = $('mx-scan').disabled = true;
+            try { await run(); }
+            finally { busy = false; $('mx-scan').disabled = false; updateSummary(); }
+        };
+        $('mx-build').onclick = exclusive(async () => {
             await refreshCredits();
             const jobs = selectedJobs();
             if (!jobs.length) { alert('Nichts ausgewählt.'); return; }
@@ -4014,10 +4031,10 @@
             $('mx-status').textContent = 'Fertig: ' + ok + ' gestartet, ' + fail + ' fehlgeschlagen/übersprungen.';
             renderList();
             await refreshCredits();
-        };
+        });
 
         // ---------- Einsatzbereit setzen ----------
-        $('mx-act').onclick = async () => {
+        $('mx-act').onclick = exclusive(async () => {
             const jobs = selectedActJobs();
             if (!jobs.length) { alert('Nichts ausgewählt.'); return; }
             if (!confirm(jobs.length + ' Erweiterungen in ' + new Set(jobs.map(j => j.b.id)).size +
@@ -4066,7 +4083,7 @@
 
             $('mx-status').textContent = 'Fertig: ' + ok + ' einsatzbereit gesetzt, ' + fail + ' fehlgeschlagen.';
             renderList();
-        };
+        });
     }
         },
     });
@@ -4841,7 +4858,7 @@
                         ctx.set('q.items', list);
                         if (alive) { updateInfo('zur Warteschlange hinzugefügt (' + list.length + ') – ' + what); return; }
                         const s2 = Q.state(); s2.hb = Date.now(); Q.saveState(s2);   // gilt als offen, bis der Tab sich selbst meldet
-                        const w = window.open(queueUrl(buildingId), '_blank');      // synchron im Klick (Popup-Blocker)
+                        const w = window.open(queueUrl(buildingId), 'lsskc-queue');      // synchron im Klick (Popup-Blocker)
                         if (!w) { const s3 = Q.state(); s3.hb = 0; Q.saveState(s3); }
                         updateInfo(w ? 'Warteschlangen-Tab geöffnet (' + list.length + ') – ' + what
                                      : 'Popup blockiert – bitte Popups für leitstellenspiel.de erlauben');
@@ -4880,7 +4897,7 @@
                     try {
                         const items = Q.items();
                         if (!items.length) { done = true; say('Warteschlange ist leer. Du kannst diesen Tab schließen.'); return; }
-                        if (pos >= items.length) { say('✔ Alle ' + items.length + ' Fahrzeuge bearbeitet. Warte auf weitere Käufe … (Tab kann geschlossen werden)'); return; }
+                        if (pos >= items.length) { t0 = Date.now(); delay = 1500; say('✔ Alle ' + items.length + ' Fahrzeuge bearbeitet. Warte auf weitere Käufe … (Tab kann geschlossen werden)'); return; }
                         const it = items[pos];
                         const st = Q.state();
                         if (st.vids[pos]) { done = true; location.replace(assignUrl(st.vids[pos], pos)); return; }
@@ -5124,9 +5141,9 @@
                 (document.querySelector('#iframe-inside-container') || mountTarget()).prepend(bar);
                 ctx.onCleanup(() => bar.remove());
                 const $ = id => bar.querySelector('#' + id);
-                let ended = false;
+                let ended = false, finished = false;
                 function update() {
-                    if (ended) return;
+                    if (ended || finished) return;
                     const n = Q.items().length;
                     const st = Q.state();
                     const skipped = Object.keys(st.skip || {}).length;
@@ -5137,10 +5154,11 @@
                     $('lss-kq-msg').textContent = skipped ? '(' + skipped + ' nicht gefunden, übersprungen)' : '';
                 }
                 function next() {
-                    if (ended) return;
+                    if (ended || finished) return;
                     const n = Q.items().length;
                     if (pos < n - 1) { gotoPos(pos + 1); return; }
                     // letztes Fahrzeug: fertig – neue Käufe würden später "Weiter" wieder freigeben
+                    finished = true;
                     const st = Q.state(); st.pos = n; Q.saveState(st);
                     $('lss-kq-pos').textContent = '✔ Fertig – alle ' + n + ' Fahrzeuge bearbeitet';
                     $('lss-kq-msg').textContent = 'Du kannst diesen Tab schließen. Neue Käufe erscheinen hier, solange er offen ist.';
@@ -5241,7 +5259,11 @@
     const tag = ' [Typ ' + b.building_type + ']';
 
     const page = await getText('/buildings/' + b.id + '/hire');
-    if (!page.ok) { state[b.id] = Date.now() + 24 * HOUR; return 'keine Werbe-Seite (' + page.status + ')' + tag; }
+    if (!page.ok) {
+        // Vorübergehende Serverfehler (429/5xx) nicht für 24 h merken
+        if (page.status !== 429 && page.status < 500) state[b.id] = Date.now() + 24 * HOUR;
+        return 'keine Werbe-Seite (' + page.status + ')' + tag;
+    }
 
     const run = page.text.match(/läuft noch\s+(\d+)\s+Tag/);
     if (run) {
@@ -5265,6 +5287,7 @@
     await sleep(300);
 
     const check = await getText('/buildings/' + b.id + '/hire');
+    if (!check.ok) return 'Start ausgelöst, Kontrolle fehlgeschlagen (' + check.status + ')' + tag;
     if (/läuft noch/.test(check.text) || !check.text.includes(startUrl)) {
         state[b.id] = Date.now() + Math.max(12 * HOUR, (d - 1) * 24 * HOUR);
         return 'NEU GESTARTET (' + d + ' Tage)';
@@ -5308,6 +5331,7 @@
                         }
                     }
                     ctx.set('state', state);
+                    if (!alive) return;   // mittendrin ausgeschaltet: Lauf gilt nicht als erledigt
                     ctx.set('last_run', Date.now());
                     onStatus('Fertig: ' + started + ' neu gestartet, ' + active + ' laufen, ' + other + ' sonstige');
                     log('Fertig', { started, active, other });
@@ -5620,6 +5644,7 @@
                   const personalId = button.getAttribute('personal_id');
                   const personalElement = document.getElementById(`personal_${personalId}`);
                   if (!personalElement) return false;
+                  const before = personalElement.innerHTML;   // bei Fehlern wiederherstellen, sonst bleibt der Ladetext stehen
                   personalElement.innerHTML = `<td colspan="4">${loadingText}</td>`;
 
                   try {
@@ -5633,6 +5658,7 @@
                     });
 
                     if (!response.ok) {
+                      personalElement.innerHTML = before;
                       return false;
                     }
 
@@ -5641,6 +5667,7 @@
 
                     return true;
                   } catch (e) {
+                    personalElement.innerHTML = before;
                     return false;
                   }
                 }
@@ -5865,7 +5892,7 @@
                   training[trainingKeys[i]] = trainingCount;
                 }
 
-                if (personnelToTrain !== maxPersonnel) {
+                if (personnelToTrain < maxPersonnel) {
                   training['no_training'] = maxPersonnel - personnelToTrain;
                 }
 
@@ -6006,6 +6033,8 @@
                   console.log('[BePo DEBUG] Ist-Stand geladen:', istStand);
                 } catch (e) {
                   console.warn('[BePo] Fehler beim Laden des Ist-Stands:', e);
+                  document.getElementById('lsstb-bepo-footer')?.append(' ⚠ Ist-Stand nicht ladbar – bitte Seite neu laden.');
+                  return false;   // ohne Ist-Stand würde zu viel angeworben
                 }
 
                 personnelSettingsInternal.forEach(setting => {
@@ -6534,21 +6563,22 @@
                   }
 
                   inputElements = inputElements.filter(el => {
-                    if (!el) return false;
+                    if (!el || el.checked || el.disabled) return false;   // Angehakte nicht wieder abwählen
                     return el.parentElement.parentElement.children[3].innerHTML.replace(/\s/g, '').length === 0;
                   });
 
                   let j = inputElements.length - 1;
+                  let picked = 0;   // nur in dieser Wache; die Mindestbesetzung gilt je Wache
                   while (setting.numberOfSelectedPersonnel < required && j >= 0) {
-                    inputElements[j].click();
-                    j--;
-
                     if (
                       setting.key === null &&
-                      inputElements.length - setting.numberOfSelectedPersonnel <= minimalRemainingPersonnelInPoliceStation
+                      inputElements.length - picked <= minimalRemainingPersonnelInPoliceStation
                     ) {
                       break;
                     }
+                    inputElements[j].click();
+                    picked++;
+                    j--;
                   }
                 }
               }
@@ -6673,7 +6703,7 @@
                   b.title = 'Ist-Stand wird geladen …';
                 });
 
-                await initEffectiveNeeds(buildingId);
+                if (await initEffectiveNeeds(buildingId) === false) return;   // Knöpfe bleiben gesperrt
 
                 selectButtons.forEach(b => {
                   b.disabled = false;
@@ -6772,7 +6802,7 @@
                 document.createElement('select');
 
             if (!roomsSelection.id) {
-                ctx.on(roomsSelection, 'change', unsafeWindow.update_personnel_counter_navbar);
+                ctx.on(roomsSelection, 'change', () => unsafeWindow.update_personnel_counter_navbar?.());   // Funktion entsteht evtl. erst später
             }
 
             roomsSelection.id ||= 'building_rooms_use';
@@ -7728,7 +7758,10 @@
                     const doTheDurchschloedeln = async () => {
                         if (abortedDueToMultipleSchools) return alert(multipleSchoolsAlert);
 
-                        const roomPlan = assignRoomsToSchools(getRooms());
+                        const plannedRooms = getRooms();
+                        if (!plannedRooms.length) return alert('Bitte zuerst Personal auswählen.');
+                        const roomPlan = assignRoomsToSchools(plannedRooms);
+                        if (!Object.keys(roomPlan).length) return alert('Keine freien Klassenzimmer in den gewählten Schulen.');
                         const totalSchools = Object.keys(roomPlan).length;
                         let totalStaff = 0;
                         let filledSchools = 0;
@@ -7880,9 +7913,13 @@
                                     staff.map(async room => {
                                         if (!room.length) return;
                                         // setProgressStyle(room);
-                                        await reqOr100ms(
-                                            fillRoom(schoolingIds.shift(), room)
-                                        );
+                                        const schoolingId = schoolingIds.shift();
+                                        if (!schoolingId) throw new Error('Geöffnetes Klassenzimmer nicht gefunden');
+                                        const fillRes = await reqOr100ms(fillRoom(schoolingId, room));
+                                        if (!fillRes || !fillRes.ok) {
+                                            throw new Error('Klassenzimmer ' + schoolingId + ' konnte nicht gefüllt werden' +
+                                                (fillRes ? ' (HTTP ' + fillRes.status + ')' : ''));
+                                        }
                                         roomNum++;
                                         progressBar.style.setProperty(
                                             'width',
@@ -7897,7 +7934,7 @@
                             for (const [schoolId, staff] of Object.entries(roomPlan)) {
                                 const staffForSchool = staff.flat();
                                 // setProgressStyle(staffForSchool);
-                                await reqOr100ms(
+                                const res = await reqOr100ms(
                                     openSchool(
                                         schoolId,
                                         staffForSchool,
@@ -7907,6 +7944,10 @@
                                         cost
                                     )
                                 );
+                                if (!res || !res.ok) {
+                                    throw new Error('Schule ' + (schoolNameMap.get(schoolId) || schoolId) +
+                                        ' konnte nicht gefüllt werden' + (res ? ' (HTTP ' + res.status + ')' : ''));
+                                }
                                 doProgress(schoolId, staffForSchool.length);
                             }
                         }
@@ -7926,18 +7967,14 @@
                             if (allowEmptyCheckbox.checked && nonEmpties.length) {
                                 currentStateSpan.remove();
                                 progressWrapper.remove();
-                                doTheDurchschloedeln();
+                                doTheDurchschloedeln().catch(showFailure);
                             } else {
                                 window.location.reload();
                             }
                         }, 2000);
                     };
 
-                    ctx.on(form, 'submit', async e => {
-                        e.preventDefault();
-                        try {
-                            await doTheDurchschloedeln();
-                        } catch (err) {
+                    function showFailure(err) {
                             // Formular wieder bedienbar machen, sonst bleibt die Seite gesperrt
                             console.error('[Ausbildungs-Mausschoner]', err);
                             form.querySelectorAll('input, select').forEach(input => (input.disabled = false));
@@ -7949,7 +7986,11 @@
                             } else {
                                 alert('Ausbilden fehlgeschlagen: ' + (err.message || err));
                             }
-                        }
+                    }
+
+                    ctx.on(form, 'submit', async e => {
+                        e.preventDefault();
+                        try { await doTheDurchschloedeln(); } catch (err) { showFailure(err); }
                     });
                 })
                 .catch(err => {
@@ -8077,7 +8118,7 @@
                 const todo = list('buildings').filter(b => (unknown || btypes.has(Number(b.building_type))) && !vehCache.has(b.id));
                 let idx = 0, done = 0, failed = 0;
                 const worker = async () => {
-                    while (idx < todo.length) {
+                    while (overlay && idx < todo.length) {   // Fenster zu: nicht weiterladen
                         const b = todo[idx++];
                         try { await buildingVehicles(b); }
                         catch (e) { failed++; console.warn('[Zentrale Einstellungen] Wache', b.id, e.message); }
@@ -8159,7 +8200,7 @@
                 const form = doc.querySelector('form.edit_vehicle, form[action^="/vehicles/"]') || doc.querySelector('form');
                 if (!form) throw new Error(`Kein Formular gefunden unter /vehicles/${id}/edit`);
                 const fd = new FormData(form);
-                Object.entries(data).forEach(([k, v]) => fd.set(k, String(v)));
+                Object.entries(data).forEach(([k, v]) => { if (v !== -1) fd.set(k, String(v)); });   // -1 = nichts ausgewählt: Wert des Fahrzeugs behalten
                 const action = new URL(form.getAttribute('action') || `/vehicles/${id}`, location.origin).href;
                 return request(action, { method: (form.getAttribute('method') || 'post').toUpperCase(), body: fd });
             }
@@ -8788,7 +8829,9 @@
                 // Verbandsrechte zuerst: Verbandsgeb\u00e4ude werden nur mit Finanzrechten gebraucht
                 await loadRoles();
                 // Ausrüstung und Verbandsgebäude werden erst geladen, wenn der jeweilige Tab geöffnet wird
-                await Promise.all([loadTypes(), load('buildings')]);
+                // Gebäude immer frisch: die Freigabe ist ein Umschalter, ein alter Stand würde sie umkehren
+                delete cache.allianceBuildings;
+                await Promise.all([loadTypes(), load('buildings', true)]);
                 if (overlay !== mine) return;   // zwischenzeitlich geschlossen
 
                 body.replaceChildren();
@@ -9538,6 +9581,7 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
             function render() {
                 const el = ensureBox();
                 if (!el) return;
+                if (el.matches(':active')) return;   // Maustaste gerade gedrückt: Klick nicht verlieren
                 const c = cfg();
                 const counts = Fleet.counts();
                 const total = Fleet.vehicles.size || 1;
@@ -9710,7 +9754,19 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
                     // Tastenkürzel des Spiels beim Tippen nicht auslösen
                     ['keydown', 'keyup', 'keypress'].forEach(t => overlay.addEventListener(t, e => { if (e.key !== 'Escape') e.stopPropagation(); }));
                     document.body.append(overlay);
-                    unsub = Fleet.subscribe(() => render());
+                    // Funkmeldungen kommen bis zu 4x je Sekunde: gebündelt neu zeichnen, nicht während eines Klicks
+                    let liveTimer = null, shown = Fleet.loaded;
+                    const live = () => {
+                        liveTimer = null;
+                        if (!overlay) return;
+                        if (overlay.querySelector('.so-body:active')) { liveTimer = setTimeout(live, 300); return; }
+                        render();
+                    };
+                    const off = Fleet.subscribe(() => {
+                        if (!shown) { shown = Fleet.loaded; render(); return; }
+                        if (!liveTimer) liveTimer = setTimeout(live, state.view === 'list' ? 3000 : 1000);
+                    });
+                    unsub = () => { off(); clearTimeout(liveTimer); };
                     loadNames().then(render);
                 }
                 if (initial) Object.assign(state, initial);
@@ -10152,7 +10208,7 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
             }
 
             async function getJson(url) {
-                const res = await request(url, { headers: { Accept: 'application/json' } });
+                const res = await request(url, { cache: 'no-store', headers: { Accept: 'application/json' } });
                 if (!res.ok) throw new Error(`Abfrage ${url} fehlgeschlagen (${res.status}).`);
                 return res.json();
             }
@@ -10253,6 +10309,11 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
                     S.buildings = await ctx.api.buildings({ force: force === true });
                     S.byId = new Map(S.buildings.map(b => [b.id, b]));
                     S.counts.clear();
+                    // Ohne Bestand darf die alte Kaufliste nicht weiter benutzbar sein (sonst Doppelkauf)
+                    S.queue = [];
+                    S.pos = 0;
+                    S.market = null;
+                    S.stationState = 'idle';
                     S.credits = null;
                     S.loaded = true;
                     render();
@@ -10438,7 +10499,12 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
                 // Nicht der Antwort glauben, sondern den Bestand der Wache prüfen
                 try {
                     await loadStationCounts(id);
-                    const after = S.counts.get(id).get(type) ?? 0;
+                    let after = S.counts.get(id).get(type) ?? 0;
+                    if (after <= before) {   // Bestand kann verzögert ankommen: einmal nachsehen, nie erneut kaufen
+                        await sleep(2500);
+                        await loadStationCounts(id);
+                        after = S.counts.get(id).get(type) ?? 0;
+                    }
                     if (after > before) {
                         S.bought++;
                         if (offer.price) {

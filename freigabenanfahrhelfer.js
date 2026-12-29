@@ -1,15 +1,15 @@
 // ==UserScript==
 // @name         LSS FR-Helfer (Verbandsfreigaben)
 // @namespace    lss-fr-helfer
-// @version      0.2.1
+// @version      0.2.2
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Führt dich durch die Verbandseinsätze, bei denen du noch nicht dabei bist, und wählt den First Responder vor. Alarmiert wird nur, wenn du S drückst.
 // @match        https://www.leitstellenspiel.de/*
 // @match        https://polizei.leitstellenspiel.de/*
 // @run-at       document-idle
-// @updateURL    https://raw.githubusercontent.com/christiand1975/scripts/main/lss-fr-helfer.user.js
-// @downloadURL  https://raw.githubusercontent.com/christiand1975/scripts/main/lss-fr-helfer.user.js
+// @updateURL    https://raw.githubusercontent.com/christiand1975/scripts/main/freigabenanfahrhelfer.js
+// @downloadURL  https://raw.githubusercontent.com/christiand1975/scripts/main/freigabenanfahrhelfer.js
 // @grant        none
 // ==/UserScript==
 
@@ -329,6 +329,7 @@
             const avail = prev && (prev.matches('[id^="available_aao_"]') ? prev : $('[id^="available_aao_"]', prev));
             return avail ? document.getElementById('aao_' + avail.id.replace('available_aao_', '')) : null;
         }
+        let frUsed = false;                              // FirstResponderReloaded wählt nur einmal je Seitenaufruf
         async function choose() {
             if (choosing || busy || finished() || checked().length) return;
             choosing = true; note = ''; draw();
@@ -339,7 +340,8 @@
                 else if (!checked().length) {            // du warst nicht schneller
                     btn.click();
                     await until(() => checked().length, 1500);
-                    if (!checked().length) note = 'Kein passendes Fahrzeug gefunden. Lade weitere Fahrzeuge nach und klick auf „FR neu wählen“, oder überspring den Einsatz.';
+                    if (checked().length) frUsed = true;
+                    else note = 'Kein passendes Fahrzeug gefunden. Lade weitere Fahrzeuge nach und klick auf „FR neu wählen“, oder überspring den Einsatz.';
                 }
             }
             choosing = false;
@@ -388,6 +390,7 @@
         go.addEventListener('click', e => { if (e.isTrusted) alarm(); });
         skip.addEventListener('click', e => { if (e.isTrusted) doSkip(); });
         again.addEventListener('click', () => {
+            if (frUsed && document.getElementById('frrAlertButton')) { location.reload(); return; }   // choose() läuft nach dem Laden erneut
             checked().forEach(b => b.click());                                             // alte Auswahl abwählen
             choose();
         });
@@ -400,6 +403,7 @@
             if (!active || own) return;
             const isAlarm = e.target.closest?.(ALARM);
             if (!isAlarm && !(e.target.closest?.('#mission_next_mission_btn') && !e.isTrusted)) return;
+            if (isAlarm && e.isTrusted && !busy && finished()) return;                     // schon dabei: echter Klick geht ans Spiel
             e.preventDefault();
             e.stopImmediatePropagation();
             if (isAlarm && e.isTrusted) alarm();

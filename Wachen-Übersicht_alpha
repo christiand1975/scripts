@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellen Wachen-Übersicht mit status
 // @namespace    https://www.leitstellenspiel.de/
-// @version      2.2.1
+// @version      2.2.2
 // @description  Zeigt in der Leitstelle einen Tab mit allen zugehörigen Wachen, deren Ausbauten (inkl. Restzeit im Bau) und Personalstatus
 // @author       Grisu
 // @match        https://www.leitstellenspiel.de/buildings/*
@@ -27,8 +27,9 @@
         url: LSS_BASE + url,
         responseType: 'json',
         onload: r => {
+          if (r.status !== 200) { reject(new Error('HTTP ' + r.status)); return; }
           try {
-            const data = typeof r.response === 'object' ? r.response : JSON.parse(r.responseText);
+            const data = r.response && typeof r.response === 'object' ? r.response : JSON.parse(r.responseText);
             resolve(data);
           } catch (e) { reject(e); }
         },
@@ -321,7 +322,7 @@
 
     let loaded = false;
     document.getElementById(TAB_ID + '-tab').addEventListener('click', () => {
-      if (!loaded) { loaded = true; loadData(panel); }
+      if (!loaded) { loaded = true; loadData(panel).then(() => { if (panel.querySelector('.grisu-error')) loaded = false; }); }   // nach Fehler erneut klickbar
     });
     return true;
   }
@@ -362,6 +363,8 @@
       for (let i = 0; i < assigned.length; i += BATCH) {
         const batch = assigned.slice(i, i + BATCH);
         const details = await Promise.all(batch.map(async b => {
+          // Details braucht es nur für die Fertigstellungszeit unfertiger Erweiterungen
+          if (Array.isArray(b.extensions) && b.extensions.every(e => e.available || e.available_at)) { done++; return b; }
           try {
             const d = await fetchJSON(`/api/buildings/${b.id}`);
             done++;

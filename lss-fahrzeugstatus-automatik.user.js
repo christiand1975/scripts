@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Fahrzeugstatus-Automatik
 // @namespace    https://www.leitstellenspiel.de/
-// @version      0.1.1
+// @version      0.1.2
 // @description  Setzt FMS-Status (S2/S6) automatisch je Fahrzeug: voll besetzt + (falls nötig) richtige Ausbildung -> S2, sonst S6. Läuft über alle Wachen aller Typen. Vorschau vor Ausführung.
 // @author       Christian / Grisu
 // @match        https://www.leitstellenspiel.de/*
@@ -60,7 +60,7 @@
         'Hundeführer (Schutzhund)': 'Hundeführer',
         'Motorradstaffel': 'Motorradstaffel',
         'Brandbekämpfung': 'Brandbekämpfung (Pol)',
-        'Kriminalpolizei': 'Kriminalpolizei',
+        'Kriminalpolizei': 'Kriminalpolizist',
         'Dienstgruppenleitung': 'Dienstgruppenleitung',
         'Reiterstaffel': 'Reiterstaffel',
         'SEK': 'SEK',
@@ -99,7 +99,7 @@
         if (a.includes(b) || b.includes(a)) return true;
         const ac = bereinige(lssmName);
         const bc = bereinige(personalName);
-        if (ac === bc || ac.includes(bc) || bc.includes(ac)) return true;
+        if (ac === bc) return true;   // nur exakt: sonst gilt ein LNA als Notarzt
         return false;
     }
     function findePersonalName(lssmEduName, ausgebildetGesamt) {
@@ -113,14 +113,14 @@
     // ============================================================
     function fetchDoc(path) {
         return fetch(LSS_BASE + path, { credentials: 'same-origin' })
-            .then(r => r.text())
+            .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
             .then(text => new DOMParser().parseFromString(text, 'text/html'));
     }
     function apiGet(path) {
         return fetch(LSS_BASE + path, {
             credentials: 'same-origin',
             headers: { 'X-Requested-With': 'XMLHttpRequest' },
-        }).then(r => r.json());
+        }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
     }
     // Bestätigt per DevTools: GET /vehicles/{id}/set_fms/{status} -> 302 -> 200
     function setFms(vehicleId, status) {
@@ -134,7 +134,8 @@
     async function getLssmVehicles() {
         if (lssmVehiclesCache) return lssmVehiclesCache;
         const res = await fetch('https://api.lss-manager.de/de_DE/vehicles');
-        lssmVehiclesCache = res.ok ? await res.json() : {};
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        lssmVehiclesCache = await res.json();
         return lssmVehiclesCache;
     }
 
@@ -209,12 +210,13 @@
         // Sicherheitsfilter: S6 immer prüfen (Kandidaten für "wieder bereit").
         // S2 nur prüfen wenn 0 Mann besetzt (Performance – besetzte S2-FZG sind
         // ohnehin schon "bereit" und müssen nicht extra geprüft werden).
-        return gefiltert.filter(v => {
+        const istKandidat = v => {
             const aktuell = ermittleAktuellenStatus(v);
-            if (aktuell === 6) return true;
-            if (aktuell === 2) return (v.assigned_personnel_count || 0) === 0;
-            return false;
-        });
+            return aktuell === 6 || (aktuell === 2 && (v.assigned_personnel_count || 0) === 0);
+        };
+        // Alle anderen zuerst: Sie werden nie geändert, binden aber ihr ausgebildetes Personal
+        return gefiltert.map(v => ({ ...v, nurBinden: !istKandidat(v) }))
+            .sort((a, b) => Number(b.nurBinden) - Number(a.nurBinden));
     }
 
     // ============================================================
@@ -231,7 +233,7 @@
             const typ = lssmVehicles[fzg.vehicle_type];
             const name = fzg.caption || fzg.name || `Fahrzeug ${fzg.id}`;
             const zugewiesen = fzg.assigned_personnel_count || 0;
-            const max = typ ? (typ.staff?.max ?? typ.maxPersonnel) : null;
+            const max = typ ? (fzg.max_personnel_override || (typ.staff?.max ?? typ.maxPersonnel)) : null;   // selbst begrenzte Besatzung gilt
             const brauchtAusbildung = !!(typ && (typ.schooling || MISSING_SCHOOLING[fzg.vehicle_type]));
 
             if (!typ || max == null) {
@@ -241,6 +243,7 @@
 
             const vollbesetzt = zugewiesen >= max;
 
+            if (fzg.nurBinden && !brauchtAusbildung) return;
             if (!brauchtAusbildung) {
                 // Sicherheitsgrenze: bei FZG ohne Ausbildungsbedarf nur GrKw anfassen,
                 // alle anderen Typen überspringen (sonst zu viele Fahrzeuge betroffen)
@@ -266,6 +269,11 @@
             }
             const missing = MISSING_SCHOOLING[fzg.vehicle_type];
             if (missing) benoetigt.push(missing.eduName);
+
+            if (fzg.nurBinden) {   // nur Personal als verbraucht buchen, nie den Status ändern
+                if (zugewiesen > 0) benoetigt.forEach(n => { gebunden[n] = (gebunden[n] || 0) + 1; });
+                return;
+            }
 
             if (!vollbesetzt) {
                 ergebnisse.push({ id: fzg.id, name, ziel: 6, begruendung: `Ausbildung nötig, nur ${zugewiesen}/${max} besetzt`, zugewiesen, max, brauchtAusbildung });
@@ -312,6 +320,7 @@
         nav.appendChild(li);
     }
 
+    const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     let letzterScan = []; // { wacheId, wacheName, ergebnisse }
 
     function openPanel() {
@@ -360,7 +369,13 @@
         resultsDiv.innerHTML = '';
         statusDiv.textContent = '⏳ Lade Fahrzeugkatalog (LSSM)…';
 
-        const lssmVehicles = await getLssmVehicles();
+        let lssmVehicles;
+        try { lssmVehicles = await getLssmVehicles(); }
+        catch (e) {
+            statusDiv.textContent = `❌ Fahrzeugkatalog nicht geladen (${e.message || e}). Bitte noch einmal versuchen.`;
+            scanBtn.disabled = false;
+            return;
+        }
 
         let wacheZaehler = 0;
         for (let i = 0; i < lsIds.length; i++) {
@@ -368,7 +383,7 @@
             statusDiv.textContent = `⏳ Leitstelle ${i + 1}/${lsIds.length} (#${lsId}): Wachen werden ermittelt…`;
             let wachen;
             try { wachen = await getWachenForLs(lsId); }
-            catch (e) { resultsDiv.innerHTML += `<p style="color:#ef9a9a;">LS ${lsId}: Fehler (${e.message || e})</p>`; continue; }
+            catch (e) { resultsDiv.innerHTML += `<p style="color:#ef9a9a;">LS ${esc(lsId)}: Fehler (${esc(e.message || e)})</p>`; continue; }
 
             for (const wache of wachen) {
                 wacheZaehler++;
@@ -378,12 +393,13 @@
                         getAusbildungen(wache.id),
                         getVorhandeneFahrzeuge(wache.id),
                     ]);
+                    const jetzt = new Map(fahrzeuge.map(v => [v.id, ermittleAktuellenStatus(v)]));
                     const ergebnisse = berechneZielstatus(lssmVehicles, ausgebildetGesamt, fahrzeuge)
-                        .filter(e => e.ziel !== null); // unbekannte Typen nicht anzeigen/anwenden
+                        .filter(e => e.ziel !== null && e.ziel !== jetzt.get(e.id)); // unbekannte Typen und Unverändertes weglassen
                     if (ergebnisse.length === 0) continue;
                     letzterScan.push({ wacheId: wache.id, wacheName: wache.name, ergebnisse });
                 } catch (e) {
-                    resultsDiv.innerHTML += `<p style="color:#ef9a9a;">Wache ${wache.name}: Fehler (${e.message || e})</p>`;
+                    resultsDiv.innerHTML += `<p style="color:#ef9a9a;">Wache ${esc(wache.name)}: Fehler (${esc(e.message || e)})</p>`;
                 }
             }
         }
@@ -398,7 +414,7 @@
         let html = '';
         letzterScan.forEach(w => {
             html += `<div style="border:1px solid #2d2d5e;border-radius:6px;padding:8px 12px;margin-bottom:10px;">
-                <h4 style="color:#90caf9;margin:0 0 6px;"><a href="/buildings/${w.wacheId}" target="_blank" style="color:#90caf9;">${w.wacheName}</a></h4>
+                <h4 style="color:#90caf9;margin:0 0 6px;"><a href="/buildings/${w.wacheId}" target="_blank" style="color:#90caf9;">${esc(w.wacheName)}</a></h4>
                 <table style="width:100%;border-collapse:collapse;font-size:12px;">
                 <thead><tr>
                     <th style="text-align:left;padding:3px;border-bottom:1px solid #2d2d5e;">Fahrzeug</th>
@@ -409,21 +425,23 @@
             w.ergebnisse.forEach(e => {
                 const zielFarbe = e.ziel === 2 ? '#a5d6a7' : '#ef9a9a';
                 html += `<tr>
-                    <td style="padding:3px;border-bottom:1px solid #222244;">${e.name}</td>
+                    <td style="padding:3px;border-bottom:1px solid #222244;">${esc(e.name)}</td>
                     <td style="padding:3px;border-bottom:1px solid #222244;">${e.zugewiesen}/${e.max}</td>
                     <td style="padding:3px;border-bottom:1px solid #222244;color:${zielFarbe};font-weight:600;">S${e.ziel}</td>
-                    <td style="padding:3px;border-bottom:1px solid #222244;color:#78909c;">${e.begruendung}</td>
+                    <td style="padding:3px;border-bottom:1px solid #222244;color:#78909c;">${esc(e.begruendung)}</td>
                 </tr>`;
             });
             html += '</tbody></table></div>';
         });
-        resultsDiv.innerHTML = html || '<p>Keine bekannten Fahrzeuge gefunden.</p>';
+        resultsDiv.insertAdjacentHTML('beforeend', html || '<p>Keine Änderungen nötig.</p>');   // Fehlermeldungen des Scans stehen lassen
     }
 
     async function applyAll() {
         const statusDiv = document.getElementById('fsa-status');
         const applyBtn = document.getElementById('fsa-apply-all');
         applyBtn.disabled = true;
+        const scanBtn = document.getElementById('fsa-scan-start');
+        scanBtn.disabled = true;
 
         const alle = letzterScan.flatMap(w => w.ergebnisse.map(e => ({ ...e, wacheName: w.wacheName })));
         let ok = 0, fehler = 0;
@@ -438,8 +456,9 @@
             }
             await new Promise(res => setTimeout(res, 250)); // kleine Pause, um den Server nicht zu fluten
         }
-        statusDiv.textContent = `✅ Fertig – ${ok} erfolgreich, ${fehler} Fehler.`;
-        applyBtn.disabled = false;
+        statusDiv.textContent = `✅ Fertig – ${ok} erfolgreich, ${fehler} Fehler. Für weitere Änderungen neue Vorschau berechnen.`;
+        letzterScan = [];
+        scanBtn.disabled = false;
     }
 
     // ============================================================

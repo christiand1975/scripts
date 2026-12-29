@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS AAO-Generator (Standalone)
 // @namespace    https://www.leitstellenspiel.de/
-// @version      0.10.1
+// @version      0.10.2
 // @description  Eigenständiger AAO-Generator: Fahrzeugspalten nach Gebäudetyp, Einsätze nach Tag, Varianten gruppiert.
 // @author       LSS Toolbox Erweiterung
 // @match        https://www.leitstellenspiel.de/*
@@ -976,6 +976,12 @@
       async function buildDraft() {
         const info = $('[data-draft-info]');
 
+        // Einsätze sind vor den Fahrzeugen da: ein Entwurf mittendrin hielte alles für "nicht vorhanden"
+        if (busy) {
+          setText('[data-draft-info]', 'Spieldaten werden noch geladen – bitte warten.', 'warn');
+          aaoLog('Spieldaten werden noch geladen – bitte warten.');
+          return null;
+        }
         if (!data.missions.length) {
           setText('[data-draft-info]', 'Lade zuerst Spieldaten …');
           await loadData();
@@ -1334,8 +1340,7 @@
 
       // --- Liste berechnen -------------------------------------------------
       async function planAaos() {
-        if (!lastPlan || !lastReqMap) await buildDraft();
-        if (!lastPlan) return;
+        if (!await buildDraft()) return;       // immer neu, sonst gelten geänderte Optionen nicht
         data.aaos = await fetchAaoList();      // immer der aktuelle Stand, sonst entstehen doppelte AAOs
         const opts = { update: $('[data-opt-update]').checked, incomplete: $('[data-opt-incomplete]').checked, limit: $('[data-opt-limit]').value };
         aaoPlan = buildAaoPlan(opts);
@@ -1631,7 +1636,7 @@
         modal.remove();
       });
 
-      ctx.log('AAO-Generator 0.10.1 bereit. Daten werden erst nach Öffnen geladen.');
+      ctx.log('AAO-Generator 0.10.2 bereit. Daten werden erst nach Öffnen geladen.');
     }
   });
 

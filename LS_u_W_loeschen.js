@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellen-Abriss
 // @namespace    lss-leitstellen-abriss
-// @version      0.1.1
+// @version      0.1.2
 // @description  Löscht alle Gebäude einer Leitstelle und danach optional die Leitstelle selbst (mit Testlauf, Bestätigung und Abbruch)
 // @match        https://www.leitstellenspiel.de/*
 // @match        https://polizei.leitstellenspiel.de/*
@@ -44,6 +44,7 @@
             });
             if (r.status === 429) {
                 await sleep(3000 * (attempt + 1));
+                if (abortFlag) return false;   // während der Wartezeit abgebrochen
                 continue;
             }
             return r.ok;
@@ -175,6 +176,11 @@
 
                 // Prüfen, ob wirklich alles weg ist, bevor die Leitstelle gelöscht wird
                 buildings = await getBuildings();
+                // Leere/unvollständige Antwort (Abfragelimit) darf nicht als "alles gelöscht" gelten
+                if (!Array.isArray(buildings) || !buildings.some((b) => b.id === lsId)) {
+                    log('  Prüfung nicht möglich (Gebäudeliste leer oder unvollständig) – Leitstelle bleibt bestehen.');
+                    continue;
+                }
                 const remaining = buildings.filter((b) => b.leitstelle_building_id === lsId && b.id !== lsId);
                 if (remaining.length) {
                     log('  ' + remaining.length + ' Gebäude konnten nicht gelöscht werden – Leitstelle bleibt bestehen:');
@@ -182,7 +188,7 @@
                     continue;
                 }
 
-                if (delLs) {
+                if (delLs && !abortFlag) {
                     const ok = await deleteBuilding(lsId);
                     log('  Leitstelle "' + ls.caption + '": ' + (ok ? 'gelöscht' : 'FEHLER beim Löschen'));
                     await sleep(DELAY_MS);
@@ -195,6 +201,8 @@
             running = false;
             $('lar-start').disabled = false;
             $('lar-abort').disabled = true;
+            // Jeder Echtlauf braucht eine neue Bestätigung
+            if (!dry) { $('lar-confirm').value = ''; $('lar-dry').checked = true; }
             loadList();
         }
     }
