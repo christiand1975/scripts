@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.38.0
+// @version      2.3.39.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter)
@@ -199,7 +199,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.3.38.0';      // muss zur @version im Header passen
+    const VERSION = '2.3.39.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -11875,8 +11875,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
     // ======================================================================
     // KURZ ERKLÄRT
     //   Was es tut:   Fasst die Seite Credits > Zusammenfassung nach Kategorien zusammen, als farbige Felder.
-    //                 Das "i" öffnet Kreisdiagramme und eine Tabelle mit Sortierung, Suche und Export (bleibt gespeichert).
-    //                 Ein Klick auf eine Kategorie zeigt in der Tabelle des Spiels nur deren Buchungen.
+    //                 Das "i" öffnet Kreisdiagramme und eine Tabelle mit Sortierung und Suche (bleibt gespeichert).
     //   Wann es lädt: Nur auf dieser Seite. Die Namen der Einsätze kommen aus der Liste, die der Fahrzeug-Abgleich schon gespeichert hat,
     //                 sonst höchstens einmal in 24 Stunden aus /einsaetze.json.
     //   Braucht:      nichts
@@ -11884,7 +11883,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
     register({
         id: 'tageszusammenfassung',
         name: 'Tageszusammenfassung (Credits)',
-        description: 'Zeigt unter Credits > Zusammenfassung farbige Felder je Kategorie. Das „i“ öffnet Kreisdiagramme und eine sortierbare Tabelle mit Suche und Export. Klick auf eine Kategorie filtert die Liste.',
+        description: 'Zeigt unter Credits > Zusammenfassung farbige Felder je Kategorie. Das „i“ öffnet Kreisdiagramme und eine sortierbare Tabelle mit Suche.',
         where: 'Credits > Zusammenfassung',
         match: loc => /^\/credits\/daily\/?$/.test(loc.pathname),
 
@@ -11935,12 +11934,11 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 #${ID} .tz-badges { display:flex; flex-wrap:wrap; gap:8px 10px; }
                 #${ID} .tz-badge { display:inline-flex; max-width:100%; padding:0; border:1px solid rgba(128,128,128,.7); border-radius:4px; overflow:hidden; background:var(--val); color:inherit; text-align:left; }
                 #${ID} .tz-badge span { padding:4px 10px; }
-                #${ID} .tz-badge[aria-pressed="true"] { outline:3px solid #2a78d6; outline-offset:1px; }
                 #${ID} .tz-pies { display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:12px; margin-top:14px; }
                 #${ID} .tz-pie { padding:8px 10px; border-radius:4px; background:rgba(128,128,128,.13); }
                 #${ID} .tz-pie h4 { margin:0 0 6px; font-size:15px; }
                 #${ID} .tz-pie svg { display:block; width:100%; max-width:200px; margin:0 auto 8px; }
-                #${ID} .tz-pie svg * { stroke:var(--panel); stroke-width:1.5; cursor:pointer; }
+                #${ID} .tz-pie svg * { stroke:var(--panel); stroke-width:1.5; }
                 #${ID} .tz-pie svg *:hover { opacity:.8; }
                 #${ID} .tz-key { display:grid; grid-template-columns:11px 1fr auto; gap:6px; align-items:baseline; font-size:12px; line-height:1.5; }
                 #${ID} .tz-key i { width:11px; height:11px; border-radius:2px; border:1px solid rgba(128,128,128,.7); }
@@ -11950,10 +11948,8 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 #${ID} th, #${ID} td { padding:6px 8px; border-bottom:1px solid var(--line); text-align:right; font-variant-numeric:tabular-nums; }
                 #${ID} th:first-child, #${ID} td:first-child { text-align:left; }
                 #${ID} th { background:var(--head); cursor:pointer; user-select:none; white-space:nowrap; }
-                #${ID} tbody tr { cursor:pointer; } #${ID} tbody tr:nth-child(odd) { background:rgba(128,128,128,.12); }
+                #${ID} #${ID} tbody tr:nth-child(odd) { background:rgba(128,128,128,.12); }
                 #${ID} tbody tr:hover { background:rgba(128,128,128,.28); }
-                #${ID} tbody tr[aria-pressed="true"] { box-shadow:inset 4px 0 0 #2a78d6; font-weight:bold; }
-                #daily_table tr.lsstb-tz-hide { display:none !important; }
             `);
 
             // Namen aller Einsätze, um eigene Einsätze zu erkennen
@@ -11990,11 +11986,11 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             }
             const readRows = names => [...table.querySelectorAll('tbody tr')].filter(tr => tr.children.length >= 4).map(tr => {
                 const total = num(tr.children[0].textContent);
-                return { tr, total, amount: Math.max(1, Math.abs(num(tr.children[2].textContent))), kind: kindOf(clean(tr.children[3].textContent), names) };
+                return { total, amount: Math.max(1, Math.abs(num(tr.children[2].textContent))), kind: kindOf(clean(tr.children[3].textContent), names) };
             });
 
             const el = (tag, cls, ...kids) => { const x = document.createElement(tag); if (cls) x.className = cls; x.append(...kids); return x; };
-            let box = null, rows = [], groups = [], chosen = '', search = '';
+            let box = null, groups = [], search = '';
             let sort = { by: 'kind', dir: 1 };
             const button = (cls, text, fn, title) => {
                 const b = el('button', cls, text);
@@ -12003,21 +11999,10 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 b.addEventListener('click', fn);
                 return b;
             };
-            function applyFilter() {
-                rows.forEach(r => r.tr.classList.toggle('lsstb-tz-hide', !!chosen && r.kind !== chosen));
-                box.querySelectorAll('[data-kind]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.kind === chosen)));
-                box.querySelector('.tz-all').hidden = !chosen;
-            }
-            const choose = kind => { chosen = chosen === kind ? '' : kind; applyFilter(); };
-            const HINT = 'Klick: nur diese Buchungen in der Liste zeigen, noch ein Klick zeigt wieder alle';
-
             function badge(g) {
                 const name = el('span', '', g.kind), c = COLORS.get(g.kind);
                 name.style.cssText = `background:${c.back};color:${c.text}`;
-                const b = button('tz-badge', name, () => choose(g.kind), HINT);
-                b.append(el('span', tone(g.sum), `${fmt(g.sum)} (${fmt(g.n)}x, ${fmt(g.avg)} Ø)`));
-                b.dataset.kind = g.kind;
-                return b;
+                return el('span', 'tz-badge', name, el('span', tone(g.sum), `${fmt(g.sum)} (${fmt(g.n)}x, ${fmt(g.avg)} Ø)`));
             }
             function pie(title, side) {
                 const list = groups.filter(g => Math.sign(g.sum) === side).sort((a, b) => Math.abs(b.sum) - Math.abs(a.sum));
@@ -12039,7 +12024,6 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     const tip = document.createElementNS(NS, 'title');
                     tip.textContent = `${g.kind}: ${fmt(g.sum)} (${pct(share)})`;
                     shape.append(tip);
-                    shape.addEventListener('click', () => choose(g.kind));
                     svg.append(shape);
                     from = to;
                 });
@@ -12051,17 +12035,6 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 });
                 return card;
             }
-            function save(name, type, text) {
-                const a = el('a');
-                a.href = URL.createObjectURL(new Blob([text], { type }));
-                a.download = name;
-                a.click();
-                setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-            }
-            const plain = () => groups.map(g => ({ Kategorie: g.kind, Insgesamt: g.sum, Durchschnitt: Math.round(g.avg), Anzahl: g.n }));
-            // Semikolon und BOM, damit Excel die Datei auf Deutsch richtig öffnet
-            const toCsv = () => '\ufeff' + ['Kategorie;Insgesamt;Durchschnitt;Anzahl', ...plain().map(g => Object.values(g).join(';'))].join('\r\n');
-
             const COLS = [['kind', 'Kategorie'], ['sum', 'Insgesamt'], ['avg', 'Ø'], ['n', 'Anzahl']];
             function drawTable() {
                 const tab = box.querySelector('table'), hr = el('tr');
@@ -12072,18 +12045,11 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 });
                 const list = groups.filter(g => g.kind.toLowerCase().includes(search.trim().toLowerCase()))
                     .sort((a, b) => sort.dir * (sort.by === 'kind' ? a.kind.localeCompare(b.kind, 'de') : a[sort.by] - b[sort.by]));
-                const body = el('tbody', '', ...list.map(g => {
-                    const tr = el('tr', '', el('td', '', g.kind), el('td', tone(g.sum), fmt(g.sum)), el('td', tone(g.sum), fmt(g.avg)), el('td', '', fmt(g.n)));
-                    tr.dataset.kind = g.kind;
-                    tr.title = HINT;
-                    tr.addEventListener('click', () => choose(g.kind));
-                    return tr;
-                }));
+                const body = el('tbody', '', ...list.map(g => el('tr', '', el('td', '', g.kind), el('td', tone(g.sum), fmt(g.sum)), el('td', tone(g.sum), fmt(g.avg)), el('td', '', fmt(g.n)))));
                 tab.replaceChildren(el('thead', '', hr), body);
-                applyFilter();
             }
             function build(names) {
-                rows = readRows(names);
+                const rows = readRows(names);
                 const map = new Map();
                 rows.forEach(r => {
                     const g = map.get(r.kind) || { kind: r.kind, sum: 0, n: 0 };
@@ -12095,20 +12061,16 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 const figure = (label, n) => el('span', '', label + ' ', el('b', tone(n), fmt(n)));
 
                 const info = button('tz-i', 'i', () => setOpen(!box.classList.contains('tz-open')), 'Diagramme und Tabelle ein- oder ausblenden');
-                const reset = button('btn btn-primary btn-xs tz-all', 'Wieder alle Buchungen zeigen', () => choose(chosen));
                 const find = el('input');
                 find.type = 'search';
                 find.placeholder = 'Suche';
                 find.addEventListener('input', () => { search = find.value; drawTable(); });
                 ['keydown', 'keyup', 'keypress'].forEach(t => find.addEventListener(t, e => e.stopPropagation()));
-                const day = (document.querySelector('.page-header')?.textContent.match(/\d{1,2}\.\d{1,2}\.\d{4}/) || ['tag'])[0];
-                const tools = el('div', 'tz-tools',
-                    button('btn btn-default btn-xs', 'Export CSV', () => save(`credits-${day}.csv`, 'text/csv;charset=utf-8', toCsv())),
-                    button('btn btn-default btn-xs', 'Export JSON', () => save(`credits-${day}.json`, 'application/json', JSON.stringify(plain(), null, 4))), find);
+                const tools = el('div', 'tz-tools', find);
                 const setOpen = open => { box.classList.toggle('tz-open', open); info.setAttribute('aria-expanded', String(open)); ctx.set('offen', open); };
 
                 box = el('div', '',
-                    el('div', 'tz-head', info, figure('Einnahmen', plus), figure('Ausgaben', minus), figure('Ergebnis', plus + minus), reset),
+                    el('div', 'tz-head', info, figure('Einnahmen', plus), figure('Ausgaben', minus), figure('Ergebnis', plus + minus)),
                     el('div', 'tz-cols',
                         el('div', '', el('div', 'tz-badges', ...groups.map(badge)), el('div', 'tz-pies tz-more', pie('Einnahmen', 1), pie('Ausgaben', -1))),
                         el('div', 'tz-more', tools, el('table'))));
@@ -12124,7 +12086,6 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             let stopped = false;
             ctx.onCleanup(() => {
                 stopped = true;
-                rows.forEach(r => r.tr.classList.remove('lsstb-tz-hide'));
                 box?.remove();
             });
             missionNames().then(names => { if (!stopped) build(names); }).catch(e => ctx.error('Zusammenfassung nicht möglich:', e));
