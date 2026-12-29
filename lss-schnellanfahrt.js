@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Schnellanfahrt
 // @namespace    lss-schnellanfahrt
-// @version      1.32.0
+// @version      1.33.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Stellt im Einsatzfenster die benötigten Fahrzeuge zusammen (nach Einsatzanforderung oder AAO) und führt dich mit einer Taste durch deine eigenen freigegebenen Einsätze, bei denen du noch nicht dabei bist. Jede Auswahl und jede Alarmierung löst du selbst aus.
@@ -562,7 +562,12 @@
             // Ausgebildete Reiter je eigenem Fahrzeug: { Fahrzeugnummer: Leute }, einmal am Tag aus den Personallisten der Wachen gelesen.
             let riderMap = {};
             // Der Pferdetransporter klein (134) fährt nie ohne 2 Reiter, das gilt auch für Kollegen und noch nicht eingelesene Fahrzeuge.
-            const ridersIn = v => Math.min(CREW[v.type] || 0, Math.max(riderMap[v.id] || 0, v.type === 134 ? 2 : 0));
+            const ridersIn = v => v.type === 135 ? 0 : Math.min(CREW[v.type] || 0, Math.max(riderMap[v.id] || 0, v.type === 134 ? 2 : 0));
+            // Der Pferdetransporter groß (135) bringt die Pferde, die Reiter kommen im Zugfahrzeug Pferdetransport (137). Ausgebildete im
+            // Transporter zählen deshalb nur als Notlösung, wenn kein Zugfahrzeug frei ist.
+            const ridersSpare = v => v.type === 135 ? Math.min(CREW[135], riderMap[v.id] || 0) : 0;
+            // Zugfahrzeug ohne eingelesene Reiter (auch von Kollegen): vermutlich voll besetzt
+            const ridersGuess = v => ridersIn(v) || (v.type === 137 ? CREW[137] : 0);
             const ridersNeeded = m => Math.max(0, ...Object.entries(m.edu || {}).filter(([k]) => IS_RIDER_EDU.test(k)).map(([, n]) => Number(n) || 0));
 
             // Fahrzeuge auswählen. free = freie Fahrzeuge, nächstes zuerst. there = schon gewählt, unterwegs oder vor Ort.
@@ -610,6 +615,7 @@
                 const trailerFirst = k => Number(!NEED[k][1].every(t => TRAILERS.has(t)));
                 const keys = Object.keys(need).sort((a, b) => trailerFirst(a) - trailerFirst(b) || late(a) - late(b) || width(a) - width(b));
                 const missing = [];
+                let wantMore = false;                                    // lohnt sich Nachladen, obwohl nichts fehlt?
                 // Reiter zuerst: Ihre Transporter zählen danach schon bei den Pferden mit. Fahrzeuge mit den meisten Reitern zuerst.
                 const riders = ridersNeeded(m);
                 if (riders) {
@@ -618,13 +624,21 @@
                     const horse = v => Number(HORSE_TYPES.includes(v.type));
                     const able = [...pool].filter(v => ridersIn(v) > 0).sort((a, b) => horse(b) - horse(a) || ridersIn(b) - ridersIn(a));
                     for (const v of able) { if (trained() >= riders) break; take(v); }
-                    if (trained() < riders) {
-                        const known = Object.keys(riderMap).length > 0;
-                        missing.push({ text: `${riders - trained()} Reiter${known ? '' : ' (Tipp: Knopf „Reiter einlesen“)'}`, optional: false,
-                            load: worthLoading('reiter') && (!owned || owned.has('134') || known), key: 'reiter' });
+                    // Reicht das nicht: Zugfahrzeuge, deren Reiter nicht eingelesen sind, dann Ausgebildete in großen Transportern
+                    const guessed = () => all().reduce((t, v) => t + ridersGuess(v), 0);
+                    for (const v of [...pool]) { if (guessed() >= riders) break; if (v.type === 137) take(v); }
+                    const known = Object.keys(riderMap).length > 0;
+                    const canLoad = worthLoading('reiter') && (!owned || owned.has('134') || owned.has('137') || known);
+                    if (guessed() < riders && canLoad && (!owned || owned.has('137'))) wantMore = true;     // vielleicht steht ein Zugfahrzeug weiter hinten in der Liste
+                    const sure = () => trained() + all().reduce((t, v) => t + ridersSpare(v), 0);
+                    if (guessed() < riders) for (const v of [...pool]) { if (sure() >= riders) break; if (ridersSpare(v)) take(v); }
+                    if (sure() < riders) {
+                        // Zugfahrzeuge fahren mit, nur ihre Reiter sind nicht eingelesen: anzeigen, aber nicht aufhalten
+                        const likely = guessed() >= riders;
+                        missing.push({ text: `${riders - sure()} Reiter${likely ? ' nicht sicher' : ''}${known && !likely ? '' : ' (Tipp: Knopf „Reiter einlesen“)'}`,
+                            optional: likely, load: canLoad && !likely, key: likely ? '' : 'reiter' });
                     }
                 }
-                let wantMore = false;                                    // lohnt sich Nachladen, obwohl nichts fehlt?
                 const replaced = [];                                     // Anforderungen, für die nur ein Ersatz gefunden wurde
                 keys.forEach(k => {
                     for (const level of [1, 2]) {
@@ -1696,7 +1710,7 @@
                     const all = uniqueBoxes($$('.vehicle_checkbox')).map(readBox);
                     const game = $('#missing_text');
                     const lines = [
-                        `Schnellanfahrt-Prüfbericht 1.32.0`,
+                        `Schnellanfahrt-Prüfbericht 1.33.0`,
                         `Einsatz: ${title} | Art ${helpId ? helpId[1] : '?'} | Variante "${overlay}" "${extraOverlays}"${near ? ' (ähnliche genommen)' : ''}`,
                         `Bedarf aus: ${source}, Liste geladen: ${listInfo?.t ? new Date(listInfo.t).toLocaleString('de-DE') : 'nie'}, ${Object.keys(listInfo?.list || {}).length} Einträge`,
                         `Methode: ${method} (${listState}) | Ausbreitung: ${spreadMode} ${needs?.spread ? needs.spread.used.join(', ') : ''}`,
