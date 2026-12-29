@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.34.0
+// @version      2.3.35.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter)
@@ -87,6 +87,8 @@
  *            Kauft die Fahrzeuge einer Vorlage-Wache für andere Wachen nach und weist ausgebildetes Personal zu.
  *  MODUL 17:  First-Responder-Automat
  *            Arbeitet nach manuellem Start die Freigaben im Verband ab: First Responder, Taste S, nächster Einsatz.
+ *  MODUL 18:  Einsatzfilter FW / POL / RD
+ *            Knöpfe über der Einsatzliste: nur Feuerwehr-, Polizei- oder Rettungsdienst-Einsätze anzeigen.
  *  NEUES MODUL        Vorlage für ein weiteres Modul
  *  START              Update-Hinweis und Start der Module
  *
@@ -127,7 +129,7 @@
  *      im "Dashboard" des LSS-Manager V4 (CC BY-NC-SA 4.0). Übernommen sind nur Idee und Aufbau
  *      (Status-Kästchen über dem Funk, Tabelle Fahrzeugtyp × Status mit Fahrzeuglisten); der Code
  *      ist eigenständig geschrieben, LSSM-Code ist nicht enthalten.
- *  - Eigene Module (1, 2, 3, 5, 7, 8, 16, 17): siehe oben, Lizenz noch offen.
+ *  - Eigene Module (1, 2, 3, 5, 7, 8, 16, 17, 18): siehe oben, Lizenz noch offen.
  *  - @require API-Speicher (greasyfork.org/scripts/516844): Lizenz siehe dort.
  *
  * ---------------------------------------------------------------------------
@@ -193,7 +195,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.3.34.0';      // muss zur @version im Header passen
+    const VERSION = '2.3.35.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -11620,6 +11622,155 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 if (!k) return;
                 ctx.set('cfg', { ...ctx.get('cfg', {}), [k]: e.target.value });
                 e.target.value = getCfg()[k];            // ungültige Eingabe sichtbar korrigieren
+            });
+        },
+    });
+
+    // ======================================================================
+    // MODUL 18: Einsatzfilter FW / POL / RD (für Tagesaufgaben)
+    // Herkunft: eigenes Modul (Idee Gr1su), mit KI-Unterstützung erstellt (Claude).
+    // ======================================================================
+    // KURZ ERKLÄRT
+    //   Was es tut:   Knöpfe FW, POL und RD über der Einsatzliste. Ein Klick zeigt nur diese Einsätze, ein zweiter wieder alle.
+    //   Wann es lädt: Die Einsatzarten (/einsaetze.json) höchstens einmal in 24 Stunden. Das Filtern selbst fragt nichts ab.
+    //   Braucht:      nichts
+    //   Anpassbar:    ORGS (Suche nach "★ ANPASSBAR")
+    register({
+        id: 'einsatzfilter',
+        name: 'Einsatzfilter FW / POL / RD',
+        description: 'Knöpfe über der Einsatzliste: nur Feuerwehr-, Polizei- oder Rettungsdienst-Einsätze anzeigen, z. B. für Tagesaufgaben.',
+        where: 'Hauptseite (Einsatzliste)',
+        match: loc => IS_TOP && (loc.pathname === '/' || loc.pathname === ''),
+
+        init(ctx) {
+            // ★ ANPASSBAR: welche Kategorien des Spiels zu welchem Knopf zählen. Ein Einsatz mit mehreren Kategorien zählt bei jeder passenden.
+            // Weitere Kategorien: factory_fire_brigade (Werkfeuerwehr), highway_police (Autobahnpolizei), criminal_investigation (Kripo),
+            // airport, water_rescue, mountain, coastal, thw, riot_police (BePol), seg, seg_medical_service
+            const ORGS = [
+                { key: 'f', label: 'FW',  title: 'Feuerwehr',      cats: ['fire'] },
+                { key: 'p', label: 'POL', title: 'Polizei',        cats: ['police'] },
+                { key: 'r', label: 'RD',  title: 'Rettungsdienst', cats: ['ambulance'] },
+            ];
+            const ID = 'lsstb-einsatzfilter';
+            const MAX_AGE = 24 * 36e5;            // so lange gelten die Einsatzarten, in Millisekunden
+            const RETRY_MS = 10 * 60000;          // Pause nach einem Ladefehler
+            const ENTRY = '.missionSideBarEntry';
+
+            ctx.addStyle(`
+                #${ID} { display:inline-block; margin-left:4px; }
+                ${ORGS.map(o => `[data-lsstb-ef="${o.key}"] ${ENTRY}[data-lsstb-org]:not([data-lsstb-org*="${o.key}"])`).join(',\n')} { display:none !important; }
+            `);
+
+            let cats = null;                      // Einsatzart -> Kategorien; null = noch nicht geladen
+            let active = ctx.get('active', '');
+            if (!ORGS.some(o => o.key === active)) active = '';
+            let box = null, body = null, timer = null, loading = false, nextTry = 0, stopped = false;
+
+            const real = v => (v && v !== 'null' && v !== 'undefined' ? v : '');
+            function orgsOf(el) {
+                const base = real(el.getAttribute('mission_type_id'));
+                if (!cats || !base || base === '-1') return null;
+                const overlay = real(el.getAttribute('data-overlay-index')), extra = real(el.getAttribute('data-additive-overlays'));
+                const head = base + (overlay ? '-' + overlay : '');
+                const list = cats[head + (extra ? '/' + extra : '')] || cats[head] || cats[base];
+                return list ? ORGS.filter(o => o.cats.some(c => list.includes(c))).map(o => o.key).join('') : null;
+            }
+
+            // Einträge ohne bekannte Einsatzart bekommen kein Merkmal und bleiben deshalb immer sichtbar
+            function mark() {
+                const counts = {};
+                body.querySelectorAll(ENTRY).forEach(el => {
+                    const orgs = orgsOf(el);
+                    if (orgs === null) el.removeAttribute('data-lsstb-org');
+                    else if (el.getAttribute('data-lsstb-org') !== orgs) el.setAttribute('data-lsstb-org', orgs);
+                    for (const k of orgs || '') counts[k] = (counts[k] || 0) + 1;
+                });
+                return counts;
+            }
+
+            function ensureBox() {
+                if (box && box.isConnected && body && body.isConnected) return true;
+                const list = document.getElementById('missions-panel-body');
+                if (!list) return false;
+                if (list !== body) {
+                    body = list;
+                    observer.disconnect();
+                    observer.observe(body, {
+                        childList: true, subtree: true, attributes: true,
+                        attributeFilter: ['mission_type_id', 'data-overlay-index', 'data-additive-overlays'],
+                    });
+                }
+                box?.remove();
+                box = document.createElement('div');
+                box.id = ID;
+                box.className = 'btn-group';
+                ORGS.forEach(o => {
+                    const b = document.createElement('button');
+                    b.type = 'button';
+                    b.dataset.org = o.key;
+                    b.addEventListener('click', () => {
+                        active = active === o.key ? '' : o.key;
+                        ctx.set('active', active);
+                        render();
+                        // Das Spiel zeichnet Einträge erst, wenn sie in Sicht kommen
+                        try { window.missionScrollUpdate?.(); } catch (e) { /* dann beim nächsten Scrollen */ }
+                    });
+                    box.append(b);
+                });
+                const last = [...document.querySelectorAll('.missions-panel-main .mission_selection')].pop();
+                if (last) last.after(box); else body.before(box);
+                return true;
+            }
+
+            function render() {
+                if (stopped || !ensureBox()) return;
+                const counts = mark();
+                if (active && cats) body.setAttribute('data-lsstb-ef', active); else body.removeAttribute('data-lsstb-ef');
+                ORGS.forEach(o => {
+                    const b = box.querySelector(`[data-org="${o.key}"]`);
+                    const text = cats ? `${o.label} ${counts[o.key] || 0}` : o.label;
+                    if (b.textContent !== text) b.textContent = text;
+                    b.className = 'btn btn-xs ' + (active === o.key ? 'btn-success' : 'btn-default');
+                    b.disabled = !cats;
+                    b.title = !cats ? (loading ? 'Einsatzarten werden geladen …' : 'Einsatzarten nicht ladbar, neuer Versuch folgt')
+                        : active === o.key ? 'Wieder alle Einsätze anzeigen' : `Nur ${o.title}-Einsätze anzeigen`;
+                });
+            }
+            const later = () => { if (!timer) timer = setTimeout(() => { timer = null; render(); }, 250); };
+            const observer = new MutationObserver(later);
+
+            async function load() {
+                if (loading || Date.now() < nextTry) return;
+                const saved = ctx.get('cats', null);
+                if (saved && saved.map) cats = saved.map;
+                if (saved && Date.now() - saved.t < MAX_AGE) { nextTry = saved.t + MAX_AGE; return; }
+                loading = true;
+                try {
+                    const map = {};
+                    Object.values(await ctx.http.json('/einsaetze.json')).forEach(m => { map[m.id] = m.mission_categories || []; });
+                    if (!Object.keys(map).length) throw new Error('Einsatzliste ist leer');
+                    cats = map;
+                    nextTry = Date.now() + MAX_AGE;
+                    ctx.set('cats', { t: Date.now(), map });
+                } catch (e) {
+                    nextTry = Math.max(nextTry, Date.now() + RETRY_MS);
+                    ctx.warn('Einsatzarten nicht ladbar:', e);
+                } finally {
+                    loading = false;
+                }
+            }
+            const refresh = () => { load().then(render); render(); };
+
+            refresh();
+            ctx.interval(() => { if (!box || !box.isConnected || !body.isConnected) render(); }, 3000);   // Liste kann neu aufgebaut werden
+            ctx.interval(refresh, 60000);
+            ctx.onCleanup(() => {
+                stopped = true;
+                clearTimeout(timer);
+                observer.disconnect();
+                box?.remove();
+                body?.removeAttribute('data-lsstb-ef');
+                document.querySelectorAll('[data-lsstb-org]').forEach(el => el.removeAttribute('data-lsstb-org'));
             });
         },
     });
