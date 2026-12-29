@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS FR-Helfer (Verbandsfreigaben)
 // @namespace    lss-fr-helfer
-// @version      0.2.2
+// @version      0.3.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Führt dich durch die Verbandseinsätze, bei denen du noch nicht dabei bist, und wählt den First Responder vor. Alarmiert wird nur, wenn du S drückst.
@@ -21,7 +21,7 @@
  *  TEIL 1: EINSTELLUNGEN     Tasten und Listen, zum Selbst-Anpassen
  *  TEIL 2: HILFSFUNKTIONEN   Speichern, Elemente bauen, passende Einsätze suchen
  *  TEIL 3: HAUPTFENSTER      Knopf "FR-Helfer" und die Liste der Einsätze
- *  TEIL 4: EINSATZFENSTER    First Responder vorwählen, Leiste unten, Tasten
+ *  TEIL 4: EINSATZ-TAB       First Responder vorwählen, Leiste unten, Tasten
  *  TEIL 5: START             Entscheidet, welcher Teil läuft
  *
  * BRAUCHT
@@ -30,12 +30,13 @@
  *
  * SO FUNKTIONIERT ES
  *  1. Auf der Startseite auf "FR-Helfer" klicken. Du siehst alle Verbandseinsätze, bei denen du noch nicht dabei bist.
- *  2. "Starten" klicken oder einen Einsatz in der Liste anklicken. Er öffnet sich im normalen Einsatzfenster.
+ *  2. "Starten" klicken oder einen Einsatz in der Liste anklicken. Er öffnet sich in einem neuen Tab, alle weiteren im selben Tab.
+ *     Den Tab mit der Startseite offen lassen: Von dort kommt die Liste der Einsätze.
  *  3. Der First Responder wird angehakt. Unten in der Leiste steht, welches Fahrzeug es ist.
  *     Mit Mindest-Credits und Wörtern im Namen bestimmst du, welche Einsätze überhaupt drankommen.
  *  4. Taste S: alarmieren, der nächste passende Einsatz öffnet sich. Taste G: überspringen.
  *     Drückst du S, während der First Responder noch gesucht wird, merkt sich der Helfer das für genau diesen Einsatz.
- *  Schließt du das Einsatzfenster oder klickst du auf "Beenden", ist der Helfer aus.
+ *  Schließt du den Einsatz-Tab oder klickst du auf "Beenden", ist der Helfer aus.
  *
  * WAS DAS SCRIPT ABSICHTLICH NICHT TUT
  *  - Es alarmiert nie von allein. Jeder Alarm braucht deinen echten Tastendruck oder Klick.
@@ -67,7 +68,11 @@
     const $ = (sel, root = document) => root.querySelector(sel);
     const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
-    // Der laufende Durchgang. Gilt nur in diesem Browser-Tab und ist weg, wenn der Tab geschlossen wird.
+    // Name des Einsatz-Tabs (ein zweiter Start benutzt ihn wieder) und Kennzeichen in der Adresse, das dort einen neuen Durchgang startet
+    const TAB = 'lss-fr-helfer';
+    const START_HASH = '#frh-start';
+
+    // Der laufende Durchgang. Gilt nur im Einsatz-Tab und ist weg, wenn der Tab geschlossen wird.
     //   done = alarmiert, skipped = übersprungen, last = Zeitpunkt des letzten Alarms
     const STORE = 'lss-fr-helfer';
     const session = {
@@ -177,11 +182,11 @@
         }
 
         function start(id) {
-            if (typeof window.lightboxOpen !== 'function') { alert('FR-Helfer: Das Einsatzfenster des Spiels ließ sich nicht öffnen.'); return; }
-            session.set({ done: [], skipped: [], last: 0 });
-            seen = false; closedFor = 0; startedAt = Date.now();
+            // Ohne "noopener": Der Einsatz-Tab liest die Einsatzliste aus diesem Tab
+            const tab = window.open('/missions/' + id + START_HASH, TAB);
+            if (!tab) { alert('FR-Helfer: Der Browser hat den neuen Tab blockiert. Bitte Pop-ups für das Leitstellenspiel erlauben.'); return; }
+            tab.focus();
             panel.hidden = true;
-            window.lightboxOpen('/missions/' + id);
         }
 
         function showList() {
@@ -207,30 +212,19 @@
         });
         close.addEventListener('click', () => { panel.hidden = true; });
 
-        // Einsatzfenster geschlossen? Dann ist der Durchgang beendet.
-        let seen = false, closedFor = 0, startedAt = 0;
-        const windowOpen = () => $$('iframe').some(f => {
-            try {
-                return f.getClientRects().length > 0 &&
-                    (/^\/missions\//.test(f.contentWindow.location.pathname) || f.contentDocument.readyState !== 'complete');
-            } catch (e) { return false; }                // fremde Seite, z. B. Werbung
-        });
-        setInterval(() => {
-            if (!session.get()) return;
-            if (windowOpen()) { seen = true; closedFor = 0; return; }
-            closedFor++;
-            if ((seen && closedFor >= 3) || Date.now() - startedAt > 30000) { session.end(); refresh(); }
-        }, 1000);
-
         refresh();
         setInterval(() => { if (!document.hidden) refresh(); }, 10000);
     }
 
     // ======================================================================
-    // TEIL 4: EINSATZFENSTER
+    // TEIL 4: EINSATZ-TAB
     // ======================================================================
     function missionWindow(id) {
-        if (!session.get()) return;                      // Helfer läuft nicht: normales Einsatzfenster
+        if (location.hash === START_HASH) {              // frisch von der Startseite gestartet
+            session.set({ done: [], skipped: [], last: 0 });
+            history.replaceState(history.state, '', location.pathname + location.search);   // Neuladen soll nicht von vorn beginnen
+        }
+        if (!session.get()) return;                      // Helfer läuft nicht: normale Einsatzseite
         const alarmBtn = document.getElementById('mission_alarm_btn');
         const canAlarm = !!alarmBtn && !$('.mission-success');
 
@@ -260,15 +254,20 @@
                 check();
             });
         }
-        const next = () => {
-            try { return openMissions(window.top.document).filter(m => m.id !== id); } catch (e) { return []; }
+        // Der Tab mit der Startseite. null = geschlossen oder dort ist gerade eine andere Seite offen
+        const home = () => {
+            try { const w = window.opener; return w && !w.closed && w.location.pathname === '/' ? w : null; } catch (e) { return null; }
         };
+        const next = () => {
+            try { return openMissions(home().document).filter(m => m.id !== id); } catch (e) { return []; }
+        };
+        const NO_HOME = 'Der Tab mit der Startseite ist zu, deshalb fehlt die Einsatzliste. Bitte den Helfer dort neu starten.';
 
         // Ist schon ein eigenes Fahrzeug vor Ort oder unterwegs?
         function alreadyThere() {
             const rows = $$('#mission_vehicle_driving tbody tr, #mission_vehicle_at_mission tbody tr').filter(r => $('[vehicle_type_id]', r));
             if (rows.some(r => $('a[href*="backalarm"]', r))) return true;                 // Rückalarm geht nur bei eigenen
-            const me = window.user_id || window.top.user_id;
+            const me = window.user_id || home()?.user_id;
             return !!me && rows.some(r => $('a[href="/profile/' + me + '"]', r));
         }
 
@@ -308,7 +307,7 @@
             const done = finished(), n = next().length;
             main.textContent = (busy ? 'Einen Moment …' : done ? (canAlarm ? 'Hier bist du schon dabei' : 'Hier gibt es nichts zu alarmieren')
                 : choosing ? (wanted ? 'S vorgemerkt, First Responder wird gesucht …' : 'First Responder wird gesucht …') : vehicleText()) + ' · noch ' + n + ' offen · ' + s.done.length + ' alarmiert';
-            noteEl.textContent = note || (done && !n ? 'Das war der letzte Einsatz.' : '');
+            noteEl.textContent = note || (!home() ? NO_HOME : done && !n ? 'Das war der letzte Einsatz.' : '');
             go.disabled = busy || done || wanted || (!choosing && !checked().length);
             again.disabled = busy || choosing || done;
             skip.disabled = busy || !n;
@@ -379,7 +378,7 @@
             const s = session.get();
             if (!s || busy) return;
             const following = next()[0];
-            if (!following) { note = 'Kein weiterer Einsatz offen.'; draw(); return; }
+            if (!following) { note = home() ? 'Kein weiterer Einsatz offen.' : ''; draw(); return; }
             if (!s.done.includes(id)) { s.skipped.push(id); session.set(s); }
             wanted = false;                                                                // Überspringen hebt ein vorgemerktes S auf
             leaving('Der nächste Einsatz ließ sich nicht öffnen.');
@@ -424,7 +423,7 @@
         setInterval(draw, 1000);                         // Auswahl und Zähler auffrischen
         draw();
         choose();
-        window.focus();                                  // damit die Tasten sofort im Einsatzfenster ankommen
+        window.focus();                                  // damit die Tasten sofort hier ankommen
     }
 
     // ======================================================================
@@ -432,5 +431,9 @@
     // ======================================================================
     const mission = location.pathname.match(/^\/missions\/(\d+)\/?$/);
     if (location.pathname === '/' && window.top === window) mainWindow();
-    else if (mission && window.top !== window) missionWindow(mission[1]);
+    else if (mission && window.top === window) {
+        // Neustart mit dem Einsatz, der hier schon offen ist: Der Browser ändert dann nur die Adresse und lädt nicht neu
+        window.addEventListener('hashchange', () => { if (location.hash === START_HASH) location.reload(); });
+        missionWindow(mission[1]);
+    }
 })();
