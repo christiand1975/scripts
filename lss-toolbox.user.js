@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.37.0
+// @version      2.3.38.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter)
@@ -132,7 +132,7 @@
  *      (Status-Kästchen über dem Funk, Tabelle Fahrzeugtyp × Status mit Fahrzeuglisten); der Code
  *      ist eigenständig geschrieben, LSSM-Code ist nicht enthalten.
  *  - Modul 19 Tageszusammenfassung: Idee nach der "Creditszusammenfassung" des LSS-Manager V4 (CC BY-NC-SA 4.0).
- *      Übernommen ist nur die Idee, der Code ist eigenständig geschrieben.
+ *      Übernommen sind Idee, Aufbau und die meisten Kategoriefarben, der Code ist eigenständig geschrieben.
  *  - Eigene Module (1, 2, 3, 5, 7, 8, 16, 17, 18): siehe oben, Lizenz noch offen.
  *  - @require API-Speicher (greasyfork.org/scripts/516844): Lizenz siehe dort.
  *
@@ -199,7 +199,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.3.37.0';      // muss zur @version im Header passen
+    const VERSION = '2.3.38.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -11874,7 +11874,8 @@ h3 { font-size: 16px; margin: 0 0 4px; }
     //   https://github.com/LSS-Manager, Lizenz CC BY-NC-SA 4.0). Danke! Der Code hier ist eigenständig geschrieben.
     // ======================================================================
     // KURZ ERKLÄRT
-    //   Was es tut:   Fasst die Seite Credits > Zusammenfassung nach Kategorien zusammen: Einnahmen, Ausgaben, Ergebnis.
+    //   Was es tut:   Fasst die Seite Credits > Zusammenfassung nach Kategorien zusammen, als farbige Felder.
+    //                 Das "i" öffnet Kreisdiagramme und eine Tabelle mit Sortierung, Suche und Export (bleibt gespeichert).
     //                 Ein Klick auf eine Kategorie zeigt in der Tabelle des Spiels nur deren Buchungen.
     //   Wann es lädt: Nur auf dieser Seite. Die Namen der Einsätze kommen aus der Liste, die der Fahrzeug-Abgleich schon gespeichert hat,
     //                 sonst höchstens einmal in 24 Stunden aus /einsaetze.json.
@@ -11883,52 +11884,75 @@ h3 { font-size: 16px; margin: 0 0 4px; }
     register({
         id: 'tageszusammenfassung',
         name: 'Tageszusammenfassung (Credits)',
-        description: 'Zeigt unter Credits > Zusammenfassung Einnahmen, Ausgaben und Ergebnis des Tages, aufgeteilt nach Kategorien. Klick auf eine Kategorie filtert die Liste.',
+        description: 'Zeigt unter Credits > Zusammenfassung farbige Felder je Kategorie. Das „i“ öffnet Kreisdiagramme und eine sortierbare Tabelle mit Suche und Export. Klick auf eine Kategorie filtert die Liste.',
         where: 'Credits > Zusammenfassung',
         match: loc => /^\/credits\/daily\/?$/.test(loc.pathname),
 
         init(ctx) {
             const table = document.getElementById('daily_table');
             if (!table) { ctx.warn('Tabelle nicht gefunden'); return; }
-            // ★ ANPASSBAR: Kategorien in dieser Reihenfolge, die erste passende zählt. Links der Name, rechts woran die Buchung erkannt wird.
-            //   Eigene Einsätze werden vorher an ihrem Namen erkannt, alles Übrige landet unter "Sonstiges".
-            const OWN = 'Eigene Einsätze', CANCELLED = 'Abgebrochene Einsätze', OTHER = 'Sonstiges';
+            // ★ ANPASSBAR: Kategorien in dieser Reihenfolge, die erste passende zählt: Name, Farbe, Schriftfarbe, woran die Buchung erkannt wird.
+            //   Die ersten vier haben kein Muster, sie werden in kindOf() erkannt bzw. sammeln den Rest.
+            const OWN = 'Eigene Einsätze', ALLIANCE = 'Verbandseinsätze', CANCELLED = 'Abgebrochene Einsätze', OTHER = 'Sonstiges';
             const KINDS = [
-                ['Verbands-Event', /Belohnung für das Verbands-Event/i],
-                ['Erfüllte Aufgaben', /^Erfüllte Aufgabe/i],
-                ['Login-Bonus', /Login-Bonus/i],
-                ['Patienten', /^Patienten.?Behandlung/i],
-                ['Verbandseinlieferungen', /Verbandseinlieferung/i],
-                ['Gefangene', /^Gefangenen? transportiert/i],
-                ['Fahrzeuge', /Fahrzeug (gekauft|umgerüstet)/i],
-                ['Ausrüstung', /Ausrüstung gekauft/i],
-                ['Gebäudekomplexe', /Gebäudekomplex/i],
-                ['Gebäude ausgebaut', /Wache (erweitert|ausgebaut)|^Abbrechen:|Rückerstattung Gebäudeausbau|Spezialisierung (gebaut|abgebrochen)/i],
-                ['Gebäude Bau/Abriss', /Gebäude (gebaut|abgerissen)|Rückerstattung Gebäude/i],
-                ['Lehrgänge', /Lehrgang|Ausbildung( fremdes)? Personal/i],
+                [OWN, '#00796b', '#fff'],
+                [ALLIANCE, '#ff2800', '#fff'],
+                [CANCELLED, '#7c7978', '#fff'],
+                [OTHER, '#dcdcdc', '#000'],
+                ['Eventeinsätze', '#7b3fb5', '#fff', /Belohnung für das Verbands-Event/i],
+                ['Erfüllte Aufgaben', '#bb3385', '#fff', /^Erfüllte Aufgabe/i],
+                ['Täglicher Login-Bonus', '#8db600', '#000', /Login-Bonus/i],
+                ['Patienten', '#fff600', '#000', /^Patienten.?Behandlung/i],
+                ['Krankenhaus - Verbandseinlieferung', '#ffff99', '#000', /Krankenhaus.*Verbandseinlieferung/i],
+                ['Polizei - Verbandseinlieferung', '#a8d8ff', '#000', /Verbandseinlieferung/i],
+                ['Gefangene', '#0bda51', '#000', /^Gefangenen? transportiert/i],
+                ['Fahrzeug gekauft', '#007fff', '#fff', /Fahrzeug gekauft/i],
+                ['Fahrzeug Umrüstung', '#5f9ea0', '#000', /Fahrzeug umgerüstet/i],
+                ['Ausrüstung gekauft', '#00b7d4', '#000', /Ausrüstung gekauft/i],
+                ['Gebäudekomplexe', '#b5651d', '#fff', /Gebäudekomplex/i],
+                ['Gebäude ausgebaut', '#000080', '#fff', /Wache (erweitert|ausgebaut)|^Abbrechen:|Rückerstattung Gebäudeausbau|Spezialisierung (gebaut|abgebrochen)/i],
+                ['Gebäude gebaut/abgerissen', '#ed872d', '#000', /Gebäude (gebaut|abgerissen)|Rückerstattung Gebäude/i],
+                ['Lehrgang', '#ff00ff', '#000', /Lehrgang|Ausbildung( fremdes)? Personal/i],
             ];
+            const COLORS = new Map(KINDS.map(([kind, back, text]) => [kind, { back, text }]));
             const ID = 'lsstb-tz';
             const fmt = n => Math.round(n).toLocaleString('de-DE');
-            const signed = n => (n > 0 ? '+' : n < 0 ? '−' : '') + fmt(Math.abs(n));
+            const pct = n => (n * 100).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' %';
+            const tone = n => (n > 0 ? 'tz-plus' : n < 0 ? 'tz-minus' : '');
 
             ctx.addStyle(`
-                #${ID} { --in:#2a78d6; --out:#e34948; --line:rgba(128,128,128,.3); --soft:#666; margin:10px 0 16px; font-size:13px; }
-                body.dark #${ID} { --in:#3987e5; --out:#e66767; --soft:#b5b5b5; }
-                #${ID} .tz-top { display:flex; flex-wrap:wrap; gap:8px 36px; margin-bottom:12px; }
-                #${ID} .tz-top small, #${ID} .tz-meta { color:var(--soft); }
-                #${ID} .tz-top small { display:block; font-size:12px; }
-                #${ID} .tz-top b { font-size:24px; font-weight:600; line-height:1.2; }
-                #${ID} .tz-cols { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap:14px 32px; }
-                #${ID} h4 { margin:0 0 4px; font-size:14px; }
-                #${ID} .tz-row { display:grid; grid-template-columns:minmax(110px, 170px) minmax(40px, 1fr) minmax(90px, auto); gap:2px 10px; align-items:center;
-                    width:100%; padding:5px 6px; border:0; border-bottom:1px solid var(--line); background:none; color:inherit; text-align:left; }
-                #${ID} .tz-row:hover, #${ID} .tz-row:focus-visible { background:rgba(128,128,128,.14); }
-                #${ID} .tz-row[aria-pressed="true"] { background:rgba(128,128,128,.24); box-shadow:inset 3px 0 0 currentColor; }
-                #${ID} .tz-bar { height:10px; }
-                #${ID} .tz-bar i { display:block; height:100%; min-width:2px; border-radius:0 4px 4px 0; background:var(--c); }
-                #${ID} .tz-sum { text-align:right; font-weight:600; font-variant-numeric:tabular-nums; }
-                #${ID} .tz-meta { grid-column:1 / -1; font-size:12px; }
-                #${ID} .tz-foot { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:10px; }
+                #${ID} { --plus:#1f7a33; --minus:#b3261e; --val:#f0f0f0; --panel:#d9edf7; --edge:#9acfea; --head:#c3dfee; --line:rgba(0,0,0,.16); margin:10px 0 16px; font-size:13px; }
+                body.dark #${ID} { --plus:#5fe07a; --minus:#ff8f86; --val:#2f2f2f; --panel:#1f4058; --edge:#3a6f94; --head:#17303f; --line:rgba(255,255,255,.18); }
+                #${ID} .tz-plus { color:var(--plus); } #${ID} .tz-minus { color:var(--minus); }
+                #${ID} .tz-head { display:flex; flex-wrap:wrap; gap:4px 18px; align-items:center; margin-bottom:8px; }
+                #${ID} .tz-head b { font-variant-numeric:tabular-nums; }
+                #${ID} .tz-i { width:22px; height:22px; padding:0; border:0; border-radius:50%; background:#2a78d6; color:#fff; font:bold 14px/22px Georgia,serif; }
+                #${ID}.tz-open { padding:10px 14px 14px; border:1px solid var(--edge); border-radius:4px; background:var(--panel); }
+                #${ID}:not(.tz-open) .tz-more { display:none; }
+                #${ID} .tz-cols { display:grid; gap:14px 24px; }
+                #${ID}.tz-open .tz-cols { grid-template-columns:repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
+                #${ID} .tz-cols > div { min-width:0; }
+                #${ID} .tz-badges { display:flex; flex-wrap:wrap; gap:8px 10px; }
+                #${ID} .tz-badge { display:inline-flex; max-width:100%; padding:0; border:1px solid rgba(128,128,128,.7); border-radius:4px; overflow:hidden; background:var(--val); color:inherit; text-align:left; }
+                #${ID} .tz-badge span { padding:4px 10px; }
+                #${ID} .tz-badge[aria-pressed="true"] { outline:3px solid #2a78d6; outline-offset:1px; }
+                #${ID} .tz-pies { display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:12px; margin-top:14px; }
+                #${ID} .tz-pie { padding:8px 10px; border-radius:4px; background:rgba(128,128,128,.13); }
+                #${ID} .tz-pie h4 { margin:0 0 6px; font-size:15px; }
+                #${ID} .tz-pie svg { display:block; width:100%; max-width:200px; margin:0 auto 8px; }
+                #${ID} .tz-pie svg * { stroke:var(--panel); stroke-width:1.5; cursor:pointer; }
+                #${ID} .tz-pie svg *:hover { opacity:.8; }
+                #${ID} .tz-key { display:grid; grid-template-columns:11px 1fr auto; gap:6px; align-items:baseline; font-size:12px; line-height:1.5; }
+                #${ID} .tz-key i { width:11px; height:11px; border-radius:2px; border:1px solid rgba(128,128,128,.7); }
+                #${ID} .tz-tools { display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-end; margin-bottom:6px; }
+                #${ID} .tz-tools input { width:180px; padding:3px 8px; border:1px solid rgba(128,128,128,.7); border-radius:3px; background:var(--val); color:inherit; }
+                #${ID} table { width:100%; border-collapse:collapse; }
+                #${ID} th, #${ID} td { padding:6px 8px; border-bottom:1px solid var(--line); text-align:right; font-variant-numeric:tabular-nums; }
+                #${ID} th:first-child, #${ID} td:first-child { text-align:left; }
+                #${ID} th { background:var(--head); cursor:pointer; user-select:none; white-space:nowrap; }
+                #${ID} tbody tr { cursor:pointer; } #${ID} tbody tr:nth-child(odd) { background:rgba(128,128,128,.12); }
+                #${ID} tbody tr:hover { background:rgba(128,128,128,.28); }
+                #${ID} tbody tr[aria-pressed="true"] { box-shadow:inset 4px 0 0 #2a78d6; font-weight:bold; }
                 #daily_table tr.lsstb-tz-hide { display:none !important; }
             `);
 
@@ -11959,76 +11983,142 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             };
             function kindOf(text, names) {
                 if (/ - abgebrochen$/i.test(text)) return CANCELLED;
-                if (/^\[Verband\]/i.test(text)) return 'Verbandseinsätze';
+                if (/^\[Verband\]/i.test(text)) return ALLIANCE;
                 if (names && (names.has(text) || names.has(text.replace(/( - Fehlalarm)$/i, '').replace(/ \(Brandmeldeanlage\)$/i, '')))) return OWN;
-                const hit = KINDS.find(([, rx]) => rx.test(text));
+                const hit = KINDS.find(k => k[3] && k[3].test(text));
                 return hit ? hit[0] : OTHER;
             }
             const readRows = names => [...table.querySelectorAll('tbody tr')].filter(tr => tr.children.length >= 4).map(tr => {
                 const total = num(tr.children[0].textContent);
-                return { tr, total, amount: Math.max(1, Math.abs(num(tr.children[2].textContent))), side: Math.sign(total), kind: kindOf(clean(tr.children[3].textContent), names) };
+                return { tr, total, amount: Math.max(1, Math.abs(num(tr.children[2].textContent))), kind: kindOf(clean(tr.children[3].textContent), names) };
             });
 
             const el = (tag, cls, ...kids) => { const x = document.createElement(tag); if (cls) x.className = cls; x.append(...kids); return x; };
-            let box = null, rows = [], chosen = '';
-            const keyOf = (side, kind) => side + '|' + kind;
+            let box = null, rows = [], groups = [], chosen = '', search = '';
+            let sort = { by: 'kind', dir: 1 };
+            const button = (cls, text, fn, title) => {
+                const b = el('button', cls, text);
+                b.type = 'button';
+                if (title) b.title = title;
+                b.addEventListener('click', fn);
+                return b;
+            };
             function applyFilter() {
-                rows.forEach(r => r.tr.classList.toggle('lsstb-tz-hide', !!chosen && keyOf(r.side, r.kind) !== chosen));
-                box.querySelectorAll('[data-key]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.key === chosen)));
+                rows.forEach(r => r.tr.classList.toggle('lsstb-tz-hide', !!chosen && r.kind !== chosen));
+                box.querySelectorAll('[data-kind]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.kind === chosen)));
                 box.querySelector('.tz-all').hidden = !chosen;
             }
-            const choose = key => { chosen = chosen === key ? '' : key; applyFilter(); };
+            const choose = kind => { chosen = chosen === kind ? '' : kind; applyFilter(); };
+            const HINT = 'Klick: nur diese Buchungen in der Liste zeigen, noch ein Klick zeigt wieder alle';
 
-            function groups(side) {
-                const map = new Map();
-                rows.filter(r => r.side === side).forEach(r => {
-                    const g = map.get(r.kind) || { kind: r.kind, sum: 0, n: 0 };
-                    g.sum += r.total; g.n += r.amount;
-                    map.set(r.kind, g);
-                });
-                return [...map.values()].sort((a, b) => Math.abs(b.sum) - Math.abs(a.sum));
+            function badge(g) {
+                const name = el('span', '', g.kind), c = COLORS.get(g.kind);
+                name.style.cssText = `background:${c.back};color:${c.text}`;
+                const b = button('tz-badge', name, () => choose(g.kind), HINT);
+                b.append(el('span', tone(g.sum), `${fmt(g.sum)} (${fmt(g.n)}x, ${fmt(g.avg)} Ø)`));
+                b.dataset.kind = g.kind;
+                return b;
             }
-            function column(title, side, color) {
-                const list = groups(side), all = list.reduce((s, g) => s + Math.abs(g.sum), 0), max = Math.abs(list[0]?.sum || 0);
-                const col = el('div', '', el('h4', '', title));
-                if (!list.length) col.append(el('div', 'tz-meta', 'Keine Buchungen'));
+            function pie(title, side) {
+                const list = groups.filter(g => Math.sign(g.sum) === side).sort((a, b) => Math.abs(b.sum) - Math.abs(a.sum));
+                const all = list.reduce((s, g) => s + Math.abs(g.sum), 0);
+                const card = el('div', 'tz-pie', el('h4', '', title));
+                if (!list.length) { card.append('Keine Buchungen'); return card; }
+                const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+                svg.setAttribute('viewBox', '-101 -101 202 202');
+                svg.setAttribute('role', 'img');
+                svg.setAttribute('aria-label', title + ' nach Kategorien');
+                const at = share => { const w = share * 2 * Math.PI; return `${(100 * Math.sin(w)).toFixed(3)} ${(-100 * Math.cos(w)).toFixed(3)}`; };
+                let from = 0;
                 list.forEach(g => {
-                    const fill = el('i');
-                    fill.style.cssText = `width:${Math.abs(g.sum) / max * 100}%;--c:var(${color})`;
-                    const share = (Math.abs(g.sum) / all * 100).toLocaleString('de-DE', { maximumFractionDigits: 1 });
-                    const row = el('button', 'tz-row', el('span', '', g.kind), el('span', 'tz-bar', fill), el('span', 'tz-sum', signed(g.sum)),
-                        el('span', 'tz-meta', `${fmt(g.n)}× · Ø ${fmt(Math.abs(g.sum) / g.n)} · ${share} %`));
-                    row.type = 'button';
-                    row.title = 'Nur diese Buchungen in der Liste zeigen, noch ein Klick zeigt wieder alle';
-                    row.dataset.key = keyOf(side, g.kind);
-                    row.addEventListener('click', () => choose(row.dataset.key));
-                    col.append(row);
+                    const share = Math.abs(g.sum) / all, to = from + share;
+                    const shape = document.createElementNS(NS, share > .9999 ? 'circle' : 'path');
+                    if (share > .9999) shape.setAttribute('r', '100');
+                    else shape.setAttribute('d', `M0 0L${at(from)}A100 100 0 ${share > .5 ? 1 : 0} 1 ${at(to)}Z`);
+                    shape.setAttribute('fill', COLORS.get(g.kind).back);
+                    const tip = document.createElementNS(NS, 'title');
+                    tip.textContent = `${g.kind}: ${fmt(g.sum)} (${pct(share)})`;
+                    shape.append(tip);
+                    shape.addEventListener('click', () => choose(g.kind));
+                    svg.append(shape);
+                    from = to;
                 });
-                return col;
+                card.append(svg);
+                list.forEach(g => {
+                    const dot = el('i');
+                    dot.style.background = COLORS.get(g.kind).back;
+                    card.append(el('div', 'tz-key', dot, el('span', '', g.kind), el('span', '', pct(Math.abs(g.sum) / all))));
+                });
+                return card;
+            }
+            function save(name, type, text) {
+                const a = el('a');
+                a.href = URL.createObjectURL(new Blob([text], { type }));
+                a.download = name;
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+            }
+            const plain = () => groups.map(g => ({ Kategorie: g.kind, Insgesamt: g.sum, Durchschnitt: Math.round(g.avg), Anzahl: g.n }));
+            // Semikolon und BOM, damit Excel die Datei auf Deutsch richtig öffnet
+            const toCsv = () => '\ufeff' + ['Kategorie;Insgesamt;Durchschnitt;Anzahl', ...plain().map(g => Object.values(g).join(';'))].join('\r\n');
+
+            const COLS = [['kind', 'Kategorie'], ['sum', 'Insgesamt'], ['avg', 'Ø'], ['n', 'Anzahl']];
+            function drawTable() {
+                const tab = box.querySelector('table'), hr = el('tr');
+                COLS.forEach(([by, label]) => {
+                    const th = el('th', '', label + (sort.by === by ? (sort.dir > 0 ? ' ▲' : ' ▼') : ' ↕'));
+                    th.addEventListener('click', () => { sort = { by, dir: sort.by === by ? -sort.dir : by === 'kind' ? 1 : -1 }; drawTable(); });
+                    hr.append(th);
+                });
+                const list = groups.filter(g => g.kind.toLowerCase().includes(search.trim().toLowerCase()))
+                    .sort((a, b) => sort.dir * (sort.by === 'kind' ? a.kind.localeCompare(b.kind, 'de') : a[sort.by] - b[sort.by]));
+                const body = el('tbody', '', ...list.map(g => {
+                    const tr = el('tr', '', el('td', '', g.kind), el('td', tone(g.sum), fmt(g.sum)), el('td', tone(g.sum), fmt(g.avg)), el('td', '', fmt(g.n)));
+                    tr.dataset.kind = g.kind;
+                    tr.title = HINT;
+                    tr.addEventListener('click', () => choose(g.kind));
+                    return tr;
+                }));
+                tab.replaceChildren(el('thead', '', hr), body);
+                applyFilter();
             }
             function build(names) {
                 rows = readRows(names);
-                const plus = rows.reduce((s, r) => s + Math.max(0, r.total), 0), minus = rows.reduce((s, r) => s + Math.min(0, r.total), 0);
-                const figure = (label, n) => el('div', '', el('small', '', label), el('b', '', signed(n)));
-                const foot = el('div', 'tz-foot');
-                groups(0).forEach(g => {                         // Buchungen ohne Credits, vor allem abgebrochene Einsätze
-                    const b = el('button', 'btn btn-default btn-xs', `${g.kind}: ${fmt(g.n)}× ohne Credits`);
-                    b.type = 'button';
-                    b.dataset.key = keyOf(0, g.kind);
-                    b.addEventListener('click', () => choose(b.dataset.key));
-                    foot.append(b);
+                const map = new Map();
+                rows.forEach(r => {
+                    const g = map.get(r.kind) || { kind: r.kind, sum: 0, n: 0 };
+                    g.sum += r.total; g.n += r.amount; g.avg = g.sum / g.n;
+                    map.set(r.kind, g);
                 });
-                const reset = el('button', 'btn btn-primary btn-xs tz-all', 'Wieder alle Buchungen zeigen');
-                reset.type = 'button';
-                reset.addEventListener('click', () => choose(chosen));
-                foot.append(reset);
-                if (!names) foot.append(el('span', 'tz-meta', 'Die Einsatznamen ließen sich nicht laden, eigene Einsätze stehen deshalb unter „Sonstiges“.'));
-                const next = el('div', '', el('div', 'tz-top', figure('Einnahmen', plus), figure('Ausgaben', minus), figure('Ergebnis', plus + minus)),
-                    el('div', 'tz-cols', column('Einnahmen', 1, '--in'), column('Ausgaben', -1, '--out')), foot);
-                next.id = ID;
-                if (box) box.replaceWith(next); else table.before(next);
-                box = next;
-                applyFilter();
+                groups = [...map.values()].sort((a, b) => a.kind.localeCompare(b.kind, 'de'));
+                const plus = rows.reduce((s, r) => s + Math.max(0, r.total), 0), minus = rows.reduce((s, r) => s + Math.min(0, r.total), 0);
+                const figure = (label, n) => el('span', '', label + ' ', el('b', tone(n), fmt(n)));
+
+                const info = button('tz-i', 'i', () => setOpen(!box.classList.contains('tz-open')), 'Diagramme und Tabelle ein- oder ausblenden');
+                const reset = button('btn btn-primary btn-xs tz-all', 'Wieder alle Buchungen zeigen', () => choose(chosen));
+                const find = el('input');
+                find.type = 'search';
+                find.placeholder = 'Suche';
+                find.addEventListener('input', () => { search = find.value; drawTable(); });
+                ['keydown', 'keyup', 'keypress'].forEach(t => find.addEventListener(t, e => e.stopPropagation()));
+                const day = (document.querySelector('.page-header')?.textContent.match(/\d{1,2}\.\d{1,2}\.\d{4}/) || ['tag'])[0];
+                const tools = el('div', 'tz-tools',
+                    button('btn btn-default btn-xs', 'Export CSV', () => save(`credits-${day}.csv`, 'text/csv;charset=utf-8', toCsv())),
+                    button('btn btn-default btn-xs', 'Export JSON', () => save(`credits-${day}.json`, 'application/json', JSON.stringify(plain(), null, 4))), find);
+                const setOpen = open => { box.classList.toggle('tz-open', open); info.setAttribute('aria-expanded', String(open)); ctx.set('offen', open); };
+
+                box = el('div', '',
+                    el('div', 'tz-head', info, figure('Einnahmen', plus), figure('Ausgaben', minus), figure('Ergebnis', plus + minus), reset),
+                    el('div', 'tz-cols',
+                        el('div', '', el('div', 'tz-badges', ...groups.map(badge)), el('div', 'tz-pies tz-more', pie('Einnahmen', 1), pie('Ausgaben', -1))),
+                        el('div', 'tz-more', tools, el('table'))));
+                box.id = ID;
+                if (!names) box.append(el('div', '', 'Die Einsatznamen ließen sich nicht laden, eigene Einsätze stehen deshalb unter „Sonstiges“.'));
+                const open = !!ctx.get('offen', false);
+                box.classList.toggle('tz-open', open);
+                info.setAttribute('aria-expanded', String(open));
+                table.before(box);
+                drawTable();
             }
 
             let stopped = false;
