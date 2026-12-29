@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS FR-Helfer (Verbandsfreigaben)
 // @namespace    lss-fr-helfer
-// @version      0.4.0
+// @version      0.5.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Führt dich durch die Verbandseinsätze, bei denen du noch nicht dabei bist, und wählt den First Responder vor. Alarmiert wird nur, wenn du S drückst.
@@ -36,12 +36,14 @@
  *     Mit Mindest-Credits, Entfernung und Wörtern im Namen bestimmst du, welche Einsätze überhaupt drankommen.
  *  4. Taste S: alarmieren, der nächste passende Einsatz öffnet sich. Taste G: überspringen.
  *     Drückst du S, während der First Responder noch gesucht wird, merkt sich der Helfer das für genau diesen Einsatz.
+ *  5. Findet sich kein First Responder, blendet der Helfer den Einsatz für 30 Minuten aus. Mit dem Haken "Ohne First Responder
+ *     automatisch überspringen" öffnet er danach selbst den nächsten, solange der Tab sichtbar ist.
  *  Schließt du den Einsatz-Tab oder klickst du auf "Beenden", ist der Helfer aus.
  *
  * WAS DAS SCRIPT ABSICHTLICH NICHT TUT
  *  - Es alarmiert nie von allein. Jeder Alarm braucht deinen echten Tastendruck oder Klick.
  *    Auch das automatische Alarmieren von FirstResponderReloaded ist gesperrt, solange der Helfer läuft.
- *  - Es geht nie von allein zum nächsten Einsatz.
+ *  - Es geht nicht von allein zum nächsten Einsatz. Einzige Ausnahme: der Haken aus Punkt 5, ab Werk ist er aus.
  *  - Eine gedrückt gehaltene Taste zählt nur einmal.
  *  - Es fragt beim Spiel nur eines ab: einmal je Seitenaufruf deine Gebäude (/api/buildings), um Entfernungen zu berechnen.
  *    Alles andere liest es von der Seite.
@@ -63,6 +65,11 @@
     // Gebäude ohne eigene Fahrzeuge, zählen bei der Entfernung nicht: Schulen, Krankenhäuser, Leitstelle, Zellen
     // ★ ANPASSBAR: Nummern der Gebäudearten.
     const NO_VEHICLES = [1, 3, 4, 7, 8, 10, 16, 27];
+    // ★ ANPASSBAR: So lange bleibt ein Einsatz ohne passenden First Responder ausgeblendet, in Minuten.
+    //   Danach wird er wieder angeboten, vielleicht ist dann ein Fahrzeug frei.
+    const NONE_MINUTES = 30;
+    // Pause vor dem automatischen Überspringen in Millisekunden. Bitte nicht verkürzen.
+    const AUTO_PAUSE = 2000;
     // Mindestabstand zwischen zwei Alarmen in Millisekunden. Bitte nicht verkürzen.
     const MIN_PAUSE = 1000;
 
@@ -94,15 +101,31 @@
     function addStyle(css) { document.head.append(h('style', { textContent: css })); }
 
     // Filter aus der Liste im Hauptfenster. Bleibt gespeichert.
-    //   credits = Mindest-Credits (0 = alle), km = höchstens so weit von deiner nächsten Wache (0 = egal), only = nur mit diesen Wörtern, skip = ohne diese Wörter
+    //   credits = Mindest-Credits (0 = alle), km = höchstens so weit von deiner nächsten Wache (0 = egal), only = nur mit diesen Wörtern, skip = ohne diese Wörter,
+    //   auto = Einsätze ohne First Responder automatisch überspringen
     const FILTER = 'lss-fr-helfer.filter';
     function getFilter() {
         let f = null;
         try { f = JSON.parse(localStorage.getItem(FILTER)); } catch (e) { /* Speicher gesperrt oder defekt */ }
-        return { credits: Math.max(0, Number(f?.credits) || 0), km: Math.max(0, Number(f?.km) || 0), only: String(f?.only || ''), skip: String(f?.skip || '') };
+        return { credits: Math.max(0, Number(f?.credits) || 0), km: Math.max(0, Number(f?.km) || 0), only: String(f?.only || ''), skip: String(f?.skip || ''), auto: f?.auto === true };
     }
     function setFilter(f) { try { localStorage.setItem(FILTER, JSON.stringify(f)); } catch (e) { /* Speicher gesperrt */ } }
     const words = text => text.toLowerCase().split(',').map(w => w.trim()).filter(Boolean);
+
+    // Einsätze, für die kein First Responder gefunden wurde: { Einsatz-ID: Zeitpunkt }
+    const NONE = 'lss-fr-helfer.ohne-fr';
+    function getNone() {
+        let all = null;
+        try { all = JSON.parse(localStorage.getItem(NONE)); } catch (e) { /* Speicher gesperrt oder defekt */ }
+        return Object.fromEntries(Object.entries(all || {}).filter(([, t]) => Date.now() - t < NONE_MINUTES * 60000));
+    }
+    function saveNone(all) { try { localStorage.setItem(NONE, JSON.stringify(all)); } catch (e) { /* Speicher gesperrt */ } }
+    function markNone(id, none) {
+        const all = getNone();
+        if (!none && !all[id]) return;
+        if (none) all[id] = Date.now(); else delete all[id];
+        saveNone(all);
+    }
 
     // Durchschnittliche Credits aus der Einsatzliste, null = das Spiel nennt keinen Wert
     function creditsOf(el) {
@@ -156,7 +179,9 @@
 
     // Alle Verbandseinsätze aus der Einsatzliste, bei denen du noch nicht dabei bist.
     // Die Filter-Knöpfe des Spiels spielen keine Rolle, auch gerade ausgeblendete Einsätze zählen mit.
-    function openMissions(doc) {
+    // withNone = auch die mitzählen, für die kein First Responder gefunden wurde
+    function openMissions(doc, withNone) {
+        const none = withNone ? {} : getNone();
         const filter = getFilter(), only = words(filter.only), skip = words(filter.skip);
         const s = session.get();
         const handled = new Set(s ? [...s.done, ...s.skipped] : []);
@@ -165,7 +190,7 @@
             if (SKIP_LISTS.test(el.closest('[id^="mission_list"]').id)) return;
             if (el.classList.contains('mission_deleted')) return;                          // schon beendet
             const id = (el.id.match(/^mission_(\d+)$/) || [])[1];
-            if (!id || handled.has(id) || found.has(id)) return;
+            if (!id || none[id] || handled.has(id) || found.has(id)) return;
             if ($('#mission_participant_' + id + ':not(.hidden)', doc)) return;            // du bist schon dabei
             const text = (doc.getElementById('mission_caption_' + id) || el).textContent.replace(/\s+/g, ' ').trim();
             const credits = creditsOf(el), low = text.toLowerCase();
@@ -194,6 +219,7 @@
             #frh-panel label { display: flex; gap: 8px; align-items: center; margin: 6px 0 0; font-weight: normal; }
             #frh-panel label span { flex: 0 0 150px; }
             #frh-panel input { flex: 1 1 auto; min-width: 0; padding: 4px 6px; color: #222; background: #fff; border: 1px solid #8a949e; border-radius: 4px; }
+            #frh-panel input[type="checkbox"] { flex: 0 0 auto; margin: 0; }
             #frh-panel .frh-hint { margin-top: 6px; color: #ffc46b; }
             #frh-panel .frh-list button { display: block; width: 100%; text-align: left; padding: 8px; border: 0;
                 border-bottom: 1px solid #3a434d; background: none; color: inherit; }
@@ -217,8 +243,14 @@
             field('only', 'Nur mit im Namen', { type: 'text', placeholder: 'z. B. Brand, Unfall (leer = alle)' }),
             field('skip', 'Auslassen', { type: 'text', placeholder: 'z. B. Mülleimer, Ölspur' }),
         ];
+        const auto = h('input', { type: 'checkbox', checked: getFilter().auto });
+        auto.addEventListener('change', () => setFilter({ ...getFilter(), auto: auto.checked }));
+        fields.push(h('label', {}, auto, 'Ohne First Responder automatisch überspringen'));
+        const noneText = h('span'), noneShow = h('button', { type: 'button', className: 'btn btn-default btn-xs', textContent: 'Wieder anzeigen' });
+        noneShow.addEventListener('click', () => { saveNone({}); showList(); });
+        const noneRow = h('div', { className: 'frh-hint' }, noneText, ' ', noneShow);
         const hint = h('div', { className: 'frh-hint' });
-        const panel = h('div', { id: 'frh-panel', hidden: true }, title, ...fields, hint, list, go, ' ', close);
+        const panel = h('div', { id: 'frh-panel', hidden: true }, title, ...fields, hint, noneRow, list, go, ' ', close);
         document.body.append(panel);
 
         // Knopf in die Filterleiste der Einsatzliste setzen, sonst schwebend unten links
@@ -249,6 +281,9 @@
                 row.addEventListener('click', e => { if (e.isTrusted) start(m.id); });
                 return row;
             }));
+            const hidden = openMissions(document, true).length - missions.length;
+            noneText.textContent = hidden + ' ohne passenden First Responder ausgeblendet';
+            noneRow.hidden = !hidden;
             go.disabled = !missions.length;
             panel.hidden = false;
         }
@@ -390,7 +425,7 @@
         let frUsed = false;                              // FirstResponderReloaded wählt nur einmal je Seitenaufruf
         async function choose() {
             if (choosing || busy || finished() || checked().length) return;
-            choosing = true; note = ''; draw();
+            choosing = true; note = ''; let none = false; draw();
             const btn = await until(frButton, 15000);
             if (btn) await until(() => $('.vehicle_checkbox'), 5000);
             if (active && !busy) {
@@ -398,8 +433,10 @@
                 else if (!checked().length) {            // du warst nicht schneller
                     btn.click();
                     await until(() => checked().length, 1500);
-                    if (checked().length) frUsed = true;
+                    none = !checked().length;
+                    if (!none) frUsed = true;
                     else note = 'Kein passendes Fahrzeug gefunden. Lade weitere Fahrzeuge nach und klick auf „FR neu wählen“, oder überspring den Einsatz.';
+                    if (active) markNone(id, none);
                 }
             }
             choosing = false;
@@ -411,6 +448,18 @@
             }
             wanted = false;
             draw();
+            if (none) autoSkip();
+        }
+        // Kein First Responder: auf Wunsch selbst weiter. Greifst du in der Pause ein, bleibt der Einsatz offen.
+        async function autoSkip() {
+            if (!getFilter().auto || !next().length) return;
+            const mine = note = 'Kein First Responder in Reichweite, gleich geht es weiter …';
+            draw();
+            await sleep(AUTO_PAUSE);
+            while (active && document.hidden) await sleep(500);                            // nur, solange du zusiehst
+            if (!active || busy || choosing || note !== mine) return;
+            if (!checked().length && session.get() && getFilter().auto) doSkip();
+            else { note = ''; draw(); }
         }
 
         // ---------- Alarmieren und weiter ----------
