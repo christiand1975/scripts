@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.3.35.0
+// @version      2.3.36.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter)
@@ -88,7 +88,7 @@
  *  MODUL 17:  First-Responder-Automat
  *            Arbeitet nach manuellem Start die Freigaben im Verband ab: First Responder, Taste S, nächster Einsatz.
  *  MODUL 18:  Einsatzfilter FW / POL / RD
- *            Knöpfe über der Einsatzliste: nur Feuerwehr-, Polizei- oder Rettungsdienst-Einsätze anzeigen.
+ *            Knöpfe über der Einsatzliste: nur Feuerwehr-, Polizei- oder Rettungsdienst-Einsätze anzeigen, auf Wunsch passend zu den Aufgaben.
  *  NEUES MODUL        Vorlage für ein weiteres Modul
  *  START              Update-Hinweis und Start der Module
  *
@@ -195,7 +195,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.3.35.0';      // muss zur @version im Header passen
+    const VERSION = '2.3.36.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -11631,14 +11631,16 @@ h3 { font-size: 16px; margin: 0 0 4px; }
     // Herkunft: eigenes Modul (Idee Gr1su), mit KI-Unterstützung erstellt (Claude).
     // ======================================================================
     // KURZ ERKLÄRT
-    //   Was es tut:   Knöpfe FW, POL und RD über der Einsatzliste. Ein Klick zeigt nur diese Einsätze, ein zweiter wieder alle.
-    //   Wann es lädt: Die Einsatzarten (/einsaetze.json) höchstens einmal in 24 Stunden. Das Filtern selbst fragt nichts ab.
+    //   Was es tut:   Knöpfe FW, POL und RD über der Einsatzliste, auch mehrere gleichzeitig. "Auto" wählt, was die offenen Aufgaben verlangen.
+    //   Wann es lädt: Die Einsatzarten (/einsaetze.json) höchstens einmal in 24 Stunden, die Aufgabenseite alle 5 Minuten, solange der Tab
+    //                 sichtbar ist. Das Filtern selbst fragt nichts ab.
     //   Braucht:      nichts
-    //   Anpassbar:    ORGS (Suche nach "★ ANPASSBAR")
+    //   Anpassbar:    ORGS und TASKS_MS (Suche nach "★ ANPASSBAR")
+    //   Aufbau der Aufgabenseite nachgesehen im LSS-Manager V4 (Modul redesign, LSS-Manager-Team), Code eigenständig geschrieben.
     register({
         id: 'einsatzfilter',
         name: 'Einsatzfilter FW / POL / RD',
-        description: 'Knöpfe über der Einsatzliste: nur Feuerwehr-, Polizei- oder Rettungsdienst-Einsätze anzeigen, z. B. für Tagesaufgaben.',
+        description: 'Knöpfe über der Einsatzliste: nur Feuerwehr-, Polizei- oder Rettungsdienst-Einsätze anzeigen. „Auto“ richtet sich nach den offenen Tages- und Eventaufgaben.',
         where: 'Hauptseite (Einsatzliste)',
         match: loc => IS_TOP && (loc.pathname === '/' || loc.pathname === ''),
 
@@ -11646,11 +11648,14 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             // ★ ANPASSBAR: welche Kategorien des Spiels zu welchem Knopf zählen. Ein Einsatz mit mehreren Kategorien zählt bei jeder passenden.
             // Weitere Kategorien: factory_fire_brigade (Werkfeuerwehr), highway_police (Autobahnpolizei), criminal_investigation (Kripo),
             // airport, water_rescue, mountain, coastal, thw, riot_police (BePol), seg, seg_medical_service
+            // task: daran wird die Aufgabe erkannt. Das Wort muss am Anfang stehen, "Werkfeuerwehr" oder "Bereitschaftspolizei" passen also nicht.
             const ORGS = [
-                { key: 'f', label: 'FW',  title: 'Feuerwehr',      cats: ['fire'] },
-                { key: 'p', label: 'POL', title: 'Polizei',        cats: ['police'] },
-                { key: 'r', label: 'RD',  title: 'Rettungsdienst', cats: ['ambulance'] },
+                { key: 'f', label: 'FW',  title: 'Feuerwehr',      cats: ['fire'],      task: /(?<![\p{L}-])(feuerwehr|fw(?!\p{L}))/iu },
+                { key: 'p', label: 'POL', title: 'Polizei',        cats: ['police'],    task: /(?<![\p{L}-])(polizei|pol(?!\p{L}))/iu },
+                { key: 'r', label: 'RD',  title: 'Rettungsdienst', cats: ['ambulance'], task: /(?<![\p{L}-])(rettungsdienst|rettungs-?eins|rd(?!\p{L}))/iu },
             ];
+            // ★ ANPASSBAR: so oft wird die Aufgabenseite gelesen, in Millisekunden. Darf größer werden, nicht kleiner.
+            const TASKS_MS = 5 * 60000;
             const ID = 'lsstb-einsatzfilter';
             const MAX_AGE = 24 * 36e5;            // so lange gelten die Einsatzarten, in Millisekunden
             const RETRY_MS = 10 * 60000;          // Pause nach einem Ladefehler
@@ -11658,12 +11663,13 @@ h3 { font-size: 16px; margin: 0 0 4px; }
 
             ctx.addStyle(`
                 #${ID} { display:inline-block; margin-left:4px; }
-                ${ORGS.map(o => `[data-lsstb-ef="${o.key}"] ${ENTRY}[data-lsstb-org]:not([data-lsstb-org*="${o.key}"])`).join(',\n')} { display:none !important; }
             `);
+            const hideStyle = ctx.addStyle('');   // Regel für die gerade gewählten Arten, siehe render()
 
             let cats = null;                      // Einsatzart -> Kategorien; null = noch nicht geladen
-            let active = ctx.get('active', '');
-            if (!ORGS.some(o => o.key === active)) active = '';
+            let active = String(ctx.get('active', '') || '');      // von Hand gewählte Arten, z. B. 'fp'
+            let auto = !!ctx.get('auto', false);
+            let tasks = null, tasksError = false, tasksLoading = false, nextTasks = 0;
             let box = null, body = null, timer = null, loading = false, nextTry = 0, stopped = false;
 
             const real = v => (v && v !== 'null' && v !== 'undefined' ? v : '');
@@ -11674,6 +11680,57 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 const head = base + (overlay ? '-' + overlay : '');
                 const list = cats[head + (extra ? '/' + extra : '')] || cats[head] || cats[base];
                 return list ? ORGS.filter(o => o.cats.some(c => list.includes(c))).map(o => o.key).join('') : null;
+            }
+
+            // Aufgabenseite auswerten: [{ name, orgs, done, total }], nur noch nicht erfüllte Aufgaben
+            const num = t => Number(String(t).replace(/\D/g, ''));
+            function parseTasks(html) {
+                const doc = new DOMParser().parseFromString(html, 'text/html');
+                // Jede Aufgabe steht mehrfach auf der Seite (PC, Handy, Reiter)
+                let panels = [...doc.querySelectorAll('#all .task_panel.hidden-xs')];
+                if (!panels.length) panels = [...doc.querySelectorAll('.task_panel')];
+                const found = new Map();
+                panels.forEach(panel => {
+                    const head = panel.querySelector('.panel-heading > div:first-child > div:first-child') || panel.querySelector('.panel-heading');
+                    const name = (head?.textContent || '').replace(/\s+/g, ' ').trim();
+                    const bar = panel.querySelector('.progress > .progress-bar + div')?.textContent || panel.querySelector('.task_body')?.textContent || '';
+                    const m = bar.match(/(\d[\d.,]*)\s*\/\s*(\d[\d.,]*)/);
+                    const done = m ? num(m[1]) : 0, total = m ? num(m[2]) : 0;
+                    if (!name || (total && done >= total)) return;
+                    // Eventnamen in [ ] oder " " zählen nicht mit ("Tag der Feuerwehr"), und es muss um Einsätze gehen
+                    const text = name.replace(/\[.*?\]|".*?"|„.*?[“”]/g, ' ');
+                    const orgs = /eins(ä|a|ae)tz/i.test(text) ? ORGS.filter(o => o.task.test(text)).map(o => o.key).join('') : '';
+                    found.set(name + '|' + done + '|' + total, { name, orgs, done, total });
+                });
+                return [...found.values()];
+            }
+            async function loadTasks() {
+                if (tasksLoading || document.hidden || Date.now() < nextTasks) return;
+                tasksLoading = true;
+                nextTasks = Date.now() + TASKS_MS;
+                try {
+                    const res = await ctx.http.request('/tasks/index');
+                    if (!res.ok || (res.redirected && !/\/tasks/.test(res.url))) throw new Error('HTTP ' + res.status + ' bei ' + res.url);
+                    tasks = parseTasks(await res.text());
+                    tasksError = false;
+                } catch (e) {
+                    tasksError = true;                 // letzter bekannter Stand gilt weiter
+                    ctx.warn('Aufgaben nicht ladbar:', e);
+                } finally {
+                    tasksLoading = false;
+                }
+            }
+            const tasksFor = key => (tasks || []).filter(t => t.orgs.includes(key));
+            const wanted = () => ORGS.filter(o => (auto ? tasksFor(o.key).length : active.includes(o.key))).map(o => o.key);
+            const taskLine = t => `${t.name}: ${t.total ? `${t.done.toLocaleString('de-DE')} / ${t.total.toLocaleString('de-DE')}` : 'Stand unbekannt'}`;
+            function autoTitle() {
+                const lines = [auto ? 'Auto ist an: zeigt, was die offenen Aufgaben verlangen. Klick: aus' : 'Automatisch nach den offenen Aufgaben filtern'];
+                if (tasksError) lines.push('Aufgaben gerade nicht ladbar, neuer Versuch folgt');
+                if (!tasks) return lines.concat(tasksError ? [] : 'Aufgaben werden geladen …').join('\n');
+                const hit = tasks.filter(t => t.orgs), rest = tasks.filter(t => !t.orgs);
+                lines.push('', hit.length ? 'Erkannt:' : 'Keine offene FW-, POL- oder RD-Aufgabe erkannt, alle Einsätze bleiben sichtbar', ...hit.map(taskLine));
+                if (rest.length) lines.push('', 'Nicht zugeordnet:', ...rest.map(taskLine));
+                return lines.join('\n');
             }
 
             // Einträge ohne bekannte Einsatzart bekommen kein Merkmal und bleiben deshalb immer sichtbar
@@ -11709,32 +11766,56 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     b.type = 'button';
                     b.dataset.org = o.key;
                     b.addEventListener('click', () => {
-                        active = active === o.key ? '' : o.key;
-                        ctx.set('active', active);
-                        render();
-                        // Das Spiel zeichnet Einträge erst, wenn sie in Sicht kommen
-                        try { window.missionScrollUpdate?.(); } catch (e) { /* dann beim nächsten Scrollen */ }
+                        // Von Hand geklickt: Auto aus, mit der gerade sichtbaren Auswahl weitermachen
+                        const now = wanted();
+                        active = ORGS.map(x => x.key).filter(k => (k === o.key) !== now.includes(k)).join('');
+                        auto = false;
+                        choose();
                     });
                     box.append(b);
                 });
+                const a = document.createElement('button');
+                a.type = 'button';
+                a.dataset.auto = '1';
+                a.textContent = 'Auto';
+                a.addEventListener('click', () => { auto = !auto; if (!auto) active = ''; choose(); });
+                box.append(a);
                 const last = [...document.querySelectorAll('.missions-panel-main .mission_selection')].pop();
                 if (last) last.after(box); else body.before(box);
                 return true;
             }
 
+            function choose() {
+                ctx.set('active', active);
+                ctx.set('auto', auto);
+                render();
+            }
+
+            let shown = '';
             function render() {
                 if (stopped || !ensureBox()) return;
                 const counts = mark();
-                if (active && cats) body.setAttribute('data-lsstb-ef', active); else body.removeAttribute('data-lsstb-ef');
+                const on = cats ? wanted() : [];
+                const css = on.length ? `#missions-panel-body ${ENTRY}[data-lsstb-org]${on.map(k => `:not([data-lsstb-org*="${k}"])`).join('')} { display:none !important; }` : '';
+                if (css !== shown) {
+                    shown = hideStyle.textContent = css;
+                    // Das Spiel zeichnet Einträge erst, wenn sie in Sicht kommen
+                    try { window.missionScrollUpdate?.(); } catch (e) { /* dann beim nächsten Scrollen */ }
+                }
                 ORGS.forEach(o => {
                     const b = box.querySelector(`[data-org="${o.key}"]`);
-                    const text = cats ? `${o.label} ${counts[o.key] || 0}` : o.label;
+                    const open = tasksFor(o.key);
+                    const left = Math.max(0, ...open.map(t => t.total - t.done));
+                    const text = (cats ? `${o.label} ${counts[o.key] || 0}` : o.label) + (left ? ` (noch ${left.toLocaleString('de-DE')})` : '');
                     if (b.textContent !== text) b.textContent = text;
-                    b.className = 'btn btn-xs ' + (active === o.key ? 'btn-success' : 'btn-default');
+                    b.className = 'btn btn-xs ' + (on.includes(o.key) ? 'btn-success' : 'btn-default');
                     b.disabled = !cats;
                     b.title = !cats ? (loading ? 'Einsatzarten werden geladen …' : 'Einsatzarten nicht ladbar, neuer Versuch folgt')
-                        : active === o.key ? 'Wieder alle Einsätze anzeigen' : `Nur ${o.title}-Einsätze anzeigen`;
+                        : [`${o.title}-Einsätze ${on.includes(o.key) ? 'abwählen' : 'anzeigen'}`, ...open.map(taskLine)].join('\n');
                 });
+                const a = box.querySelector('[data-auto]');
+                a.className = 'btn btn-xs ' + (auto ? 'btn-success' : 'btn-default');
+                a.title = autoTitle();
             }
             const later = () => { if (!timer) timer = setTimeout(() => { timer = null; render(); }, 250); };
             const observer = new MutationObserver(later);
@@ -11759,17 +11840,25 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     loading = false;
                 }
             }
-            const refresh = () => { load().then(render); render(); };
+            const refresh = () => { load().then(render); loadTasks().then(render); render(); };
 
             refresh();
             ctx.interval(() => { if (!box || !box.isConnected || !body.isConnected) render(); }, 3000);   // Liste kann neu aufgebaut werden
             ctx.interval(refresh, 60000);
+            ctx.on(document, 'visibilitychange', () => { if (!document.hidden) refresh(); });
+            // Zähler fertiger Aufgaben im Spielmenü: ändert er sich, wurde eine Aufgabe fertig oder abgeholt
+            const readCounter = () => document.getElementById('completed_tasks_counter')?.textContent.trim() ?? null;
+            let doneCounter = readCounter();
+            ctx.interval(() => {
+                const n = readCounter();
+                if (doneCounter !== null && n !== null && n !== doneCounter) { nextTasks = 0; loadTasks().then(render); }
+                if (n !== null) doneCounter = n;
+            }, 3000);
             ctx.onCleanup(() => {
                 stopped = true;
                 clearTimeout(timer);
                 observer.disconnect();
                 box?.remove();
-                body?.removeAttribute('data-lsstb-ef');
                 document.querySelectorAll('[data-lsstb-org]').forEach(el => el.removeAttribute('data-lsstb-org'));
             });
         },
