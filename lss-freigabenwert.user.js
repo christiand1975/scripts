@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         LSS Freigabenwert
 // @namespace    lss-freigabenwert
-// @version      1.0.0
+// @version      1.1.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
-// @description  Zeigt neben der Sortierung der Einsatzliste, wie viel deine im Verband freigegebenen Einsätze ungefähr wert sind (Durchschnitt laut „Mögliche Einsätze“).
+// @description  Zeigt neben der Sortierung der Einsatzliste, wie viel deine im Verband freigegebenen Einsätze und alle Einsätze mit deinen Fahrzeugen ungefähr wert sind (Durchschnitt laut „Mögliche Einsätze“).
 // @match        https://www.leitstellenspiel.de/
 // @match        https://leitstellenspiel.de/
 // @match        https://polizei.leitstellenspiel.de/
@@ -19,9 +19,11 @@
  *  Mit KI-Unterstützung erstellt (Claude von Anthropic). Kann Fehler enthalten.
  *
  * WAS ES TUT
- *  Zählt deine eigenen Einsätze, die du im Verband freigegeben hast (grün in der Liste), und addiert ihren
- *  durchschnittlichen Verdienst. Einsätze anderer Spieler zählen nicht. Die Filter-Knöpfe des Spiels spielen keine Rolle,
- *  auch gerade ausgeblendete Einsätze zählen mit.
+ *  Zwei Felder, jeweils mit dem addierten durchschnittlichen Verdienst und der Zahl der Einsätze:
+ *  1. Freigegeben: deine eigenen Einsätze, die du im Verband freigegeben hast (grün in der Liste).
+ *  2. Beteiligt: alle Einsätze, bei denen du mit mindestens einem Fahrzeug dabei bist (Personen-Symbol in der Liste),
+ *     egal ob eigener Einsatz oder Freigabe aus dem Verband. Ein Einsatz kann in beiden Feldern zählen.
+ *  Die Filter-Knöpfe des Spiels spielen keine Rolle, auch gerade ausgeblendete Einsätze zählen mit.
  *
  * GUT ZU WISSEN
  *  - Es ist ein grober Wert: Das Spiel nennt nur Durchschnittswerte, der echte Verdienst schwankt.
@@ -33,12 +35,13 @@
     'use strict';
     if (window.top !== window || location.pathname !== '/') return;
 
-    // ★ ANPASSBAR: Text vor dem Wert.
+    // ★ ANPASSBAR: Texte vor den Werten.
     const LABEL = 'Freigegeben';
+    const LABEL_MINE = 'Beteiligt';
     const MAX_AGE = 24 * 36e5;           // so lange gelten die Durchschnittswerte, in Millisekunden
     const RETRY_MS = 10 * 60000;         // Pause nach einem Ladefehler
     const STORE = 'lss-freigabenwert.credits';
-    const ENTRIES = '[id^="mission_list"]:not([id*="alliance"]) .missionSideBarEntry[id^="mission_"]';
+    const ENTRIES = '[id^="mission_list"] .missionSideBarEntry[id^="mission_"]';
 
     let credits = null;                  // Einsatzart -> durchschnittliche Credits (null = das Spiel nennt keinen Wert)
     let nextTry = 0, loading = false;
@@ -80,23 +83,36 @@
 
     function count() {
         const seen = new Set();
-        let sum = 0, unknown = 0;
+        const shared = { n: 0, sum: 0, unknown: 0 }, mine = { n: 0, sum: 0, unknown: 0 };
         document.querySelectorAll(ENTRIES).forEach(el => {
             const id = (el.id.match(/^mission_(\d+)$/) || [])[1];
             if (!id || seen.has(id) || el.classList.contains('mission_deleted')) return;
-            if (!document.getElementById('mission_panel_' + id)?.classList.contains('panel-success')) return;     // nicht freigegeben
             seen.add(id);
+            const own = !el.closest('[id^="mission_list"]').id.includes('alliance');
+            const isShared = own && document.getElementById('mission_panel_' + id)?.classList.contains('panel-success');
+            const user = document.getElementById('mission_participant_' + id);
+            const isMine = user && !user.classList.contains('hidden');
+            if (!isShared && !isMine) return;
             const v = valueOf(el);
-            if (v === null) unknown++; else sum += v;
+            [isShared && shared, isMine && mine].filter(Boolean).forEach(x => {
+                x.n++;
+                if (v === null) x.unknown++; else x.sum += v;
+            });
         });
-        return { n: seen.size, sum, unknown };
+        return { shared, mine };
     }
 
     // ---------- Anzeige ----------
     const box = document.createElement('span');
     box.id = 'lss-freigabenwert';
-    box.className = 'label label-success';
-    box.style.cssText = 'display:inline-block;margin:2px 4px;padding:4px 6px;font-size:12px;line-height:1.2;vertical-align:middle;white-space:nowrap;cursor:help';
+    const field = color => {
+        const el = document.createElement('span');
+        el.className = 'label ' + color;
+        el.style.cssText = 'display:inline-block;margin:2px 0 2px 4px;padding:4px 6px;font-size:12px;line-height:1.2;vertical-align:middle;white-space:nowrap;cursor:help';
+        box.append(el);
+        return el;
+    };
+    const sharedEl = field('label-success'), mineEl = field('label-primary');
 
     // Das Dropdown zum Sortieren, vom Spiel oder vom LSS-Manager. Sonst neben die Filter-Knöpfe, notfalls über die Liste.
     function place() {
@@ -115,14 +131,18 @@
 
     const full = n => n.toLocaleString('de-DE');
     const rough = n => n >= 1e6 ? (n / 1e6).toLocaleString('de-DE', { maximumFractionDigits: 2 }) + ' Mio.' : full(n);
-    function draw() {
-        if (!box.isConnected && !place()) return;
-        const { n, sum, unknown } = count();
-        const text = `${LABEL}: ≈ ${rough(sum)} (${full(n)})`;
-        if (box.textContent !== text) box.textContent = text;
-        box.title = [`${full(n)} eigene Einsätze im Verband freigegeben`, `Durchschnittlicher Verdienst zusammen: ${full(sum)} Credits`,
+    function show(el, label, what, { n, sum, unknown }) {
+        const text = `${label}: ≈ ${rough(sum)} (${full(n)})`;
+        if (el.textContent !== text) el.textContent = text;
+        el.title = [`${full(n)} ${what}`, `Durchschnittlicher Verdienst zusammen: ${full(sum)} Credits`,
             unknown && `${full(unknown)} davon ohne Wertangabe, z. B. reine Rettungsdienst-Einsätze`,
             'Grober Wert laut „Mögliche Einsätze“'].filter(Boolean).join('\n');
+    }
+    function draw() {
+        if (!box.isConnected && !place()) return;
+        const { shared, mine } = count();
+        show(sharedEl, LABEL, 'eigene Einsätze im Verband freigegeben', shared);
+        show(mineEl, LABEL_MINE, 'Einsätze mit mindestens einem Fahrzeug von dir (eigene und Verband)', mine);
     }
 
     // Bei Änderungen der Liste neu rechnen, gebündelt und nur, solange der Tab sichtbar ist
