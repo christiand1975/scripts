@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.7.2.1
+// @version      2.8.0.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter, First-Responder-Automat, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick)
@@ -212,7 +212,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.7.2.1';      // muss zur @version im Header passen
+    const VERSION = '2.8.0.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -14919,6 +14919,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
     //   Was es tut:   Sucht in deiner Einsatzliste den Betrag, ab dem sich Einsätze lohnen, und trennt sie vom Kleinkram.
     //                 Lohnende Einsätze bekommen rechts einen grünen Balken. Ein Klick auf den Knopf blendet den Kleinkram aus.
     //                 Gerechnet wird nur mit deinen eigenen Einsätzen. Verbandseinsätze und geplante bleiben unmarkiert und immer sichtbar.
+    //                 Trägst du einen eigenen Betrag ein, siehst du, wie viele Einsätze mindestens so viel bringen und wie viele Credits das sind.
     //   Rechnung:     Einsätze nach Verdienst sortieren und aufsummieren. Der Knick ist die Stelle, an der die Kurve am weitesten über der
     //                 gleichmäßigen Verteilung liegt. Das ist genau dort, wo ein Einsatz unter den Durchschnitt der Liste fällt.
     //                 Statt "Knick" geht auch ein fester Anteil: die wertvollsten Einsätze, die zusammen 70, 80 oder 90 % der Credits bringen.
@@ -14928,7 +14929,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
     register({
         id: 'credits-knick',
         name: 'Credits-Knick',
-        description: 'Berechnet aus deinen eigenen Einsätzen, ab welchem Verdienst die meisten Credits zusammenkommen, markiert diese Einsätze und blendet auf Klick den Kleinkram aus.',
+        description: 'Berechnet aus deinen eigenen Einsätzen, ab welchem Verdienst die meisten Credits zusammenkommen, markiert diese Einsätze und blendet auf Klick den Kleinkram aus. Auch mit eigenem Betrag.',
         where: 'Hauptseite (Einsatzliste)',
         match: loc => IS_TOP && loc.pathname === '/',
 
@@ -14941,10 +14942,12 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             // Nur die Liste der eigenen Notfälle, wie der rote Zähler des Spiels: ohne Verband, geplante ("sicherheitswache") und Krankentransporte
             const OWN = '[id^="mission_list"]:not([id*="alliance"]):not([id*="sicherheitswache"]):not([id*="krankentransport"]) .missionSideBarEntry[id^="mission_"]';
             const h = ctx.dom.h, num = n => Math.round(n).toLocaleString('de-DE');
+            const short = n => (n >= 1e6 ? (n / 1e6).toLocaleString('de-DE', { maximumFractionDigits: 2 }) + ' Mio.' : num(n));
 
             ctx.addStyle(`
                 #${ID} { display:inline-block; margin:2px 0 2px 4px; white-space:nowrap; }
                 #${ID} select { height:22px; padding:0 2px; font-size:12px; color:#333; background:#fff; border:1px solid #ccc; border-radius:3px; vertical-align:middle; }
+                #${ID} input { width:72px; height:22px; padding:0 4px; font-size:12px; text-align:right; color:#333; background:#fff; border:1px solid #ccc; border-radius:3px; vertical-align:middle; }
                 [${ATTR}="top"] > .panel { border-right:5px solid ${COLOR}; }
             `);
             const hideStyle = ctx.addStyle('');
@@ -14954,13 +14957,19 @@ h3 { font-size: 16px; margin: 0 0 4px; }
 
             const button = h('button', { type: 'button' });
             const select = h('select', { title: 'Wie der Schnitt berechnet wird' },
-                ...[['knick', 'Knick'], ['70', '70 %'], ['80', '80 %'], ['90', '90 %']].map(([value, text]) => h('option', { value, textContent: text })));
+                ...[['knick', 'Knick'], ['70', '70 %'], ['80', '80 %'], ['90', '90 %'], ['wert', 'ab Betrag']].map(([value, text]) => h('option', { value, textContent: text })));
             select.value = mode;
             if (!select.value) select.value = mode = 'knick';
-            const box = h('span', { id: ID }, button, ' ', select);
+            // Eigener Betrag, 0 = keiner eingetragen
+            let own = Number(ctx.get('own', 0)) || 0;
+            if (mode === 'wert' && !own) select.value = mode = 'knick';
+            const input = h('input', { type: 'text', inputMode: 'numeric', placeholder: 'ab Credits', value: own ? num(own) : '',
+                title: 'Eigener Betrag, z. B. 5000: zeigt, wie viele Einsätze mindestens so viel bringen. Leer = wieder automatisch' });
+            const box = h('span', { id: ID }, button, ' ', select, ' ', input);
 
             // Kleinster Betrag, der noch lohnt. null = zu wenige Einsätze
             function threshold(values) {
+                if (mode === 'wert') return values.length ? own : null;
                 if (values.length < MIN_MISSIONS) return null;
                 const sorted = [...values].sort((a, b) => b - a);
                 const total = sorted.reduce((a, b) => a + b, 0);
@@ -15012,12 +15021,13 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 button.disabled = limit === null;
                 if (limit === null) {
                     button.textContent = 'Lohnend: –';
-                    button.title = `Erst ab ${MIN_MISSIONS} Einsätzen mit bekanntem Verdienst (gerade ${known.length})`;
+                    button.title = mode === 'wert' ? 'Gerade keine eigenen Einsätze mit bekanntem Verdienst' : `Erst ab ${MIN_MISSIONS} Einsätzen mit bekanntem Verdienst (gerade ${known.length})`;
                     return;
                 }
                 const top = known.filter(x => x.value >= limit), sum = a => a.reduce((s, x) => s + x.value, 0);
                 const share = Math.round(sum(top) / sum(known) * 100);
-                button.textContent = `Lohnend ab ${num(Math.min(...top.map(x => x.value)))}: ${num(top.length)} von ${num(all.length)} = ${share} %`;
+                const from = mode === 'wert' ? own : Math.min(...top.map(x => x.value));
+                button.textContent = `Lohnend ab ${num(from)}: ${num(top.length)} von ${num(all.length)} ≈ ${short(sum(top))} Credits (${share} %)`;
                 counted = all;
                 tip = [
                     `${num(top.length)} Einsätze bringen zusammen ≈ ${num(sum(top))} Credits (${share} %)`,
@@ -15045,7 +15055,24 @@ h3 { font-size: 16px; margin: 0 0 4px; }
 
             ctx.on(button, 'click', () => { hide = !hide; ctx.set('hide', hide); draw(); });
             ctx.on(button, 'mouseenter', explain);
-            ctx.on(select, 'change', () => { mode = select.value; ctx.set('mode', mode); draw(); });
+            function setMode(m) {
+                select.value = mode = m;
+                ctx.set('mode', mode);
+                draw();
+            }
+            ctx.on(select, 'change', () => {
+                if (select.value !== 'wert' || own) { setMode(select.value); return; }
+                select.value = mode;                         // noch kein Betrag da: erst eintragen
+                input.focus();
+            });
+            // Punkte und Leerzeichen sind erlaubt ("5.000"). Gilt schon beim Tippen, beim Verlassen wird die Zahl schön geschrieben.
+            ctx.on(input, 'input', () => {
+                own = Number(input.value.replace(/\D/g, '')) || 0;
+                ctx.set('own', own);
+                if (own) setMode('wert'); else if (mode === 'wert') setMode('knick');
+            });
+            ctx.on(input, 'change', () => { input.value = own ? num(own) : ''; });
+            ctx.on(input, 'keydown', e => { e.stopPropagation(); if (e.key === 'Enter') input.blur(); });
 
             const later = () => { if (!timer) timer = setTimeout(() => { timer = null; draw(); }, 500); };
             const observer = new MutationObserver(later);
