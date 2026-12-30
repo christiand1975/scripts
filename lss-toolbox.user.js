@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.8.0.0
+// @version      2.9.0.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
-// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter, First-Responder-Automat, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick)
+// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter, First-Responder-Automat, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick, Zusammenfassung)
 // @match        https://www.leitstellenspiel.de/*
 // @match        https://leitstellenspiel.de/*
 // @match        https://polizei.leitstellenspiel.de/*
@@ -36,7 +36,7 @@
  *    LSS-Manager V3/V4 (LSS-Manager-Team, github.com/LSS-Manager), Umsetzung eigenständig
  *  - Fahrzeug-Abgleich: Zuordnung Anforderungstext -> Fahrzeugtypen abgeglichen mit dem
  *    LSS-Manager V4 (Modul extendedCallWindow, LSS-Manager-Team, CC BY-NC-SA 4.0)
- *  - Statuszähler und Statusübersicht: Idee nach Statuszähler und Dashboard des
+ *  - Statuszähler, Statusübersicht und Zusammenfassung: Idee nach Statuszähler und Dashboard des
  *    LSS-Manager V4 (LSS-Manager-Team, github.com/LSS-Manager), Umsetzung eigenständig
  *  - @require API-Speicher: https://greasyfork.org/scripts/516844
  *  - Fahrzeugtypen und Gebäudedaten: LSSM-API (api.lss-manager.de)
@@ -104,6 +104,8 @@
  *            Markiert in der Einsatzliste die Einsätze, die in der kommenden Nacht verfallen.
  *  MODUL 25:  Credits-Knick
  *            Berechnet, ab welchem Verdienst sich Einsätze lohnen, markiert sie und blendet auf Klick den Kleinkram aus.
+ *  MODUL 26:  Zusammenfassung
+ *            Überblick über Gebäude, Fahrzeuge und Personal, getrennt nach Feuerwehr, Rettungsdienst usw.
  *  NEUES MODUL        Vorlage für ein weiteres Modul
  *  START              Update-Hinweis und Start der Module
  *
@@ -146,6 +148,8 @@
  *      ist eigenständig geschrieben, LSSM-Code ist nicht enthalten.
  *  - Modul 19 Tageszusammenfassung: Idee nach der "Creditszusammenfassung" des LSS-Manager V4 (CC BY-NC-SA 4.0).
  *      Übernommen sind Idee, Aufbau und die meisten Kategoriefarben, der Code ist eigenständig geschrieben.
+ *  - Modul 26 Zusammenfassung: Idee nach der "Zusammenfassung" im Dashboard des LSS-Manager V4 (CC BY-NC-SA 4.0).
+ *      Übernommen ist nur die Idee, der Code ist eigenständig geschrieben.
  *  - Eigene Module (1, 2, 3, 5, 7, 8, 16, 17, 18, 20, 21, 22): siehe oben, Lizenz noch offen.
  *  - @require API-Speicher (greasyfork.org/scripts/516844): Lizenz siehe dort.
  *
@@ -212,7 +216,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.8.0.0';      // muss zur @version im Header passen
+    const VERSION = '2.9.0.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -841,7 +845,7 @@
     // Module, die hier fehlen, erscheinen unter "Weitere".
     const GROUPS = [
         ['Einsatzliste & Karte', ['einsatzfilter', 'credits-knick', 'freigabenwert', 'verfallswarnung', 'missionshare', 'tageszusammenfassung', 'mitglieder-karte']],
-        ['Alarmieren & Status', ['schnellanfahrt', 'fahrzeug-abgleich', 'fr-helfer', 'fr-automat', 'status-zaehler', 'status-uebersicht']],
+        ['Alarmieren & Status', ['schnellanfahrt', 'fahrzeug-abgleich', 'fr-helfer', 'fr-automat', 'status-zaehler', 'status-uebersicht', 'zusammenfassung']],
         ['Personal & Ausbildung', ['personal-uebersicht', 'personalzuweiser', 'personalbeschaffer', 'hire', 'lehrgangszuweiser', 'ausbildungs-mausschoner']],
         ['Wachen & Fahrzeuge', ['wachen-ausstatter', 'ausbildungscheck', 'kaufcheck', 'fahrzeuge-umbenennen', 'massenausbau', 'zentrale-einstellungen']],
     ];
@@ -9676,8 +9680,8 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
             get loaded() { return loadedAt > 0; },
         };
     })();
-    // Statusübersicht für einen Status öffnen (vom Statuszähler aus); 0 = Übersicht
-    const openStatusOverview = status => window.dispatchEvent(new CustomEvent('lsstb:status-overview', { detail: { status } }));
+    // Statusübersicht für einen Status (vom Statuszähler aus) oder einen Fahrzeugtyp (von der Zusammenfassung aus) öffnen; 0 ohne Typ = Übersicht
+    const openStatusOverview = (status, type = null) => window.dispatchEvent(new CustomEvent('lsstb:status-overview', { detail: { status, type } }));
 
     // ======================================================================
     // MODUL 14: Statuszähler
@@ -10146,8 +10150,8 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
                 if (state.view === 'list') showTable(); else close();
             });
             ctx.on(window, 'lsstb:status-overview', e => {
-                const s = Number(e.detail?.status) || 0;
-                open(s ? { view: 'list', type: null, status: s, listSearch: '', listSort: 'caption', listDir: 1 } : { view: 'table' });
+                const s = Number(e.detail?.status) || 0, type = e.detail?.type ?? null;
+                open(s || type !== null ? { view: 'list', type, status: s, listSearch: '', listSort: 'caption', listDir: 1 } : { view: 'table' });
             });
 
             // ---------- Menüeintrag (unter dem Toolbox-Eintrag) ----------
@@ -15099,6 +15103,264 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 observer.disconnect();
                 box.remove();
                 document.querySelectorAll(`[${ATTR}]`).forEach(el => el.removeAttribute(ATTR));
+            });
+        },
+    });
+
+    // ======================================================================
+    // MODUL 26: Zusammenfassung (Gebäude, Fahrzeuge, Personal)
+    // Herkunft: Idee nach der "Zusammenfassung" im Dashboard des LSS-Manager V4 (LSS-Manager-Team,
+    //   https://github.com/LSS-Manager, Lizenz CC BY-NC-SA 4.0). Danke! Der Code hier ist eigenständig geschrieben.
+    // ======================================================================
+    // KURZ ERKLÄRT
+    //   Was es tut:   Zeigt auf einen Blick, wie viele Gebäude, Fahrzeuge und wie viel Personal du hast, getrennt nach Feuerwehr, Rettungsdienst usw.
+    //                 Klick auf einen Gebäudetyp: welche Fahrzeuge dort stehen. Klick auf einen Fahrzeugtyp: Fahrzeugliste der Statusübersicht.
+    //   Wann es lädt: Erst beim Öffnen.
+    //   Braucht:      Gemeinsamer Fahrzeugbestand (Fleet), Gebäudeliste, Typlisten der LSSM-API.
+    //   Anpassbar:    AREAS und TOP (Suche nach "★ ANPASSBAR")
+    register({
+        id: 'zusammenfassung',
+        name: 'Zusammenfassung',
+        description: 'Überblick über Gebäude, Fahrzeuge, Personal, Löschwasser und Schaum nach Bereichen. Klick auf einen Gebäudetyp zeigt die Fahrzeuge dort.',
+        where: 'Hauptseite (Spielmenü)',
+        match: loc => IS_TOP && loc.pathname === '/',
+
+        init(ctx) {
+            const OV = 'lsstb-zf', MENU = 'lsstb-zf-menu';
+            // ★ ANPASSBAR: Bereiche: Name, Farbe hell, Farbe dunkel, Gebäudetypen (Nummern des Spiels). Was nirgends steht, landet unter "Sonstiges".
+            const AREAS = [
+                ['Feuerwehr', '#cf3a34', '#e0564f', [0, 1, 18]],
+                ['Rettungsdienst', '#d97706', '#d9822b', [2, 3, 5, 12, 20, 21]],
+                ['Polizei', '#1f8a4c', '#36a368', [6, 8, 11, 13, 17, 19, 24, 29]],
+                ['THW', '#2a62c9', '#5b8def', [9, 10]],
+                ['Wasserrettung', '#0e94a6', '#22a3b5', [15]],
+                ['Bergrettung', '#8a6420', '#a8843f', [25]],
+                ['Seenotrettung', '#7a4fc4', '#9a78e0', [26, 27, 28]],
+                ['Sonstiges', '#6b7280', '#9aa1ab', []],
+            ];
+            // ★ ANPASSBAR: So viele Fahrzeugtypen zeigt jeder Bereich, bevor der Rest unter "Weitere" zusammengefasst wird.
+            const TOP = 7;
+
+            const OTHER = AREAS.length - 1;
+            const areaOfBuilding = type => { const i = AREAS.findIndex(a => a[3].includes(Number(type))); return i < 0 ? OTHER : i; };
+            // Bereich eines Fahrzeugtyps aus den Wachen, auf denen er stehen darf. So werden auch neue Fahrzeugtypen von selbst einsortiert.
+            function areaOfVehicle(type) {
+                const at = vehicleTypes[type]?.possibleBuildings || [];
+                if (!at.length) return OTHER;
+                if (at.includes(15)) return areaOfBuilding(15);                     // Taucher, Boote: auch auf Feuerwachen erlaubt
+                if (at.includes(2)) return areaOfBuilding(2);                       // RTW, NEF …: ebenso
+                return areaOfBuilding(at[0]);
+            }
+            const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+            const fmt = n => Math.round(n).toLocaleString('de-DE');
+            const pct = n => (n * 100).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' %';
+
+            let overlay = null, unsub = null, buildings = null, failed = '';
+            let vehicleTypes = {}, buildingTypes = {};
+            let picked = null;                    // angeklickter Gebäudetyp
+            const opened = new Set();             // Bereiche, die alle Fahrzeugtypen zeigen
+            const vehicleName = t => vehicleTypes[t]?.caption || `Typ ${t}`;
+            const buildingName = t => buildingTypes[t]?.caption || `Gebäudetyp ${t}`;
+
+            ctx.addStyle(`
+                #${OV} { --bg:#fff; --ink:#222; --soft:#666; --line:rgba(0,0,0,.14); --card:#f6f6f6;
+                    position:fixed; inset:0; z-index:9990; background:rgba(0,0,0,.55); display:flex; align-items:center; justify-content:center; }
+                body.dark #${OV} { --bg:#2b2b2b; --ink:#e4e4e4; --soft:#aaa; --line:rgba(255,255,255,.16); --card:#343434; }
+                ${AREAS.map(([, light, dark], i) => `#${OV} .zf-a${i} { --c:${light}; } body.dark #${OV} .zf-a${i} { --c:${dark}; }`).join('\n')}
+                #${OV} .zf-box { width:96vw; height:94vh; display:flex; flex-direction:column; overflow:hidden; border-radius:6px;
+                    background:var(--bg); color:var(--ink); font-size:13px; box-shadow:0 4px 24px rgba(0,0,0,.5); }
+                #${OV} .zf-head { display:flex; align-items:center; padding:10px 14px; border-bottom:1px solid var(--line); }
+                #${OV} .zf-head h3 { flex:1; margin:0; font-size:16px; color:inherit; }
+                #${OV} button { font:inherit; color:inherit; background:none; border:0; padding:0; text-align:left; }
+                #${OV} button:not(:disabled) { cursor:pointer; }
+                #${OV} button:focus-visible { outline:2px solid #2a78d6; outline-offset:1px; }
+                #${OV} .zf-x { font-size:22px; line-height:1; padding:0 4px; opacity:.7; }
+                #${OV} .zf-body { flex:1; overflow:auto; padding:14px; }
+                #${OV} .zf-figures { display:grid; grid-template-columns:repeat(auto-fit, minmax(135px, 1fr)); gap:10px; }
+                #${OV} .zf-figures > div { padding:8px 12px; border-radius:5px; background:var(--card); }
+                #${OV} .zf-figures b { display:block; font-size:21px; line-height:1.25; white-space:nowrap; }
+                #${OV} .zf-soft, #${OV} .zf-figures span { color:var(--soft); }
+                #${OV} h4 { margin:20px 0 8px; font-size:15px; color:inherit; }
+                #${OV} h4 small { font-size:12px; color:var(--soft); margin-left:6px; }
+                #${OV} .zf-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap:12px; align-items:start; }
+                #${OV} .zf-card { padding:10px 12px; border-radius:5px; background:var(--card); border-top:3px solid var(--c); min-width:0; }
+                #${OV} .zf-card h5 { display:flex; justify-content:space-between; margin:0 0 6px; font-size:14px; font-weight:bold; color:inherit; }
+                #${OV} .zf-row { display:grid; width:100%; grid-template-columns:minmax(0, 1fr) auto; gap:0 8px; padding:3px 4px; border-radius:3px; }
+                #${OV} .zf-row span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+                #${OV} .zf-row b { font-weight:normal; font-variant-numeric:tabular-nums; }
+                #${OV} .zf-row i { grid-column:1 / -1; height:6px; min-width:2px; border-radius:0 3px 3px 0; background:var(--c); }
+                #${OV} button.zf-row:hover:not(:disabled), #${OV} .zf-row.zf-on, #${OV} .zf-row.zf-hit { background:rgba(128,128,128,.25); }
+                #${OV} .zf-type { grid-template-columns:11px minmax(0, 1fr) auto auto; align-items:center; }
+                #${OV} .zf-type i { grid-column:auto; width:11px; height:11px; border-radius:2px; }
+                #${OV} .zf-type em { min-width:46px; text-align:right; font-style:normal; color:var(--soft); font-variant-numeric:tabular-nums; }
+                #${OV} .zf-ring { display:block; width:150px; height:150px; margin:4px auto 10px; }
+                #${OV} .zf-ring path { stroke:var(--card); stroke-width:2; }
+                #${OV} .zf-ring path.zf-hit { opacity:.65; }
+                #${OV} .zf-ring text { fill:var(--ink); font-size:30px; font-weight:bold; text-anchor:middle; dominant-baseline:central; }
+                #${OV} .zf-more { margin:6px 4px 0; text-decoration:underline; color:var(--soft); }
+                #${OV} .zf-drill { margin-top:12px; }
+                #${OV} .zf-drill .zf-list { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap:2px 16px; }
+                #${OV} .zf-msg { padding:24px; text-align:center; }
+            `);
+
+            // ---------- Daten ----------
+            const count = (list, key) => {
+                const m = new Map();
+                list.forEach(x => { const k = key(x); m.set(k, (m.get(k) || 0) + 1); });
+                return [...m].map(([type, n]) => ({ type, n })).sort((a, b) => b.n - a.n || a.type - b.type);
+            };
+            // [{ type, n }] -> je Bereich { i, sum, rows }, leere Bereiche fallen weg
+            const byArea = (rows, areaOf) => AREAS.map((_, i) => {
+                const own = rows.filter(r => areaOf(r.type) === i);
+                return { i, rows: own, sum: own.reduce((s, r) => s + r.n, 0) };
+            }).filter(a => a.sum);
+
+            async function load() {
+                failed = '';
+                const names = (p, use) => p.then(use).catch(e => ctx.warn('Typnamen nicht ladbar', e));
+                await Promise.all([
+                    names(ctx.api.lssmVehicles(), d => { vehicleTypes = d || {}; }),
+                    names(ctx.api.lssmBuildings(), d => { buildingTypes = d || {}; }),
+                    ctx.api.buildings().then(d => { buildings = d; }),
+                    Fleet.load(),
+                ]).catch(e => { failed = 'Die Daten ließen sich nicht laden. Bitte schließen und später noch einmal öffnen.'; ctx.error('Laden fehlgeschlagen', e); });
+            }
+
+            // ---------- Darstellung ----------
+            // Farbton eines Ringstücks: das größte ist kräftig, kleinere werden heller
+            const shade = (k, all) => `color-mix(in srgb, var(--c) ${Math.round(100 - 65 * k / Math.max(1, all - 1))}%, var(--card))`;
+            function ring(parts, sum, name) {
+                const at = (share, r) => { const w = share * 2 * Math.PI; return `${(r * Math.sin(w)).toFixed(2)} ${(-r * Math.cos(w)).toFixed(2)}`; };
+                let from = 0;
+                const paths = parts.map((p, k) => {
+                    const share = p.n / sum, to = from + share, big = share > .5 ? 1 : 0;
+                    const d = share > .9999
+                        ? 'M0 -98A98 98 0 1 1 0 98A98 98 0 1 1 0 -98ZM0 -60A60 60 0 1 0 0 60A60 60 0 1 0 0 -60Z'
+                        : `M${at(from, 98)}A98 98 0 ${big} 1 ${at(to, 98)}L${at(to, 60)}A60 60 0 ${big} 0 ${at(from, 60)}Z`;
+                    from = to;
+                    return `<path d="${d}" data-k="${k}" style="fill:${shade(k, parts.length)}"><title>${esc(p.name)}: ${fmt(p.n)} (${pct(share)})</title></path>`;
+                }).join('');
+                return `<svg class="zf-ring" viewBox="-100 -100 200 200" role="img" aria-label="${esc(name)}: ${fmt(sum)} Fahrzeuge nach Typ">${paths}<text>${fmt(sum)}</text></svg>`;
+            }
+            function vehicleCard({ i, rows, sum }) {
+                const long = rows.length > TOP + 1, name = AREAS[i][0];
+                const parts = (long ? rows.slice(0, TOP) : rows).map(r => ({ ...r, name: vehicleName(r.type) }));
+                const rest = long ? rows.slice(TOP) : [];
+                if (long) parts.push({ type: null, n: rest.reduce((s, r) => s + r.n, 0), name: `Weitere (${rest.length} Typen)` });
+                const link = running.has('status-uebersicht');
+                const row = (r, k) => `<button class="zf-row zf-type" ${k === null ? '' : `data-k="${k}"`} ${r.type !== null && link ? `data-vehicle="${r.type}"` : 'disabled'}
+                    title="${esc(r.name)}${r.type !== null && link ? ' – Fahrzeugliste öffnen' : ''}">
+                    <i style="background:${k === null ? 'transparent' : shade(k, parts.length)}"></i><span>${esc(r.name)}</span><b>${fmt(r.n)}</b><em>${pct(r.n / sum)}</em></button>`;
+                return `<div class="zf-card zf-a${i}"><h5><span>${name}</span></h5>${ring(parts, sum, name)}
+                    ${parts.map(row).join('')}
+                    ${opened.has(i) ? rest.map(r => row({ ...r, name: vehicleName(r.type) }, null)).join('') : ''}
+                    ${long ? `<button class="zf-more" data-more="${i}">${opened.has(i) ? 'Weniger zeigen' : 'Alle Typen zeigen'}</button>` : ''}</div>`;
+            }
+            function drill(vehicles) {
+                if (picked === null) return '';
+                const at = new Set(buildings.filter(b => b.building_type === picked).map(b => b.id));
+                const list = count(vehicles.filter(v => at.has(v.building_id)), v => v.vehicle_type);
+                return `<div class="zf-card zf-drill zf-a${areaOfBuilding(picked)}">
+                    <h5><span>${esc(buildingName(picked))}: ${fmt(list.reduce((s, r) => s + r.n, 0))} Fahrzeuge an ${fmt(at.size)} Gebäuden</span><button data-building="${picked}" title="Schließen">×</button></h5>
+                    <div class="zf-list">${list.map(r => `<div class="zf-row"><span title="${esc(vehicleName(r.type))}">${esc(vehicleName(r.type))}</span><b>${fmt(r.n)}</b><i style="width:${r.n / list[0].n * 100}%"></i></div>`).join('')
+                        || '<span class="zf-soft">Hier stehen keine Fahrzeuge.</span>'}</div></div>`;
+            }
+            function render() {
+                if (!overlay) return;
+                const body = overlay.querySelector('.zf-body');
+                if (failed || !buildings || !Fleet.loaded) { body.innerHTML = `<div class="zf-msg">${failed || 'Gebäude und Fahrzeuge werden geladen …'}</div>`; return; }
+                const vehicles = [...Fleet.vehicles.values()], scroll = body.scrollTop;
+                const types = count(vehicles, v => v.vehicle_type), houses = count(buildings, b => b.building_type);
+                const tank = key => types.reduce((s, t) => s + t.n * (Number(vehicleTypes[t.type]?.[key]) || 0), 0);
+                const figures = [
+                    ['Gebäude', buildings.length], ['Fahrzeuge', vehicles.length],
+                    ['Personal', buildings.reduce((s, b) => s + (Number(b.personal_count) || 0), 0)],
+                    ['Maximale Einsätze', window.mission_count_max], ['Maximale Sicherheitswachen', window.timed_mission_count_max],
+                    ['Löschwasser', tank('waterTank'), ' l'], ['Schaummittel', tank('foamTank'), ' l'],
+                ].filter(([, n]) => Number.isFinite(n));
+                const most = Math.max(1, ...houses.map(h => h.n));
+                body.innerHTML = `
+                    <div class="zf-figures">${figures.map(([label, n, unit]) => `<div><span>${label}</span><b>${fmt(n)}${unit || ''}</b></div>`).join('')}</div>
+                    <h4>Gebäude<small>Klick auf einen Typ zeigt die Fahrzeuge dort</small></h4>
+                    <div class="zf-grid">${byArea(houses, areaOfBuilding).map(a => `<div class="zf-card zf-a${a.i}"><h5><span>${AREAS[a.i][0]}</span><span>${fmt(a.sum)}</span></h5>
+                        ${a.rows.map(r => `<button class="zf-row${picked === r.type ? ' zf-on' : ''}" data-building="${r.type}"><span>${esc(buildingName(r.type))}</span><b>${fmt(r.n)}</b><i style="width:${r.n / most * 100}%"></i></button>`).join('')}</div>`).join('')}</div>
+                    ${drill(vehicles)}
+                    <h4>Fahrzeuge${running.has('status-uebersicht') ? '<small>Klick auf einen Typ öffnet die Fahrzeugliste</small>' : ''}</h4>
+                    <div class="zf-grid">${byArea(types, areaOfVehicle).map(vehicleCard).join('') || '<span class="zf-soft">Noch keine Fahrzeuge.</span>'}</div>`;
+                body.scrollTop = scroll;
+            }
+
+            // ---------- Fenster ----------
+            function open() {
+                if (overlay) return;
+                overlay = document.createElement('div');
+                overlay.id = OV;
+                overlay.innerHTML = '<div class="zf-box" role="dialog" aria-label="Zusammenfassung"><div class="zf-head"><h3>Zusammenfassung</h3><button class="zf-x" title="Schließen (Esc)">×</button></div><div class="zf-body"></div></div>';
+                overlay.addEventListener('click', onClick);
+                overlay.addEventListener('mouseover', onHover);
+                document.body.append(overlay);
+                render();
+                const mine = overlay;
+                load().then(() => {
+                    if (overlay !== mine) return;
+                    render();
+                    // Funkmeldungen ändern hier nichts: nur neu zeichnen, wenn Fahrzeuge dazukommen oder wegfallen
+                    let size = Fleet.vehicles.size;
+                    if (!failed) unsub = Fleet.subscribe(() => { if (Fleet.vehicles.size !== size) { size = Fleet.vehicles.size; render(); } });
+                });
+            }
+            function close() {
+                unsub?.();
+                unsub = null;
+                overlay?.remove();
+                overlay = null;
+                picked = null;
+                opened.clear();
+            }
+            function onClick(e) {
+                if (e.target === overlay || e.target.closest('.zf-x')) { close(); return; }
+                const b = e.target.closest('button');
+                if (!b) return;
+                if (b.dataset.building) {
+                    const type = Number(b.dataset.building);
+                    picked = picked === type ? null : type;
+                    render();
+                    overlay.querySelector('.zf-drill')?.scrollIntoView({ block: 'nearest' });
+                } else if (b.dataset.more) {
+                    const i = Number(b.dataset.more);
+                    if (!opened.delete(i)) opened.add(i);
+                    render();
+                } else if (b.dataset.vehicle) openStatusOverview(0, Number(b.dataset.vehicle));
+            }
+            // Ringstück und Zeile gehören zusammen: beide hervorheben
+            function onHover(e) {
+                overlay.querySelectorAll('.zf-hit').forEach(x => x.classList.remove('zf-hit'));
+                const hit = e.target.closest('[data-k]');
+                if (hit) hit.closest('.zf-card').querySelectorAll(`[data-k="${hit.dataset.k}"]`).forEach(x => x.classList.add('zf-hit'));
+            }
+            // Vor den anderen Fenstern (capture): liegt die Statusübersicht oder das Toolbox-Fenster darüber, schließt Esc nur das obere
+            ctx.on(window, 'keydown', e => {
+                if (e.key === 'Escape' && overlay && !document.querySelector('#lsstb-so, #lsstb-overlay.open')) close();
+            }, true);
+
+            // ---------- Menüeintrag (unter dem Toolbox-Eintrag) ----------
+            function ensureMenu() {
+                const after = document.getElementById('lsstb-menu-item');
+                if (!after || document.getElementById(MENU)) return;
+                const li = after.cloneNode(false), a = document.createElement('a');
+                li.id = MENU;
+                a.href = '#';
+                a.className = document.getElementById('lsstb-menu-link')?.className || '';
+                a.textContent = '📈 Zusammenfassung';
+                a.addEventListener('click', e => { e.preventDefault(); open(); });
+                li.append(a);
+                after.after(li);
+            }
+            ensureMenu();
+            ctx.interval(ensureMenu, 2000);
+            ctx.onCleanup(() => {
+                close();
+                document.getElementById(MENU)?.remove();
             });
         },
     });
