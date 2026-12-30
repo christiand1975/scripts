@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.7.1.1
+// @version      2.7.1.2
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter, First-Responder-Automat, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick)
@@ -212,7 +212,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.7.1.1';      // muss zur @version im Header passen
+    const VERSION = '2.7.1.2';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -14981,7 +14981,11 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 const found = new Map();                     // Nummer -> { els, value }, jeder Einsatz zählt einmal
                 document.querySelectorAll('[id^="mission_list"]:not([id*="sicherheitswache"]) .missionSideBarEntry[id^="mission_"]').forEach(el => {   // so heißen die Listen der geplanten
                     const id = ctx.game.missionId(el);
-                    if (!id || el.classList.contains('mission_deleted')) return;
+                    // Erledigte und zu weit entfernte Verbandseinsätze lässt das Spiel versteckt in der Liste stehen
+                    if (!id || el.classList.contains('mission_deleted') || el.classList.contains('mission_alliance_distance_hide')) {
+                        el.removeAttribute(ATTR);
+                        return;
+                    }
                     const hit = found.get(id);
                     if (hit) hit.els.push(el); else found.set(id, { els: [el], value: ctx.game.value(el, list) });
                 });
@@ -15012,16 +15016,39 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 const top = known.filter(x => x.value >= limit), sum = a => a.reduce((s, x) => s + x.value, 0);
                 const share = Math.round(sum(top) / sum(known) * 100);
                 button.textContent = `Lohnend ab ${num(Math.min(...top.map(x => x.value)))}: ${num(top.length)} von ${num(known.length)} = ${share} %`;
-                button.title = [
+                counted = known;
+                tip = [
                     `${num(top.length)} Einsätze bringen zusammen ≈ ${num(sum(top))} Credits (${share} %)`,
                     `Kleinkram: ${num(known.length - top.length)} Einsätze, ≈ ${num(sum(known) - sum(top))} Credits (${100 - share} %)`,
                     all.length > known.length && `${num(all.length - known.length)} ohne Wertangabe (z. B. reiner Rettungsdienst) zählen nicht mit und bleiben sichtbar`,
                     'Geplante Einsätze zählen nicht mit und bleiben sichtbar',
                     '', css ? 'Klick: Kleinkram wieder zeigen' : 'Klick: Kleinkram ausblenden',
                 ].filter(x => x !== false).join('\n');
+                button.title = tip;
+            }
+
+            // Woraus sich die Zahl zusammensetzt. Erst beim Zeigen mit der Maus berechnet, weil das Nachmessen der Liste Zeit kostet.
+            let counted = [], tip = '';
+            function explain() {
+                if (button.disabled) return;
+                const css = hideStyle.textContent;
+                hideStyle.textContent = '';                  // den eigenen Filter nicht als "ausgeblendet" mitzählen
+                const kinds = { own: 0, alliance: 0, event: 0 };
+                let hidden = 0;
+                counted.forEach(({ els }) => {
+                    const listId = els[0].closest('[id^="mission_list"]')?.id || '';
+                    kinds[/event/.test(listId) ? 'event' : /alliance/.test(listId) ? 'alliance' : 'own']++;
+                    if (els.every(el => !el.getClientRects().length)) hidden++;
+                });
+                hideStyle.textContent = css;
+                button.title = [
+                    `Gezählt: ${num(counted.length)} = ${num(kinds.own)} eigene + ${num(kinds.alliance)} vom Verband + ${num(kinds.event)} Großeinsätze/Events`,
+                    `Davon gerade durch Filter oder Suche ausgeblendet: ${num(hidden)}`, '', tip,
+                ].join('\n');
             }
 
             ctx.on(button, 'click', () => { hide = !hide; ctx.set('hide', hide); draw(); });
+            ctx.on(button, 'mouseenter', explain);
             ctx.on(select, 'change', () => { mode = select.value; ctx.set('mode', mode); draw(); });
 
             const later = () => { if (!timer) timer = setTimeout(() => { timer = null; draw(); }, 500); };
@@ -15032,7 +15059,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 if (now && now !== body) {
                     body = now;
                     observer.disconnect();
-                    observer.observe(body, { childList: true, subtree: true, attributes: true, attributeFilter: ['mission_type_id', 'data-overlay-index', 'data-additive-overlays'] });
+                    observer.observe(body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'mission_type_id', 'data-overlay-index', 'data-additive-overlays'] });
                     draw();
                 } else if (!box.isConnected) draw();
                 const fresh = await ctx.api.missions();
