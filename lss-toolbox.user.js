@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.7.0.0
+// @version      2.7.1.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter, First-Responder-Automat, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick)
@@ -212,7 +212,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.7.0.0';      // muss zur @version im Header passen
+    const VERSION = '2.7.1.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -837,6 +837,15 @@
         return true;
     }
 
+    // ★ ANPASSBAR: Spalten im Toolbox-Fenster, mit den Modulen (id) in der Reihenfolge der Anzeige.
+    // Module, die hier fehlen, erscheinen unter "Weitere".
+    const GROUPS = [
+        ['Einsatzliste & Karte', ['einsatzfilter', 'credits-knick', 'freigabenwert', 'verfallswarnung', 'missionshare', 'tageszusammenfassung', 'mitglieder-karte']],
+        ['Alarmieren & Status', ['schnellanfahrt', 'fahrzeug-abgleich', 'fr-helfer', 'fr-automat', 'status-zaehler', 'status-uebersicht']],
+        ['Personal & Ausbildung', ['personal-uebersicht', 'personalzuweiser', 'personalbeschaffer', 'hire', 'lehrgangszuweiser', 'ausbildungs-mausschoner']],
+        ['Wachen & Fahrzeuge', ['wachen-ausstatter', 'ausbildungscheck', 'kaufcheck', 'fahrzeuge-umbenennen', 'massenausbau', 'zentrale-einstellungen']],
+    ];
+
     function buildUI() {
         const style = document.createElement('style');
         style.textContent = `
@@ -844,20 +853,24 @@
                 background:rgba(0,0,0,.5); display:none; align-items:center; justify-content:center; }
             #lsstb-overlay.open { display:flex; }
             #lsstb-panel { background:#222; color:#eee; border:1px solid #555; border-radius:6px;
-                padding:12px 16px; width:780px; max-width:94vw; max-height:90vh; overflow:auto;
+                padding:12px 16px; width:1400px; max-width:96vw; max-height:94vh; box-sizing:border-box; overflow:auto;
                 font:13px sans-serif; }
-            #lsstb-panel .lsstb-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:4px 14px; }
+            #lsstb-panel .lsstb-grid { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:12px 14px; align-items:start; }
+            #lsstb-panel h5 { display:flex; justify-content:space-between; margin:0 0 6px; padding:0 2px 4px; border-bottom:2px solid #3c6e3c; font-size:13px; font-weight:bold; color:#eee; }
+            #lsstb-panel h5 span { color:#999; font-weight:normal; font-size:11px; }
+            @media (max-width: 1050px) { #lsstb-panel .lsstb-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
             @media (max-width: 640px) { #lsstb-panel .lsstb-grid { grid-template-columns:1fr; } }
             #lsstb-panel .lsstb-head { position:relative; display:flex; align-items:center; justify-content:center; margin-bottom:8px; min-height:24px; }
             #lsstb-panel h4 { margin:0; font-size:14px; color:#eee; text-align:center; }
             #lsstb-panel .lsstb-head .lsstb-x { position:absolute; right:0; top:50%; transform:translateY(-50%); }
             #lsstb-panel .lsstb-x { background:none; border:none; color:#aaa; font-size:20px; line-height:1; cursor:pointer; padding:0 4px; }
             #lsstb-panel .lsstb-x:hover { color:#fff; }
-            #lsstb-panel label { display:block; padding:6px 8px; cursor:pointer; font-weight:normal; margin:0;
+            #lsstb-panel label { display:block; padding:5px 8px; cursor:pointer; font-weight:normal; margin:0 0 4px; color:#eee;
                 border:1px solid #333; border-radius:4px; background:#262626; }
             #lsstb-panel label:hover { background:#2e2e2e; border-color:#444; }
             #lsstb-panel label.on { border-color:#3c6e3c; }
-            #lsstb-panel small { color:#999; display:block; margin-left:22px; line-height:1.3; }
+            #lsstb-panel small { color:#999; display:block; margin-left:18px; font-size:11px; line-height:1.3; }
+            #lsstb-panel small.warn { color:#f0ad4e; }
             #lsstb-panel .lsstb-foot { margin-top:8px; padding-top:6px; border-top:1px solid #444; color:#888; font-size:11px; }
         `;
         document.head.appendChild(style);
@@ -879,13 +892,12 @@
         head.append(title, closeBtn);
         panel.append(head);
 
-        // Module in zwei Spalten, damit die Liste ohne Scrollen passt
+        // Module nach Themen in Spalten, damit die Liste ohne Scrollen passt (nur die Anzeige; Startreihenfolge bleibt unverändert)
         const grid = document.createElement('div');
         grid.className = 'lsstb-grid';
         panel.append(grid);
-        // alphabetisch nach Anzeigename (nur die Anzeige; Startreihenfolge der Module bleibt unverändert)
-        const byName = [...modules].sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id, 'de', { sensitivity: 'base' }));
-        byName.forEach(mod => {
+
+        function moduleCard(mod, changed) {
             const label = document.createElement('label');
             const cb = document.createElement('input');
             cb.type = 'checkbox';
@@ -895,20 +907,37 @@
                 store.set('enabled.' + mod.id, cb.checked);
                 label.classList.toggle('on', cb.checked);
                 cb.checked ? startModule(mod) : stopModule(mod);
+                changed();
             });
             label.append(cb, ' ', mod.name || mod.id);
-            const info = [doubled.has(mod.id) && '⚠ Läuft noch als einzelnes Script, bitte dort ausschalten', mod.description, mod.where ? 'Aktiv auf: ' + mod.where : ''].filter(Boolean).join(' · ');
-            if (info) {
+            if (mod.where) label.title = 'Aktiv auf: ' + mod.where;
+            [[doubled.has(mod.id) && '⚠ Läuft noch als einzelnes Script, bitte dort ausschalten', 'warn'], [mod.description, '']].forEach(([text, cls]) => {
+                if (!text) return;
                 const s = document.createElement('small');
-                s.textContent = info;
+                s.className = cls;
+                s.textContent = text;
                 label.append(s);
-            }
-            grid.append(label);
+            });
+            return label;
+        }
+
+        const grouped = new Set(GROUPS.flatMap(([, ids]) => ids));
+        [...GROUPS, ['Weitere', modules.filter(m => !grouped.has(m.id)).map(m => m.id)]].forEach(([name, ids]) => {
+            const mods = ids.map(id => modules.find(m => m.id === id)).filter(Boolean);
+            if (!mods.length) return;
+            const section = document.createElement('section');
+            const heading = document.createElement('h5');
+            const count = document.createElement('span');
+            const update = () => { count.textContent = `${mods.filter(isEnabled).length} von ${mods.length} an`; };
+            heading.append(name, count);
+            section.append(heading, ...mods.map(mod => moduleCard(mod, update)));
+            update();
+            grid.append(section);
         });
 
         const foot = document.createElement('div');
         foot.className = 'lsstb-foot';
-        foot.textContent = 'Änderungen wirken sofort, auch in offenen Einsatzfenstern.';
+        foot.textContent = 'Änderungen wirken sofort, auch in offenen Einsatzfenstern. Mit der Maus auf einem Modul siehst du, auf welcher Seite es aktiv ist.';
         const ver = document.createElement('div');
         ver.id = 'lsstb-ver';
         ver.className = 'lsstb-foot';
@@ -15029,7 +15058,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
     //     id: 'mein-modul',                      // eindeutig, keine Leerzeichen
     //     name: 'Mein Modul',
     //     description: 'Was es macht.',
-    //     where: 'Einsatzfenster',               // nur Anzeige im Panel
+    //     where: 'Einsatzfenster',               // nur Anzeige im Panel; die Spalte dort steht oben bei GROUPS
     //     defaultEnabled: true,
     //     match: loc => loc.pathname.startsWith('/missions/'),
     //     init(ctx) {
