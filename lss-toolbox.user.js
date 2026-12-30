@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.7.1.2
+// @version      2.7.2.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter, First-Responder-Automat, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick)
@@ -212,7 +212,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.7.1.2';      // muss zur @version im Header passen
+    const VERSION = '2.7.2.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -14918,7 +14918,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
     // KURZ ERKLÄRT
     //   Was es tut:   Sucht in deiner Einsatzliste den Betrag, ab dem sich Einsätze lohnen, und trennt sie vom Kleinkram.
     //                 Lohnende Einsätze bekommen rechts einen grünen Balken. Ein Klick auf den Knopf blendet den Kleinkram aus.
-    //                 Gerechnet wird mit der gesamten Einsatzliste ohne die geplanten Einsätze. Die bleiben unmarkiert und immer sichtbar.
+    //                 Gerechnet wird nur mit deinen eigenen Einsätzen. Verbandseinsätze und geplante bleiben unmarkiert und immer sichtbar.
     //   Rechnung:     Einsätze nach Verdienst sortieren und aufsummieren. Der Knick ist die Stelle, an der die Kurve am weitesten über der
     //                 gleichmäßigen Verteilung liegt. Das ist genau dort, wo ein Einsatz unter den Durchschnitt der Liste fällt.
     //                 Statt "Knick" geht auch ein fester Anteil: die wertvollsten Einsätze, die zusammen 70, 80 oder 90 % der Credits bringen.
@@ -14928,7 +14928,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
     register({
         id: 'credits-knick',
         name: 'Credits-Knick',
-        description: 'Berechnet aus der Einsatzliste, ab welchem Verdienst die meisten Credits zusammenkommen, markiert diese Einsätze und blendet auf Klick den Kleinkram aus.',
+        description: 'Berechnet aus deinen eigenen Einsätzen, ab welchem Verdienst die meisten Credits zusammenkommen, markiert diese Einsätze und blendet auf Klick den Kleinkram aus.',
         where: 'Hauptseite (Einsatzliste)',
         match: loc => IS_TOP && loc.pathname === '/',
 
@@ -14938,6 +14938,8 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             // ★ ANPASSBAR: Farbe der Markierung.
             const COLOR = '#3c9a3c';
             const ID = 'lsstb-credits-knick', ATTR = 'data-lsstb-knick';
+            // Listen des Verbands und der geplanten Einsätze (im Spiel "sicherheitswache") auslassen
+            const OWN = '[id^="mission_list"]:not([id*="alliance"]):not([id*="sicherheitswache"]) .missionSideBarEntry[id^="mission_"]';
             const h = ctx.dom.h, num = n => Math.round(n).toLocaleString('de-DE');
 
             ctx.addStyle(`
@@ -14979,10 +14981,10 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             function draw() {
                 if (stopped || !place()) return;
                 const found = new Map();                     // Nummer -> { els, value }, jeder Einsatz zählt einmal
-                document.querySelectorAll('[id^="mission_list"]:not([id*="sicherheitswache"]) .missionSideBarEntry[id^="mission_"]').forEach(el => {   // so heißen die Listen der geplanten
+                document.querySelectorAll(OWN).forEach(el => {
                     const id = ctx.game.missionId(el);
-                    // Erledigte und zu weit entfernte Verbandseinsätze lässt das Spiel versteckt in der Liste stehen
-                    if (!id || el.classList.contains('mission_deleted') || el.classList.contains('mission_alliance_distance_hide')) {
+                    // Erledigte Einsätze lässt das Spiel versteckt in der Liste stehen
+                    if (!id || el.classList.contains('mission_deleted')) {
                         el.removeAttribute(ATTR);
                         return;
                     }
@@ -15021,28 +15023,22 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     `${num(top.length)} Einsätze bringen zusammen ≈ ${num(sum(top))} Credits (${share} %)`,
                     `Kleinkram: ${num(known.length - top.length)} Einsätze, ≈ ${num(sum(known) - sum(top))} Credits (${100 - share} %)`,
                     all.length > known.length && `${num(all.length - known.length)} ohne Wertangabe (z. B. reiner Rettungsdienst) zählen nicht mit und bleiben sichtbar`,
-                    'Geplante Einsätze zählen nicht mit und bleiben sichtbar',
+                    'Verbandseinsätze und geplante zählen nicht mit und bleiben sichtbar',
                     '', css ? 'Klick: Kleinkram wieder zeigen' : 'Klick: Kleinkram ausblenden',
                 ].filter(x => x !== false).join('\n');
                 button.title = tip;
             }
 
-            // Woraus sich die Zahl zusammensetzt. Erst beim Zeigen mit der Maus berechnet, weil das Nachmessen der Liste Zeit kostet.
+            // Wie viele der gezählten Einsätze gerade nicht zu sehen sind. Erst beim Zeigen mit der Maus berechnet, weil das Nachmessen der Liste Zeit kostet.
             let counted = [], tip = '';
             function explain() {
                 if (button.disabled) return;
                 const css = hideStyle.textContent;
                 hideStyle.textContent = '';                  // den eigenen Filter nicht als "ausgeblendet" mitzählen
-                const kinds = { own: 0, alliance: 0, event: 0 };
-                let hidden = 0;
-                counted.forEach(({ els }) => {
-                    const listId = els[0].closest('[id^="mission_list"]')?.id || '';
-                    kinds[/event/.test(listId) ? 'event' : /alliance/.test(listId) ? 'alliance' : 'own']++;
-                    if (els.every(el => !el.getClientRects().length)) hidden++;
-                });
+                const hidden = counted.filter(({ els }) => els.every(el => !el.getClientRects().length)).length;
                 hideStyle.textContent = css;
                 button.title = [
-                    `Gezählt: ${num(counted.length)} = ${num(kinds.own)} eigene + ${num(kinds.alliance)} vom Verband + ${num(kinds.event)} Großeinsätze/Events`,
+                    `Gezählt: ${num(counted.length)} eigene Einsätze mit Verdienstangabe`,
                     `Davon gerade durch Filter oder Suche ausgeblendet: ${num(hidden)}`, '', tip,
                 ].join('\n');
             }
