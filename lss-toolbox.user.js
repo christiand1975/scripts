@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.9.0.0
+// @version      2.10.0.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
-// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter, First-Responder-Automat, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick, Zusammenfassung)
+// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick, Zusammenfassung)
 // @match        https://www.leitstellenspiel.de/*
 // @match        https://leitstellenspiel.de/*
 // @match        https://polizei.leitstellenspiel.de/*
@@ -24,8 +24,7 @@
  * QUELLEN UND AUTOREN DER MODULE (Details jeweils beim Modul)
  *  - Eigene Module: Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht,
  *    Massenausbau, Kauf -> Zuweisungs-Tab, Einstellungsphase-Automat, Wachen-Ausstatter,
- *    Einsatzfilter, Schnellanfahrt, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick, FR-Helfer (drückt ebenfalls nur den Knopf von FirstResponderReloaded),
- *    First-Responder-Automat (drückt den Knopf von [LSS]FirstResponderReloaded, SaibotH; kein Fremdcode enthalten)
+ *    Einsatzfilter, Schnellanfahrt, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick, FR-Helfer (drückt nur den Knopf von [LSS]FirstResponderReloaded, SaibotH; kein Fremdcode enthalten)
  *  - Lehrgangszuweiser: neu aufgebaut, Grundidee [LSS] Schooling Assigner (BOS-Ernie)
  *  - Personalzuweiser: BOS-Ernie / leeSalami (v2.6.8)
  *  - Personalbeschaffer: BOS-Ernie, angepasst (Gr1su)
@@ -44,7 +43,6 @@
  * FAIR USE
  *  Aktionen laufen nach Klick bzw. mit Pausen zwischen den Requests.
  *  Der Einstellungsphase-Automat läuft zeitgesteuert (Intervall einstellbar).
- *  Der First-Responder-Automat ist ab Werk aus und läuft nur nach Klick auf Start.
  */
 
 /*
@@ -86,8 +84,6 @@
  *            Tabelle: welcher Fahrzeugtyp ist wie oft in welchem Status. Jede Zahl öffnet die Fahrzeugliste.
  *  MODUL 16:  Wachen-Ausstatter
  *            Kauft die Fahrzeuge einer Vorlage-Wache für andere Wachen nach und weist ausgebildetes Personal zu.
- *  MODUL 17:  First-Responder-Automat
- *            Arbeitet nach manuellem Start die Freigaben im Verband ab: First Responder, Taste S, nächster Einsatz.
  *  MODUL 18:  Einsatzfilter FW / POL / RD
  *            Knöpfe über der Einsatzliste: nur Feuerwehr-, Polizei- oder Rettungsdienst-Einsätze anzeigen, auf Wunsch passend zu den Aufgaben.
  *  MODUL 19:  Tageszusammenfassung (Credits)
@@ -150,7 +146,7 @@
  *      Übernommen sind Idee, Aufbau und die meisten Kategoriefarben, der Code ist eigenständig geschrieben.
  *  - Modul 26 Zusammenfassung: Idee nach der "Zusammenfassung" im Dashboard des LSS-Manager V4 (CC BY-NC-SA 4.0).
  *      Übernommen ist nur die Idee, der Code ist eigenständig geschrieben.
- *  - Eigene Module (1, 2, 3, 5, 7, 8, 16, 17, 18, 20, 21, 22): siehe oben, Lizenz noch offen.
+ *  - Eigene Module (1, 2, 3, 5, 7, 8, 16, 18, 20, 21, 22): siehe oben, Lizenz noch offen.
  *  - @require API-Speicher (greasyfork.org/scripts/516844): Lizenz siehe dort.
  *
  * ---------------------------------------------------------------------------
@@ -216,7 +212,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.9.0.0';      // muss zur @version im Header passen
+    const VERSION = '2.10.0.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -845,7 +841,7 @@
     // Module, die hier fehlen, erscheinen unter "Weitere".
     const GROUPS = [
         ['Einsatzliste & Karte', ['einsatzfilter', 'credits-knick', 'freigabenwert', 'verfallswarnung', 'missionshare', 'tageszusammenfassung', 'mitglieder-karte']],
-        ['Alarmieren & Status', ['schnellanfahrt', 'fahrzeug-abgleich', 'fr-helfer', 'fr-automat', 'status-zaehler', 'status-uebersicht', 'zusammenfassung']],
+        ['Alarmieren & Status', ['schnellanfahrt', 'fahrzeug-abgleich', 'fr-helfer', 'status-zaehler', 'status-uebersicht', 'zusammenfassung']],
         ['Personal & Ausbildung', ['personal-uebersicht', 'personalzuweiser', 'personalbeschaffer', 'hire', 'lehrgangszuweiser', 'ausbildungs-mausschoner']],
         ['Wachen & Fahrzeuge', ['wachen-ausstatter', 'ausbildungscheck', 'kaufcheck', 'fahrzeuge-umbenennen', 'massenausbau', 'zentrale-einstellungen']],
     ];
@@ -11489,282 +11485,6 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 document.getElementById('lsstb-wa-menu')?.remove();
             });
             return { open };
-        },
-    });
-
-    // ======================================================================
-    // MODUL 17: First-Responder-Automat
-    // Herkunft: eigenes Modul (Gr1su), mit KI-Unterstützung erstellt (Claude).
-    // Arbeitet nach dem Start die im Verband freigegebenen Einsätze ab: First Responder auslösen, dann Taste S (alarmieren und weiter).
-    // Braucht das Script [LSS]FirstResponderReloaded (SaibotH), dessen Knopf hier nur gedrückt wird.
-    // ======================================================================
-    // KURZ ERKLÄRT
-    //   Was es tut:   Drückt im offenen Einsatz "First Responder", danach die Taste S, und macht beim nächsten Einsatz weiter.
-    //   Wann es lädt: Nur nach Klick auf Start. Läuft, solange Freigaben im Verband offen sind, oder bis Stopp bzw. Fenster zu.
-    //   Braucht:      [LSS]FirstResponderReloaded, fertig eingestellt. Der Spiel-Tab darf im Hintergrund liegen.
-    //   Anpassbar:    DEFAULTS und KEY (Suche nach "★ ANPASSBAR")
-    register({
-        id: 'fr-automat',
-        name: 'First-Responder-Automat',
-        description: 'Arbeitet nach manuellem Start die Freigaben im Verband ab: First Responder, Taste S, nächster Einsatz. Achtung: automatisiertes Spielen, bitte vorher die Spielregeln prüfen.',
-        where: 'Startseite',
-        defaultEnabled: false,
-        match: loc => loc.pathname === '/' && IS_TOP,
-
-        init(ctx) {
-            // ★ ANPASSBAR: Startwerte. Sie gelten nur, solange im Spiel nichts eingestellt ist, dort geht es einfacher.
-            const DEFAULTS = {
-                max: 0,           // nach so vielen Alarmierungen anhalten, 0 = unbegrenzt
-                pauseS: 2,        // Pause vor jedem Einsatz in Sekunden
-                roundMin: 5,      // Freigaben ohne passendes Fahrzeug nach so vielen Minuten erneut versuchen, 0 = dann anhalten
-            };
-            // ★ ANPASSBAR: Taste, die nach dem First Responder gedrückt wird (ein Kleinbuchstabe).
-            const KEY = 's';
-            const LIMITS = { max: [0, 1000], pauseS: [1, 60], roundMin: [0, 120] };
-            const ALERT_NEXT = '#alert_next_btn, .alert_next';
-
-            const getCfg = () => {
-                const saved = ctx.get('cfg', {}), c = {};
-                Object.entries(LIMITS).forEach(([k, [lo, hi]]) => {
-                    const n = saved[k] === null || saved[k] === undefined || saved[k] === '' ? NaN : Number(saved[k]);
-                    c[k] = Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : DEFAULTS[k];
-                });
-                return c;
-            };
-
-            // ── Zeitgeber: Browser bremsen Timer in Hintergrund-Tabs, in einem Worker laufen sie normal weiter ──
-            const waiting = new Map();
-            let worker = null, sleepId = 0;
-            const wake = id => { const fn = waiting.get(id); waiting.delete(id); if (fn) fn(); };
-            try {
-                const url = URL.createObjectURL(new Blob(['onmessage=e=>setTimeout(()=>postMessage(e.data.id),e.data.ms)'], { type: 'text/javascript' }));
-                worker = new Worker(url);
-                worker.onmessage = e => wake(e.data);
-                worker.onerror = () => { ctx.warn('Worker nicht verfügbar, im Hintergrund läuft es langsamer.'); };
-                ctx.onCleanup(() => { worker.terminate(); URL.revokeObjectURL(url); });
-            } catch (e) { ctx.warn('Worker nicht verfügbar, im Hintergrund läuft es langsamer.', e); }
-            // Zusätzlich ein normaler Timer, falls der Worker gesperrt ist. Wer zuerst fertig ist, zählt.
-            const rawSleep = ms => new Promise(resolve => {
-                const id = ++sleepId;
-                waiting.set(id, resolve);
-                if (worker) worker.postMessage({ id, ms });
-                setTimeout(wake, ms, id);
-            });
-
-            // ── Ablauf ──
-            class Halt extends Error {}
-            let job = null;                              // laufender Durchgang, null = aus
-            const sleep = async (j, ms) => {
-                const end = Date.now() + ms;
-                do {
-                    await rawSleep(Math.max(0, Math.min(500, end - Date.now())));
-                    if (job !== j) throw new Halt('Gestoppt');
-                } while (Date.now() < end);
-            };
-            async function until(j, test, ms) {
-                const end = Date.now() + ms;
-                for (;;) {
-                    const r = test();
-                    if (r) return r;
-                    if (Date.now() >= end) return null;
-                    await sleep(j, 200);
-                }
-            }
-
-            // Offenes Einsatzfenster (Lightbox) suchen
-            function mission() {
-                for (const f of document.querySelectorAll('iframe')) {
-                    try {
-                        if (!f.getClientRects().length) continue;
-                        const win = f.contentWindow, doc = f.contentDocument;
-                        const m = win.location.pathname.match(/^\/missions\/(\d+)/);
-                        if (m && doc && doc.body) return { id: m[1], win, doc };
-                    } catch (e) { /* fremde Seite */ }
-                }
-                return null;
-            }
-            const frameOpen = () => [...document.querySelectorAll('iframe')].some(f => {
-                try { return f.getClientRects().length > 0 && !!f.contentWindow.location.pathname; } catch (e) { return false; }
-            });
-
-            // Im Verband freigegebene Einsätze anderer, bei denen du noch nicht dabei bist.
-            // Gelesen wird nur die Liste auf der Seite. Die Filter-Knöpfe des Spiels spielen keine Rolle.
-            const shared = () => [...document.querySelectorAll('[id^="mission_list"][id*="alliance"] .missionSideBarEntry[id^="mission_"]')]
-                .map(el => (el.id.match(/^mission_(\d+)$/) || [])[1])
-                .filter(id => id && !document.querySelector('#mission_participant_' + id + ':not(.hidden)'));
-            // Noch offen in diesem Durchgang (done = schon alarmiert) und davon in dieser Runde noch nicht versucht
-            const openIds = j => shared().filter(id => !j.done.has(id));
-            const freshIds = j => openIds(j).filter(id => !j.visited.has(id));
-
-            function openMission(id) {
-                const m = mission(), url = '/missions/' + id;
-                if (m) m.win.location.href = url;
-                else if (typeof window.lightboxOpen === 'function') window.lightboxOpen(url);
-                else throw new Halt('Angehalten: Einsatzfenster lässt sich nicht öffnen');
-            }
-
-            function pressKey(m) {
-                const upper = KEY.toUpperCase(), code = upper.charCodeAt(0);
-                ['keydown', 'keypress', 'keyup'].forEach(type => {
-                    const n = type === 'keypress' ? KEY.charCodeAt(0) : code;
-                    const ev = new m.win.KeyboardEvent(type, { key: KEY, code: 'Key' + upper, bubbles: true, cancelable: true });
-                    // keyCode/which sind veraltet, das Spiel kann sie aber noch auswerten
-                    Object.entries({ keyCode: n, which: n, charCode: type === 'keypress' ? n : 0 })
-                        .forEach(([k, v]) => Object.defineProperty(ev, k, { get: () => v }));
-                    m.doc.body.dispatchEvent(ev);
-                });
-            }
-
-            // Merkt sich, ob die Einsatzseite verlassen wird (schon beim Absenden, nicht erst bei der Antwort)
-            function watchLeave(m) {
-                let left = false;
-                m.win.addEventListener('beforeunload', () => { left = true; });
-                m.win.addEventListener('pagehide', () => { left = true; });
-                return () => { if (left) return true; const n = mission(); return !n || n.doc !== m.doc; };
-            }
-
-            // Alle offenen Freigaben wurden versucht: warten, bis neue kommen oder die Pause um ist
-            async function waitRound(j, cfg) {
-                if (!cfg.roundMin) throw new Halt('Fertig: Für die übrigen Freigaben gibt es kein passendes Fahrzeug');
-                const end = Date.now() + cfg.roundMin * 60000;
-                while (Date.now() < end && !freshIds(j).length) {
-                    const n = openIds(j).length;
-                    if (!n) return;
-                    say(n + ' Freigabe(n) ohne passendes Fahrzeug, neuer Versuch in ' + Math.ceil((end - Date.now()) / 60000) + ' Min.');
-                    await sleep(j, Math.min(3000, Math.max(0, end - Date.now())));
-                    if (!frameOpen()) throw new Halt('Angehalten: Einsatzfenster geschlossen');
-                }
-                if (Date.now() >= end) j.visited.clear();
-            }
-
-            async function step(j) {
-                const cfg = getCfg();
-                if (cfg.max && j.alarms >= cfg.max) throw new Halt('Fertig: Höchstzahl erreicht');
-
-                // Fertig geladene Einsatzseite holen. Wird gerade gewechselt, auf die neue warten.
-                let m = mission();
-                if (j.moving) {
-                    m = await until(j, () => {
-                        const x = mission();
-                        return x && x.doc !== j.oldDoc && x.doc.readyState === 'complete' ? x : null;
-                    }, 30000);
-                    if (!m && !frameOpen()) throw new Halt('Angehalten: Einsatzfenster geschlossen');
-                    j.misses = m ? 0 : j.misses + 1;
-                    if (j.misses >= 3) throw new Halt('Angehalten: Es werden keine Einsätze mehr geladen');
-                    j.moving = false;
-                } else if (!m && j.started) throw new Halt('Angehalten: Einsatzfenster geschlossen');
-                // Nach dem Alarm wieder derselbe Einsatz (z. B. Personal fehlt): zählt nicht als erledigt
-                if (m && j.alarmed === m.id) j.done.delete(m.id);
-                j.alarmed = null;
-
-                // Kein neuer freigegebener Einsatz (eigener, schon versucht, schon dabei): selbst den nächsten öffnen
-                if (!m || m.doc.readyState !== 'complete' || !freshIds(j).includes(m.id)) {
-                    const id = freshIds(j)[0];
-                    if (id) {
-                        say('Öffne Einsatz ' + id + ' …');
-                        j.oldDoc = m ? m.doc : null;
-                        j.moving = j.started = true;
-                        if (j.tries.id === id) { if (++j.tries.n >= 2) j.visited.add(id); } else j.tries = { id, n: 1 };
-                        openMission(id);
-                        return;
-                    }
-                    if (!openIds(j).length) throw new Halt('Fertig: keine offenen Freigaben im Verband mehr');
-                    return waitRound(j, cfg);
-                }
-
-                const left = watchLeave(m);
-                const finish = () => { j.oldDoc = m.doc; j.moving = left(); };
-                j.started = true;
-                j.visited.add(m.id);
-                say('Einsatz ' + m.id + ', noch ' + openIds(j).length + ' Freigabe(n)');
-                await sleep(j, cfg.pauseS * 1000);
-                if (left() || m.doc.querySelector('.mission-success')) return finish();
-
-                const btn = await until(j, () => left() || ctx.game.frButton(m.doc), 30000);
-                if (!btn) throw new Halt('Angehalten: First Responder nicht gefunden (Script installiert und aktiv?)');
-                await until(j, () => left() || m.doc.querySelector('.vehicle_checkbox'), 5000);
-                if (left()) return finish();                                   // du hast selbst weitergeklickt
-
-                if (m.doc.querySelector('.glyphicon-user')) { j.done.add(m.id); return finish(); }     // du bist schon dabei
-                btn.click();
-                // Findet der First Responder nichts, springt er selbst zum nächsten Einsatz
-                await until(j, () => left() || m.doc.querySelector('.vehicle_checkbox:checked'), 4000);
-                if (left() || !m.doc.querySelector('.vehicle_checkbox:checked')) return finish();
-                await sleep(j, 500);
-                if (!left()) {
-                    pressKey(m);
-                    if (!await until(j, left, 5000)) {
-                        // Taste ohne Wirkung: denselben Knopf im Spiel drücken
-                        const alertBtn = m.doc.querySelector(ALERT_NEXT);
-                        if (!alertBtn) throw new Halt('Angehalten: Taste ' + KEY.toUpperCase() + ' hat nicht reagiert');
-                        ctx.warn('Taste ohne Wirkung, nutze den Alarm-Knopf');
-                        alertBtn.click();
-                        if (!await until(j, left, 10000)) throw new Halt('Angehalten: Alarm wurde nicht abgeschickt');
-                    }
-                }
-                j.alarms++;
-                j.done.add(m.id);
-                j.alarmed = m.id;
-                finish();
-            }
-
-            async function start() {
-                if (job) return;
-                const j = job = { alarms: 0, visited: new Set(), done: new Set(), alarmed: null, oldDoc: null, moving: false, started: false, misses: 0, tries: {} };
-                draw();
-                let end = '';
-                try {
-                    say('Startet …');
-                    while (job === j) await step(j);
-                } catch (e) {
-                    end = e instanceof Halt ? e.message : 'Fehler: ' + e.message;
-                    if (!(e instanceof Halt)) ctx.error(e);
-                }
-                if (job && job !== j) return;            // inzwischen neu gestartet
-                job = null;
-                draw();
-                say(end + ' (' + j.alarms + ' alarmiert)', false);
-            }
-            const stop = () => { job = null; draw(); };
-
-            // ── Bedienfeld unten in der Mitte, liegt über dem Einsatzfenster, damit Stopp immer erreichbar ist ──
-            const cfg0 = getCfg();
-            const field = (k, label) => '<label style="display:block;margin:2px 0;font-weight:normal">' + label + ': <input type="number" min="' + LIMITS[k][0] + '" max="' + LIMITS[k][1] +
-                '" data-k="' + k + '" value="' + cfg0[k] + '" style="width:60px;color:#222"></label>';
-            const box = document.createElement('div');
-            box.id = 'tb-fra';
-            box.style.cssText = 'position:fixed;left:50%;bottom:8px;transform:translateX(-50%);z-index:2147483000;font:12px "Segoe UI",sans-serif;' +
-                'color:#e8eaf6;background:#1a1a2e;border:1px solid #2d2d5e;border-radius:8px;padding:4px 8px';
-            box.innerHTML =
-                '<div id="tb-fra-cfg" style="display:none;margin-bottom:4px">' +
-                field('max', 'Höchstzahl Alarme (0 = unbegrenzt)') + field('pauseS', 'Pause je Einsatz (Sek.)') + field('roundMin', 'Erneut versuchen nach (Min., 0 = Stopp)') + '</div>' +
-                '<button type="button" class="btn btn-xs btn-success" id="tb-fra-go"></button> ' +
-                '<button type="button" class="btn btn-xs btn-default" id="tb-fra-set" title="Einstellungen">⚙</button> ' +
-                '<span id="tb-fra-status">bereit</span>';
-            document.body.appendChild(box);
-            ctx.onCleanup(() => { job = null; box.remove(); });
-
-            const go = box.querySelector('#tb-fra-go');
-            const statusEl = box.querySelector('#tb-fra-status');
-            function say(text, count = true) {
-                statusEl.textContent = text + (count && job ? ' · ' + job.alarms + (getCfg().max ? '/' + getCfg().max : '') + ' alarmiert' : '');
-            }
-            function draw() {
-                go.textContent = job ? '■ Stopp' : '▶ FR-Automat';
-                go.className = 'btn btn-xs ' + (job ? 'btn-danger' : 'btn-success');
-            }
-            draw();
-            ctx.on(go, 'click', () => { if (job) stop(); else start(); });
-            ctx.on(box.querySelector('#tb-fra-set'), 'click', () => {
-                const p = box.querySelector('#tb-fra-cfg');
-                p.style.display = p.style.display === 'none' ? '' : 'none';
-            });
-            ctx.on(box, 'change', e => {
-                const k = e.target.dataset?.k;
-                if (!k) return;
-                ctx.set('cfg', { ...ctx.get('cfg', {}), [k]: e.target.value });
-                e.target.value = getCfg()[k];            // ungültige Eingabe sichtbar korrigieren
-            });
         },
     });
 
