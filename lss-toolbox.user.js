@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.5.0.0
+// @version      2.6.0.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
-// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter, First-Responder-Automat, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte)
+// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter, First-Responder-Automat, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung)
 // @match        https://www.leitstellenspiel.de/*
 // @match        https://leitstellenspiel.de/*
 // @match        https://polizei.leitstellenspiel.de/*
@@ -24,7 +24,7 @@
  * QUELLEN UND AUTOREN DER MODULE (Details jeweils beim Modul)
  *  - Eigene Module: Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht,
  *    Massenausbau, Kauf -> Zuweisungs-Tab, Einstellungsphase-Automat, Wachen-Ausstatter,
- *    Einsatzfilter, Schnellanfahrt, Freigabenwert, Mitglieder-Karte, FR-Helfer (drückt ebenfalls nur den Knopf von FirstResponderReloaded),
+ *    Einsatzfilter, Schnellanfahrt, Freigabenwert, Mitglieder-Karte, Verfallswarnung, FR-Helfer (drückt ebenfalls nur den Knopf von FirstResponderReloaded),
  *    First-Responder-Automat (drückt den Knopf von [LSS]FirstResponderReloaded, SaibotH; kein Fremdcode enthalten)
  *  - Lehrgangszuweiser: neu aufgebaut, Grundidee [LSS] Schooling Assigner (BOS-Ernie)
  *  - Personalzuweiser: BOS-Ernie / leeSalami (v2.6.8)
@@ -100,6 +100,8 @@
  *            Zeigt neben der Sortierung, wie viel deine freigegebenen, beteiligten und eigenen Einsätze ungefähr wert sind.
  *  MODUL 23:  Mitglieder-Karte
  *            Filter auf der Landkarte: zeigt die Gebäude eines einzelnen Verbandsmitglieds.
+ *  MODUL 24:  Verfallswarnung
+ *            Markiert in der Einsatzliste die Einsätze, die in der kommenden Nacht verfallen.
  *  NEUES MODUL        Vorlage für ein weiteres Modul
  *  START              Update-Hinweis und Start der Module
  *
@@ -208,7 +210,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.5.0.0';      // muss zur @version im Header passen
+    const VERSION = '2.6.0.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -14752,6 +14754,94 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 dots.remove();
                 control.remove();
                 [ID + '-punkte', ID + '-symbole'].forEach(p => { map.getPane(p)?.remove(); delete map.getPanes()[p]; });
+            });
+        },
+    });
+
+    // ======================================================================
+    // MODUL 24: Verfallswarnung
+    // Herkunft: eigenes Modul (Idee Gr1su), mit KI-Unterstützung erstellt (Claude).
+    // ======================================================================
+    // KURZ ERKLÄRT
+    //   Was es tut:   Markiert in der Einsatzliste alle Einsätze, die in der kommenden Nacht verfallen: roter Balken und Hinweis mit Uhrzeit.
+    //   Regel:        Das Spiel räumt ab 2 Uhr UTC auf (3 Uhr Winterzeit, 4 Uhr Sommerzeit) und löscht, was vor 2 Uhr UTC am Vortag entstanden ist.
+    //                 Quelle: LSS-Team, zitiert im Forum (Thema 26856), genauso rechnet der LSS-Manager V4 (Modul extendedCallWindow).
+    //                 Der Aufräumlauf dauert, ein Einsatz kann also auch erst etwas später verschwinden.
+    //   Wann es lädt: Nie. Die Entstehungszeit steht schon in der Einsatzliste.
+    //   Braucht:      nichts
+    //   Anpassbar:    CLEANUP_HOUR_UTC und COLOR (Suche nach "★ ANPASSBAR")
+    register({
+        id: 'verfallswarnung',
+        name: 'Verfallswarnung',
+        description: 'Markiert in der Einsatzliste die Einsätze, die in der kommenden Nacht verfallen.',
+        where: 'Hauptseite (Einsatzliste)',
+        match: loc => IS_TOP && loc.pathname === '/',
+
+        init(ctx) {
+            // ★ ANPASSBAR: Stunde (UTC), ab der das Spiel alte Einsätze löscht. Nur ändern, wenn das Spiel die Regel ändert.
+            const CLEANUP_HOUR_UTC = 2;
+            // ★ ANPASSBAR: Farbe der Markierung.
+            const COLOR = '#d9230f';
+            const DAY = 24 * 36e5;
+            const ATTR = 'data-lsstb-verfall';
+
+            ctx.addStyle(`
+                [${ATTR}] .panel-heading { box-shadow:inset 5px 0 0 ${COLOR}; }
+                [${ATTR}] .panel-heading::after { content:attr(${ATTR}); display:table; margin-top:3px; padding:1px 6px; border-radius:3px; background:${COLOR}; color:#fff; font-size:11px; font-weight:bold; }
+            `);
+
+            // Beginn des nächsten Aufräumens. Gelöscht wird dann, was mindestens 24 Stunden davor entstanden ist.
+            function nextCleanup() {
+                const d = new Date();
+                d.setUTCHours(CLEANUP_HOUR_UTC, 0, 0, 0);
+                return d.getTime() <= Date.now() ? d.getTime() + DAY : d.getTime();
+            }
+
+            // Entstehungszeit in Millisekunden, null = unbekannt. Bei Freigaben zählt nicht die Freigabe ("age"), sondern die Entstehung.
+            const born = new Map();
+            function createdAt(el) {
+                if (born.has(el.id)) return born.get(el.id);
+                let t = null;
+                try {
+                    const raw = JSON.parse(el.getAttribute('data-sortable-by')).created_at;
+                    const n = Number(raw);
+                    t = Number.isFinite(n) ? (n < 1e11 ? n * 1000 : n) : Date.parse(raw);     // das Spiel rechnet in Sekunden
+                } catch (e) { /* unbekannt */ }
+                if (!(t > 0)) return null;
+                born.set(el.id, t);
+                return t;
+            }
+
+            let body = null, timer = null;
+            function mark() {
+                const next = nextCleanup();
+                const text = '⏳ verfällt heute Nacht ab ' + new Date(next).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + ' Uhr';
+                const seen = new Set();
+                document.querySelectorAll('.missionSideBarEntry[id^="mission_"]').forEach(el => {
+                    seen.add(el.id);
+                    const t = createdAt(el);
+                    if (t !== null && t < next - DAY) { if (el.getAttribute(ATTR) !== text) el.setAttribute(ATTR, text); }
+                    else if (el.hasAttribute(ATTR)) el.removeAttribute(ATTR);
+                });
+                born.forEach((_, id) => { if (!seen.has(id)) born.delete(id); });
+            }
+            const observer = new MutationObserver(() => { if (!timer) timer = setTimeout(() => { timer = null; mark(); }, 300); });
+            function tick() {
+                const list = document.getElementById('missions-panel-body') || document.getElementById('missions');
+                if (list && list !== body) {
+                    body = list;
+                    observer.disconnect();
+                    observer.observe(body, { childList: true, subtree: true });
+                }
+                mark();
+            }
+            tick();
+            ctx.interval(tick, 60000);                       // nach dem Aufräumen gilt die nächste Nacht
+            ctx.on(document, 'visibilitychange', () => { if (!document.hidden) tick(); });
+            ctx.onCleanup(() => {
+                clearTimeout(timer);
+                observer.disconnect();
+                document.querySelectorAll(`[${ATTR}]`).forEach(el => el.removeAttribute(ATTR));
             });
         },
     });
