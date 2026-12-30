@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.4.0.0
+// @version      2.5.0.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
-// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter, First-Responder-Automat, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert)
+// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter, First-Responder-Automat, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte)
 // @match        https://www.leitstellenspiel.de/*
 // @match        https://leitstellenspiel.de/*
 // @match        https://polizei.leitstellenspiel.de/*
@@ -24,7 +24,7 @@
  * QUELLEN UND AUTOREN DER MODULE (Details jeweils beim Modul)
  *  - Eigene Module: Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht,
  *    Massenausbau, Kauf -> Zuweisungs-Tab, Einstellungsphase-Automat, Wachen-Ausstatter,
- *    Einsatzfilter, Schnellanfahrt, Freigabenwert, FR-Helfer (drückt ebenfalls nur den Knopf von FirstResponderReloaded),
+ *    Einsatzfilter, Schnellanfahrt, Freigabenwert, Mitglieder-Karte, FR-Helfer (drückt ebenfalls nur den Knopf von FirstResponderReloaded),
  *    First-Responder-Automat (drückt den Knopf von [LSS]FirstResponderReloaded, SaibotH; kein Fremdcode enthalten)
  *  - Lehrgangszuweiser: neu aufgebaut, Grundidee [LSS] Schooling Assigner (BOS-Ernie)
  *  - Personalzuweiser: BOS-Ernie / leeSalami (v2.6.8)
@@ -98,6 +98,8 @@
  *            Führt durch die Verbandseinsätze ohne dich und wählt den First Responder vor. Alarmiert wird nur mit S.
  *  MODUL 22:  Freigabenwert
  *            Zeigt neben der Sortierung, wie viel deine freigegebenen, beteiligten und eigenen Einsätze ungefähr wert sind.
+ *  MODUL 23:  Mitglieder-Karte
+ *            Filter auf der Landkarte: zeigt die Gebäude eines einzelnen Verbandsmitglieds.
  *  NEUES MODUL        Vorlage für ein weiteres Modul
  *  START              Update-Hinweis und Start der Module
  *
@@ -206,7 +208,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.4.0.0';      // muss zur @version im Header passen
+    const VERSION = '2.5.0.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -14572,6 +14574,185 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             tick();
             ctx.interval(tick, 5000);
             ctx.on(document, 'visibilitychange', tick);
+        },
+    });
+
+    // ======================================================================
+    // MODUL 23: Mitglieder-Karte
+    // Herkunft: eigenes Modul (Idee Gr1su), mit KI-Unterstützung erstellt (Claude).
+    // ======================================================================
+    // KURZ ERKLÄRT
+    //   Was es tut:   Feld unten links auf der Landkarte: Namen eines Verbandsmitglieds wählen, die Karte zeigt dessen Gebäude.
+    //                 "nur" blendet alles andere auf der Karte aus (andere Gebäude, Einsätze, Fahrzeuge), solange ein Mitglied gewählt ist.
+    //   Wann es lädt: Die Mitgliederliste beim ersten Klick ins Feld, die Gebäude eines Mitglieds, wenn du es auswählst (eine Abfrage,
+    //                 5 Minuten gemerkt). Sonst nichts.
+    //   Braucht:      die normale Karte des Spiels (Leaflet). Mit Apple Maps geht es nicht.
+    //   Anpassbar:    MAX_ICONS (Suche nach "★ ANPASSBAR")
+    //   Adresse der Gebäudeliste nachgesehen im LSS-Manager V4 (Modul redesign, LSS-Manager-Team), Code eigenständig geschrieben.
+    register({
+        id: 'mitglieder-karte',
+        name: 'Mitglieder-Karte',
+        description: 'Filter auf der Landkarte: zeigt die Gebäude eines einzelnen Verbandsmitglieds, auf Wunsch ohne alles andere.',
+        where: 'Hauptseite (Landkarte)',
+        match: loc => IS_TOP && loc.pathname === '/',
+
+        init(ctx) {
+            // ★ ANPASSBAR: bis zu so vielen Gebäuden im Kartenausschnitt werden Symbole gezeichnet, darüber Punkte (sonst ruckelt die Karte).
+            const MAX_ICONS = 800;
+            const KEEP_MS = 5 * 60000;
+            const ID = 'lsstb-mitglieder-karte', ONLY = 'lsstb-mk-only';
+            const h = ctx.dom.h;
+
+            ctx.addStyle(`
+                #${ID} { background:#fff; color:#333; padding:5px 6px; border-radius:4px; box-shadow:0 1px 5px rgba(0,0,0,.5); font-size:12px; line-height:1.4; }
+                #${ID} input[type=text] { width:150px; height:24px; padding:2px 5px; color:#333; background:#fff; border:1px solid #aaa; border-radius:3px; }
+                #${ID} button { height:24px; padding:0 7px; color:#333; background:#eee; border:1px solid #aaa; border-radius:3px; }
+                #${ID} label { margin:0 0 0 5px; font-weight:normal; color:#333; cursor:pointer; }
+                #${ID} label input { margin:0 3px 0 0; vertical-align:middle; }
+                #${ID} .info:empty { display:none; }
+                .lsstb-mk-icon { translate:-50% -100%; }
+                .${ONLY} .leaflet-marker-pane, .${ONLY} .leaflet-shadow-pane, .${ONLY} .leaflet-overlay-pane > canvas { display:none !important; }
+            `);
+
+            let map = null, control = null, group = null, dots = null, gameCanvas = null;
+            let members = null, chosen = null, buildings = [], only = !!ctx.get('only', true), stopped = false;
+
+            // ---------- Bedienfeld ----------
+            const names = h('datalist', { id: ID + '-namen' });
+            const input = h('input', { type: 'text', placeholder: 'Mitglied im Verband …', autocomplete: 'off', title: 'Name eingeben oder auswählen: Die Karte zeigt die Gebäude dieses Mitglieds' });
+            input.setAttribute('list', names.id);
+            const clear = h('button', { type: 'button', textContent: '✕', title: 'Filter aufheben' });
+            const onlyBox = h('input', { type: 'checkbox', checked: only });
+            const info = h('div', { className: 'info' });
+            const box = h('div', { id: ID }, input, ' ', clear,
+                h('label', { title: 'Alles andere auf der Karte ausblenden (andere Gebäude, Einsätze, Fahrzeuge), solange ein Mitglied gewählt ist' }, onlyBox, 'nur'), names, info);
+            const say = text => { info.textContent = text; };
+
+            async function loadMembers() {
+                try {
+                    const d = await ctx.api.cached('allianceinfo', 10 * 60000, () => ctx.http.json('/api/allianceinfo'));
+                    if (!Array.isArray(d?.users)) throw new Error('keine Mitgliederliste');
+                    if (members === d.users) return true;
+                    members = d.users;
+                    names.replaceChildren(...[...members].sort((a, b) => a.name.localeCompare(b.name, 'de')).map(u => h('option', { value: u.name })));
+                    return true;
+                } catch (e) {
+                    ctx.warn('Mitglieder nicht ladbar:', e);
+                    if (!stopped) say('Mitgliederliste nicht ladbar');
+                    return !!members;
+                }
+            }
+
+            // ---------- Karte ----------
+            // Bei der Canvas-Karte des Spiels reagieren auch unsichtbare Symbole auf die Maus, deshalb dort die Mausereignisse abhängen
+            function hideRest(on) {
+                const el = map.getContainer();
+                if (el.classList.contains(ONLY) === on) return;
+                el.classList.toggle(ONLY, on);
+                if (on) map.eachLayer(l => { if (l._latlngsIdx && l._onClick) gameCanvas = l; });
+                if (!gameCanvas) return;
+                map[on ? 'off' : 'on']({ click: gameCanvas._onClick, mousemove: gameCanvas._onMouseMove }, gameCanvas);
+                if (!on) gameCanvas = null;
+            }
+
+            function draw() {
+                if (!group) return;
+                group.clearLayers();
+                const area = map.getBounds().pad(0.2);
+                const seen = buildings.filter(b => area.contains([b.latitude, b.longitude]));
+                const asDots = seen.length > MAX_ICONS;
+                if (!asDots) dots.remove();                  // sonst liegt eine leere Fläche über der Karte
+                seen.forEach(b => {
+                    const pos = [b.latitude, b.longitude];
+                    const marker = asDots || !b.icon
+                        ? window.L.circleMarker(pos, { renderer: dots, pane: ID + '-punkte', radius: 4, weight: 1, color: '#fff', fillColor: '#d9230f', fillOpacity: 0.9 })
+                        : window.L.marker(pos, { pane: ID + '-symbole', icon: window.L.icon({ iconUrl: b.icon, className: 'lsstb-mk-icon' }) });
+                    marker.bindTooltip(() => h('span', {}, b.name || ''))       // als Text, Namen stammen von Mitspielern
+                        .on('click', () => window.lightboxOpen('/buildings/' + b.id))
+                        .addTo(group);
+                });
+            }
+
+            function show(user, list) {
+                chosen = user;
+                buildings = list;
+                hideRest(only && list.length > 0);
+                draw();
+            }
+
+            async function choose() {
+                const text = input.value.trim().toLowerCase();
+                if (!text) { say(''); show(null, []); return; }
+                if (!await loadMembers() || stopped) return;
+                if (input.value.trim().toLowerCase() !== text) return;           // inzwischen anders gewählt
+                const user = members.find(u => u.name.toLowerCase() === text);
+                if (!user) { show(null, []); say('Kein Mitglied mit diesem Namen'); return; }
+                if (chosen && chosen.id === user.id) return;
+                show(null, []);
+                chosen = user;
+                say('Gebäude werden geladen …');
+                try {
+                    const list = await ctx.api.cached('memberBuildings.' + user.id, KEEP_MS, async () => {
+                        const d = await ctx.http.json('/building/buildings_json?user_to_load_id=' + user.id);
+                        if (!Array.isArray(d?.buildings)) throw new Error('Unerwartetes Format der Gebäudeliste');
+                        return d.buildings.filter(b => Number(b.user_id) === Number(user.id))
+                            .map(b => ({ id: b.id, name: b.name, icon: b.icon, latitude: Number(b.latitude), longitude: Number(b.longitude) }))
+                            .filter(b => Number.isFinite(b.latitude) && Number.isFinite(b.longitude));
+                    });
+                    if (stopped || chosen !== user) return;
+                    say(list.length ? `${user.name}: ${list.length.toLocaleString('de-DE')} Gebäude` : `${user.name}: keine Gebäude sichtbar`);
+                    show(user, list);
+                    // unten Platz lassen, sonst verdeckt das Bedienfeld Gebäude
+                    if (list.length) map.fitBounds(list.map(b => [b.latitude, b.longitude]), { paddingTopLeft: [30, 50], paddingBottomRight: [30, 85], maxZoom: 13 });
+                } catch (e) {
+                    ctx.warn('Gebäude nicht ladbar:', e);
+                    if (stopped || chosen !== user) return;
+                    chosen = null;                           // gleiche Auswahl darf es noch einmal versuchen
+                    say('Gebäude nicht ladbar');
+                }
+            }
+
+            ctx.on(input, 'focus', loadMembers);
+            ctx.on(input, 'change', choose);
+            ctx.on(input, 'input', () => {                   // Auswahl aus der Liste gilt sofort, nicht erst beim Verlassen des Feldes
+                if (!input.value || members?.some(u => u.name === input.value)) choose();
+            });
+            ctx.on(input, 'keydown', e => { e.stopPropagation(); if (e.key === 'Enter') choose(); });
+            ctx.on(clear, 'click', () => { input.value = ''; choose(); });
+            ctx.on(onlyBox, 'change', () => {
+                only = onlyBox.checked;
+                ctx.set('only', only);
+                hideRest(only && buildings.length > 0);
+            });
+
+            // Die Karte kann später fertig werden als dieses Script
+            function attach() {
+                const L = window.L, m = window.map;
+                if (map || !L || !L.Map || !(m instanceof L.Map)) return;
+                map = m;
+                [['-punkte', 590], ['-symbole', 610]].forEach(([name, z]) => { (map.getPane(ID + name) || map.createPane(ID + name)).style.zIndex = z; });
+                dots = L.canvas({ pane: ID + '-punkte' });
+                group = L.layerGroup().addTo(map);
+                control = L.control({ position: 'bottomleft' });
+                control.onAdd = () => box;
+                control.addTo(map);
+                box.classList.add('leaflet-control');
+                L.DomEvent.disableClickPropagation(box);
+                L.DomEvent.disableScrollPropagation(box);
+                map.on('moveend', draw);
+            }
+            attach();
+            const waiting = ctx.interval(() => { attach(); if (map) clearInterval(waiting); }, 1000);
+            ctx.onCleanup(() => {
+                stopped = true;
+                if (!map) return;
+                hideRest(false);
+                map.off('moveend', draw);
+                group.remove();
+                dots.remove();
+                control.remove();
+                [ID + '-punkte', ID + '-symbole'].forEach(p => { map.getPane(p)?.remove(); delete map.getPanes()[p]; });
+            });
         },
     });
 
