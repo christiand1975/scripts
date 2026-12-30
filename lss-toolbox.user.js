@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.10.0.0
+// @version      2.10.1.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
-// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick, Zusammenfassung)
+// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick, Dashboard)
 // @match        https://www.leitstellenspiel.de/*
 // @match        https://leitstellenspiel.de/*
 // @match        https://polizei.leitstellenspiel.de/*
@@ -35,7 +35,7 @@
  *    LSS-Manager V3/V4 (LSS-Manager-Team, github.com/LSS-Manager), Umsetzung eigenständig
  *  - Fahrzeug-Abgleich: Zuordnung Anforderungstext -> Fahrzeugtypen abgeglichen mit dem
  *    LSS-Manager V4 (Modul extendedCallWindow, LSS-Manager-Team, CC BY-NC-SA 4.0)
- *  - Statuszähler, Statusübersicht und Zusammenfassung: Idee nach Statuszähler und Dashboard des
+ *  - Statuszähler, Statusübersicht und Dashboard: Idee nach Statuszähler und Dashboard des
  *    LSS-Manager V4 (LSS-Manager-Team, github.com/LSS-Manager), Umsetzung eigenständig
  *  - @require API-Speicher: https://greasyfork.org/scripts/516844
  *  - Fahrzeugtypen und Gebäudedaten: LSSM-API (api.lss-manager.de)
@@ -100,7 +100,7 @@
  *            Markiert in der Einsatzliste die Einsätze, die in der kommenden Nacht verfallen.
  *  MODUL 25:  Credits-Knick
  *            Berechnet, ab welchem Verdienst sich Einsätze lohnen, markiert sie und blendet auf Klick den Kleinkram aus.
- *  MODUL 26:  Zusammenfassung
+ *  MODUL 26:  Dashboard
  *            Überblick über Gebäude, Fahrzeuge und Personal, getrennt nach Feuerwehr, Rettungsdienst usw.
  *  NEUES MODUL        Vorlage für ein weiteres Modul
  *  START              Update-Hinweis und Start der Module
@@ -144,7 +144,7 @@
  *      ist eigenständig geschrieben, LSSM-Code ist nicht enthalten.
  *  - Modul 19 Tageszusammenfassung: Idee nach der "Creditszusammenfassung" des LSS-Manager V4 (CC BY-NC-SA 4.0).
  *      Übernommen sind Idee, Aufbau und die meisten Kategoriefarben, der Code ist eigenständig geschrieben.
- *  - Modul 26 Zusammenfassung: Idee nach der "Zusammenfassung" im Dashboard des LSS-Manager V4 (CC BY-NC-SA 4.0).
+ *  - Modul 26 Dashboard: Idee nach der "Zusammenfassung" im Dashboard des LSS-Manager V4 (CC BY-NC-SA 4.0).
  *      Übernommen ist nur die Idee, der Code ist eigenständig geschrieben.
  *  - Eigene Module (1, 2, 3, 5, 7, 8, 16, 18, 20, 21, 22): siehe oben, Lizenz noch offen.
  *  - @require API-Speicher (greasyfork.org/scripts/516844): Lizenz siehe dort.
@@ -212,7 +212,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.10.0.0';      // muss zur @version im Header passen
+    const VERSION = '2.10.1.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -9676,7 +9676,7 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
             get loaded() { return loadedAt > 0; },
         };
     })();
-    // Statusübersicht für einen Status (vom Statuszähler aus) oder einen Fahrzeugtyp (von der Zusammenfassung aus) öffnen; 0 ohne Typ = Übersicht
+    // Statusübersicht für einen Status (vom Statuszähler aus) oder einen Fahrzeugtyp (vom Dashboard aus) öffnen; 0 ohne Typ = Übersicht
     const openStatusOverview = (status, type = null) => window.dispatchEvent(new CustomEvent('lsstb:status-overview', { detail: { status, type } }));
 
     // ======================================================================
@@ -14828,7 +14828,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
     });
 
     // ======================================================================
-    // MODUL 26: Zusammenfassung (Gebäude, Fahrzeuge, Personal)
+    // MODUL 26: Dashboard (Gebäude, Fahrzeuge, Personal)
     // Herkunft: Idee nach der "Zusammenfassung" im Dashboard des LSS-Manager V4 (LSS-Manager-Team,
     //   https://github.com/LSS-Manager, Lizenz CC BY-NC-SA 4.0). Danke! Der Code hier ist eigenständig geschrieben.
     // ======================================================================
@@ -14839,8 +14839,8 @@ h3 { font-size: 16px; margin: 0 0 4px; }
     //   Braucht:      Gemeinsamer Fahrzeugbestand (Fleet), Gebäudeliste, Typlisten der LSSM-API.
     //   Anpassbar:    AREAS und TOP (Suche nach "★ ANPASSBAR")
     register({
-        id: 'zusammenfassung',
-        name: 'Zusammenfassung',
+        id: 'zusammenfassung',       // alte Kennung behalten, sonst geht die Ein/Aus-Einstellung verloren
+        name: 'Dashboard',
         description: 'Überblick über Gebäude, Fahrzeuge, Personal, Löschwasser und Schaum nach Bereichen. Klick auf einen Gebäudetyp zeigt die Fahrzeuge dort.',
         where: 'Hauptseite (Spielmenü)',
         match: loc => IS_TOP && loc.pathname === '/',
@@ -15015,7 +15015,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 if (overlay) return;
                 overlay = document.createElement('div');
                 overlay.id = OV;
-                overlay.innerHTML = '<div class="zf-box" role="dialog" aria-label="Zusammenfassung"><div class="zf-head"><h3>Zusammenfassung</h3><button class="zf-x" title="Schließen (Esc)">×</button></div><div class="zf-body"></div></div>';
+                overlay.innerHTML = '<div class="zf-box" role="dialog" aria-label="Dashboard"><div class="zf-head"><h3>Dashboard</h3><button class="zf-x" title="Schließen (Esc)">×</button></div><div class="zf-body"></div></div>';
                 overlay.addEventListener('click', onClick);
                 overlay.addEventListener('mouseover', onHover);
                 document.body.append(overlay);
@@ -15071,7 +15071,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 li.id = MENU;
                 a.href = '#';
                 a.className = document.getElementById('lsstb-menu-link')?.className || '';
-                a.textContent = '📈 Zusammenfassung';
+                a.textContent = '📈 Dashboard';
                 a.addEventListener('click', e => { e.preventDefault(); open(); });
                 li.append(a);
                 after.after(li);
