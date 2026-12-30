@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.6.0.0
+// @version      2.6.0.1
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter, First-Responder-Automat, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung)
@@ -210,7 +210,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.6.0.0';      // muss zur @version im Header passen
+    const VERSION = '2.6.0.1';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -14787,8 +14787,10 @@ h3 { font-size: 16px; margin: 0 0 4px; }
 
             ctx.addStyle(`
                 [${ATTR}] .panel-heading { box-shadow:inset 5px 0 0 ${COLOR}; }
-                [${ATTR}] .panel-heading::after { content:attr(${ATTR}); display:table; margin-top:3px; padding:1px 6px; border-radius:3px; background:${COLOR}; color:#fff; font-size:11px; font-weight:bold; }
+                [${ATTR}] .panel-heading::after { display:table; margin-top:3px; padding:1px 6px; border-radius:3px; background:${COLOR}; color:#fff; font-size:11px; font-weight:bold; }
             `);
+
+            const textStyle = ctx.addStyle('');              // Hinweistext mit Uhrzeit, siehe mark()
 
             // Beginn des nächsten Aufräumens. Gelöscht wird dann, was mindestens 24 Stunden davor entstanden ist.
             function nextCleanup() {
@@ -14815,12 +14817,14 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             let body = null, timer = null;
             function mark() {
                 const next = nextCleanup();
-                const text = '⏳ verfällt heute Nacht ab ' + new Date(next).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + ' Uhr';
+                const time = new Date(next).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+                const css = `[${ATTR}] .panel-heading::after { content:'⏳ verfällt heute Nacht ab ${time} Uhr'; }`;
+                if (textStyle.textContent !== css) textStyle.textContent = css;
                 const seen = new Set();
                 document.querySelectorAll('.missionSideBarEntry[id^="mission_"]').forEach(el => {
                     seen.add(el.id);
                     const t = createdAt(el);
-                    if (t !== null && t < next - DAY) { if (el.getAttribute(ATTR) !== text) el.setAttribute(ATTR, text); }
+                    if (t !== null && t < next - DAY) { if (!el.hasAttribute(ATTR)) el.setAttribute(ATTR, ''); }
                     else if (el.hasAttribute(ATTR)) el.removeAttribute(ATTR);
                 });
                 born.forEach((_, id) => { if (!seen.has(id)) born.delete(id); });
