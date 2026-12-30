@@ -1,11 +1,11 @@
 // ==UserScript==
 // @name         LSS Dashboard (Nachbau LSSM V4)
 // @namespace    lss-dashboard
-// @version      1.0.0
+// @version      1.1.0
 // @author       Gr1su
 // @license      CC-BY-NC-SA-4.0
 // @homepageURL  https://github.com/christiand1975/scripts
-// @description  Eigenständiger Nachbau des Dashboards aus dem LSS-Manager V4: Zusammenfassung mit Diagrammen, Statusübersicht, Gebäudeübersicht und Leitstellenansicht. Der LSS-Manager wird dafür nicht gebraucht.
+// @description  Eigenständiger Nachbau des Dashboards aus dem LSS-Manager V4: Zusammenfassung mit Diagrammen, Statusübersicht und Gebäudeübersicht. Der LSS-Manager wird dafür nicht gebraucht.
 // @match        https://www.leitstellenspiel.de/*
 // @match        https://leitstellenspiel.de/*
 // @match        https://polizei.leitstellenspiel.de/*
@@ -20,7 +20,7 @@
  * HERKUNFT UND LIZENZ
  *  Nachbau des Moduls "Dashboard" aus dem LSS-Manager V4 vom LSS-Manager-Team, https://github.com/LSS-Manager/LSSM-V.4
  *  Lizenz des Originals: CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/deed.de). Danke!
- *  Übernommen: Aufbau, Aussehen, Texte, Kategorien, Formeln und Diagramm-Einstellungen. Geändert: neu geschrieben ohne Vue
+ *  Übernommen: Aufbau, Aussehen, Texte, Kategorien, Formeln und Diagramm-Einstellungen. Geändert: neu geschrieben ohne Vue, ohne Leitstellenansicht
  *  und ohne LSS-Manager, einige Fehlerbehandlungen ergänzt. Dieses Script steht deshalb unter derselben Lizenz:
  *  Namensnennung, nicht kommerziell, Weitergabe unter gleichen Bedingungen.
  *  Diagramme: Highcharts 11.4.9 (Highsoft AS, eigene Lizenz: https://www.highcharts.com/license), wird erst beim Öffnen von
@@ -30,12 +30,11 @@
  * INHALT
  *  TEIL 1: FESTE DATEN         Kategorien, Formeln, Symbole
  *  TEIL 2: DATEN LADEN         Gebäude, Fahrzeuge, Typlisten, Funkmeldungen, Highcharts
- *  TEIL 3: BAUSTEINE           Fenster, Reiter, Tabelle, Auswahlfeld
+ *  TEIL 3: BAUSTEINE           Fenster, Reiter, Tabelle
  *  TEIL 4: ZUSAMMENFASSUNG
  *  TEIL 5: STATUSÜBERSICHT     mit Fahrzeugliste
  *  TEIL 6: GEBÄUDEÜBERSICHT    mit Gebäudeliste
- *  TEIL 7: LEITSTELLENANSICHT  Boards mit verschiebbaren Wachen
- *  TEIL 8: START               Aussehen, Menüeintrag
+ *  TEIL 7: START               Aussehen, Menüeintrag
  */
 
 (function () {
@@ -128,8 +127,6 @@
     const FMS_TEXTS = { 1: 'Einsatzbereit über Funk', 2: 'Einsatzbereit auf Wache', 3: 'Auf Anfahrt', 4: 'Am Einsatzort', 5: 'Sprechwunsch', 6: 'Nicht einsatzbereit', 7: 'Transportfahrt', 9: 'Wartet auf Abholung' };
     // Font Awesome Free 6: [Breite, Pfad]
     const ICONS = {
-        'arrow-down-long': [384, 'M169.4 502.6c12.5 12.5 32.8 12.5 45.3 0l128-128c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0L224 402.7 224 32c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 370.7L86.6 329.4c-12.5-12.5-32.8-12.5-45.3 0s-12.5 32.8 0 45.3l128 128z'],
-        'arrow-up-long': [384, 'M214.6 9.4c-12.5-12.5-32.8-12.5-45.3 0l-128 128c-12.5 12.5-12.5 32.8 0 45.3s32.8 12.5 45.3 0L160 109.3 160 480c0 17.7 14.3 32 32 32s32-14.3 32-32l0-370.7 73.4 73.4c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3l-128-128z'],
         'building': [384, 'M48 0C21.5 0 0 21.5 0 48L0 464c0 26.5 21.5 48 48 48l96 0 0-80c0-26.5 21.5-48 48-48s48 21.5 48 48l0 80 96 0c26.5 0 48-21.5 48-48l0-416c0-26.5-21.5-48-48-48L48 0zM64 240c0-8.8 7.2-16 16-16l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32zm112-16l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32c0-8.8 7.2-16 16-16zm80 16c0-8.8 7.2-16 16-16l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32zM80 96l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32c0-8.8 7.2-16 16-16zm80 16c0-8.8 7.2-16 16-16l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32zM272 96l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32c0-8.8 7.2-16 16-16z'],
         'car-side': [640, 'M171.3 96L224 96l0 96-112.7 0 30.4-75.9C146.5 104 158.2 96 171.3 96zM272 192l0-96 81.2 0c9.7 0 18.9 4.4 25 12l67.2 84L272 192zm256.2 1L428.2 68c-18.2-22.8-45.8-36-75-36L171.3 32c-39.3 0-74.6 23.9-89.1 60.3L40.6 196.4C16.8 205.8 0 228.9 0 256L0 368c0 17.7 14.3 32 32 32l33.3 0c7.6 45.4 47.1 80 94.7 80s87.1-34.6 94.7-80l130.7 0c7.6 45.4 47.1 80 94.7 80s87.1-34.6 94.7-80l33.3 0c17.7 0 32-14.3 32-32l0-48c0-65.2-48.8-119-111.8-127zM434.7 368a48 48 0 1 1 90.5 32 48 48 0 1 1 -90.5-32zM160 336a48 48 0 1 1 0 96 48 48 0 1 1 0-96z'],
         'chart-pie': [576, 'M304 240l0-223.4c0-9 7-16.6 16-16.6C443.7 0 544 100.3 544 224c0 9-7.6 16-16.6 16L304 240zM32 272C32 150.7 122.1 50.3 239 34.3c9.2-1.3 17 6.1 17 15.4L256 288 412.5 444.5c6.7 6.7 6.2 17.7-1.5 23.1C371.8 495.6 323.8 512 272 512C139.5 512 32 404.6 32 272zm526.4 16c9.3 0 16.6 7.8 15.4 17c-7.7 55.9-34.6 105.6-73.9 142.3c-6 5.6-15.4 5.2-21.2-.7L320 288l238.4 0z'],
@@ -137,10 +134,7 @@
         'chevron-up': [512, 'M233.4 105.4c12.5-12.5 32.8-12.5 45.3 0l192 192c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L256 173.3 86.6 342.6c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3l192-192z'],
         'compress': [448, 'M160 64c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 64-64 0c-17.7 0-32 14.3-32 32s14.3 32 32 32l96 0c17.7 0 32-14.3 32-32l0-96zM32 320c-17.7 0-32 14.3-32 32s14.3 32 32 32l64 0 0 64c0 17.7 14.3 32 32 32s32-14.3 32-32l0-96c0-17.7-14.3-32-32-32l-96 0zM352 64c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 96c0 17.7 14.3 32 32 32l96 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l-64 0 0-64zM320 320c-17.7 0-32 14.3-32 32l0 96c0 17.7 14.3 32 32 32s32-14.3 32-32l0-64 64 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l-96 0z'],
         'expand': [448, 'M32 32C14.3 32 0 46.3 0 64l0 96c0 17.7 14.3 32 32 32s32-14.3 32-32l0-64 64 0c17.7 0 32-14.3 32-32s-14.3-32-32-32L32 32zM64 352c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 96c0 17.7 14.3 32 32 32l96 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l-64 0 0-64zM320 32c-17.7 0-32 14.3-32 32s14.3 32 32 32l64 0 0 64c0 17.7 14.3 32 32 32s32-14.3 32-32l0-96c0-17.7-14.3-32-32-32l-96 0zM448 352c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 64-64 0c-17.7 0-32 14.3-32 32s14.3 32 32 32l96 0c17.7 0 32-14.3 32-32l0-96z'],
-        'folder-plus': [512, 'M512 416c0 35.3-28.7 64-64 64L64 480c-35.3 0-64-28.7-64-64L0 96C0 60.7 28.7 32 64 32l128 0c20.1 0 39.1 9.5 51.2 25.6l19.2 25.6c6 8.1 15.5 12.8 25.6 12.8l160 0c35.3 0 64 28.7 64 64l0 256zM232 376c0 13.3 10.7 24 24 24s24-10.7 24-24l0-64 64 0c13.3 0 24-10.7 24-24s-10.7-24-24-24l-64 0 0-64c0-13.3-10.7-24-24-24s-24 10.7-24 24l0 64-64 0c-13.3 0-24 10.7-24 24s10.7 24 24 24l64 0 0 64z'],
-        'minus': [448, 'M432 256c0 17.7-14.3 32-32 32L48 288c-17.7 0-32-14.3-32-32s14.3-32 32-32l352 0c17.7 0 32 14.3 32 32z'],
         'pencil': [512, 'M410.3 231l11.3-11.3-33.9-33.9-62.1-62.1L291.7 89.8l-11.3 11.3-22.6 22.6L58.6 322.9c-10.4 10.4-18 23.3-22.2 37.4L1 480.7c-2.5 8.4-.2 17.5 6.1 23.7s15.3 8.5 23.7 6.1l120.3-35.4c14.1-4.2 27-11.8 37.4-22.2L387.7 253.7 410.3 231zM160 399.4l-9.1 22.7c-4 3.1-8.5 5.4-13.3 6.9L59.4 452l23-78.1c1.4-4.9 3.8-9.4 6.9-13.3l22.7-9.1 0 32c0 8.8 7.2 16 16 16l32 0zM362.7 18.7L348.3 33.2 325.7 55.8 314.3 67.1l33.9 33.9 62.1 62.1 33.9 33.9 11.3-11.3 22.6-22.6 14.5-14.5c25-25 25-65.5 0-90.5L453.3 18.7c-25-25-65.5-25-90.5 0zm-47.4 168l-144 144c-6.2 6.2-16.4 6.2-22.6 0s-6.2-16.4 0-22.6l144-144c6.2-6.2 16.4-6.2 22.6 0s6.2 16.4 0 22.6z'],
-        'plus': [448, 'M256 80c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 144L48 224c-17.7 0-32 14.3-32 32s14.3 32 32 32l144 0 0 144c0 17.7 14.3 32 32 32s32-14.3 32-32l0-144 144 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l-144 0 0-144z'],
         'sort-down': [320, 'M182.6 470.6c-12.5 12.5-32.8 12.5-45.3 0l-128-128c-9.2-9.2-11.9-22.9-6.9-34.9s16.6-19.8 29.6-19.8l256 0c12.9 0 24.6 7.8 29.6 19.8s2.2 25.7-6.9 34.9l-128 128z'],
         'sort-up': [320, 'M182.6 41.4c-12.5-12.5-32.8-12.5-45.3 0l-128 128c-9.2 9.2-11.9 22.9-6.9 34.9s16.6 19.8 29.6 19.8l256 0c12.9 0 24.6-7.8 29.6-19.8s2.2-25.7-6.9-34.9l-128-128z'],
         'sort': [320, 'M137.4 41.4c12.5-12.5 32.8-12.5 45.3 0l128 128c9.2 9.2 11.9 22.9 6.9 34.9s-16.6 19.8-29.6 19.8L32 224c-12.9 0-24.6-7.8-29.6-19.8s-2.2-25.7 6.9-34.9l128-128zm0 429.3l-128-128c-9.2-9.2-11.9-22.9-6.9-34.9s16.6-19.8 29.6-19.8l256 0c12.9 0 24.6 7.8 29.6 19.8s2.2 25.7-6.9 34.9l-128 128c-12.5 12.5-32.8 12.5-45.3 0z'],
@@ -469,50 +463,6 @@
         return (typeof f === 'string' && typeof s === 'string' ? f.localeCompare(s, 'de', { numeric: true }) : f < s ? -1 : f > s ? 1 : 0) * dir;
     };
 
-    // ---------- Auswahlfeld (wie vue-select) ----------
-    // options(search) -> [{ id, caption }], value: Nummer, null oder (multiple) Liste
-    function picker({ options, value, multiple, onchange, onsearch, empty = 'Keine Auswahlmöglichkeiten passen zu deiner Suche.', pageSize = 0 }) {
-        let offset = 0, open = false;
-        const input = h('input', { type: 'search', class: 'vs__search', autocomplete: 'off' });
-        const chosen = h('div', { class: 'vs__selected-options' });
-        const menu = h('ul', { class: 'vs__dropdown-menu' });
-        const el = h('div', { class: 'v-select' + (multiple ? ' vs--multiple' : ' vs--single') }, h('div', { class: 'vs__dropdown-toggle' }, chosen, h('span', { class: 'vs__open' }, '⌄')), menu);
-        const captions = new Map();
-        const nameOf = id => captions.get(id) ?? options('').find(o => o.id === id)?.caption ?? D.byId.get(id)?.caption ?? String(id);
-        function show() {
-            chosen.replaceChildren(...(multiple ? value : value === null || input.value ? [] : [value]).map(id => h('span', { class: 'vs__selected' }, nameOf(id),
-                multiple && h('button', { type: 'button', class: 'vs__deselect', title: 'Entfernen', onclick: e => { e.stopPropagation(); value = value.filter(x => x !== id); onchange(value); show(); } }, '×'))), input);
-            menu.style.display = open ? 'block' : 'none';
-            if (!open) return;
-            const all = options(input.value).filter(o => !multiple || !value.includes(o.id));
-            const list = pageSize ? all.slice(offset, offset + pageSize) : all;
-            const pages = () => h('li', { class: 'vs-pagination' },
-                h('button', { type: 'button', class: 'btn btn-default', disabled: offset <= 0, onclick: () => { offset -= pageSize; show(); } }, '←'),
-                h('button', { type: 'button', class: 'btn btn-default', disabled: offset + pageSize >= all.length, onclick: () => { offset += pageSize; show(); } }, '→'));
-            menu.replaceChildren(...[pageSize && pages(), ...list.map(o => h('li', { class: 'vs__dropdown-option', onclick: () => pick(o) }, o.caption)),
-                !list.length && h('li', { class: 'vs__no-options' }, empty), pageSize && pages()].filter(Boolean));
-        }
-        function pick(o) {
-            captions.set(o.id, o.caption);
-            value = multiple ? [...value, o.id] : o.id;
-            input.value = '';
-            onsearch?.('');
-            open = multiple;
-            offset = 0;
-            onchange(value);
-            show();
-            if (multiple) input.focus();
-        }
-        // mousedown im Menü darf dem Suchfeld den Fokus nicht nehmen, sonst schließt sich die Liste vor dem Klick
-        menu.addEventListener('mousedown', e => e.preventDefault());
-        el.firstChild.addEventListener('click', () => { input.focus(); if (!open) { open = true; show(); input.focus(); } });
-        input.addEventListener('input', () => { offset = 0; open = true; if (!multiple) { value = null; onchange(null); } onsearch?.(input.value); show(); input.focus(); });
-        input.addEventListener('focus', () => { if (!open) { open = true; show(); input.focus(); } });
-        input.addEventListener('blur', () => setTimeout(() => { if (open && el.isConnected && document.activeElement !== input) { open = false; show(); } }, 100));
-        show();
-        return { el, reset() { value = multiple ? [] : null; input.value = ''; offset = 0; open = false; onsearch?.(''); show(); } };
-    }
-
     // ======================================================================
     // TEIL 4: ZUSAMMENFASSUNG
     // ======================================================================
@@ -807,198 +757,7 @@
     const closeDrops = () => document.querySelectorAll('.lssdb .btn-group.open').forEach(g => g.classList.remove('open'));
 
     // ======================================================================
-    // TEIL 7: LEITSTELLENANSICHT
-    // ======================================================================
-    // Raster wie im Original: 100 Spalten, Zeilen zu 5 px, Abstand 9,5 px
-    const COLS = 100, ROW = 5, GAP = 9.5;
-    // ★ ANPASSBAR: ab so vielen Wachen fragt "alle hinzufügen" vorher nach
-    const ASK_FROM = 200;
-
-    function dispatchView(body) {
-        const boards = store.get('boards', []);
-        let saveFailed = false;
-        const save = () => {
-            if (store.set('boards', boards) || saveFailed) return;
-            saveFailed = true;
-            alert('Die Boards ließen sich nicht speichern: Der Speicher des Browsers ist voll oder gesperrt.');
-        };
-        const hasVehicles = t => 'startVehicles' in (D.bTypes[t] || {});
-        const vehicleBuildings = Object.keys(D.bTypes).map(Number).filter(hasVehicles).map(t => ({ id: t, caption: bName(t) })).sort(byCaption);
-        const centers = D.buildings.filter(b => isDispatch(b.building_type)).sort(byCaption);
-
-        const show = index => {
-            const t = tabs([...boards.map(b => ({ title: b.title, render: el => renderBoard(el, b) })), { title: 'Boards verwalten', render: manage }], index);
-            body.replaceChildren(t.el);
-            t.start();
-        };
-
-        // ---------- Boards verwalten ----------
-        function manage(el) {
-            const swap = (i, k) => { [boards[i], boards[k]] = [boards[k], boards[i]]; save(); show(boards.length); };
-            const filtered = list => search => list.filter(o => o.caption.toLowerCase().includes(search.toLowerCase()));
-            el.append(h('table', { class: 'table table-striped lssdb-manage' },
-                h('thead', null, h('tr', null, h('th', { class: 'noSort' }, 'Board-Name'), h('th', { class: 'noSort', title: 'zeige nur Gebäude dieser Gebäudetypen zur Auswahl' }, 'Gebäudetyp-Auswahl'),
-                    h('th', { class: 'noSort', title: 'zeige nur Gebäude dieser Leitstellen zur Auswahl' }, 'Leitstellen-Auswahl'), h('th', { class: 'noSort' }))),
-                h('tbody', null,
-                    boards.map((b, i) => h('tr', null,
-                        h('td', null, h('input', { type: 'text', value: b.title, placeholder: b.title, onchange: e => { b.title = e.target.value.trim() || b.title; save(); show(boards.length); } })),
-                        h('td', null, picker({ multiple: true, value: b.buildingTypes, options: filtered(vehicleBuildings), onchange: v => { b.buildingTypes = v; save(); } }).el),
-                        h('td', null, picker({ multiple: true, value: b.dispatchBuildings, options: filtered(centers), onchange: v => { b.dispatchBuildings = v; save(); } }).el),
-                        h('td', null, h('button', { class: 'btn btn-xs btn-danger', title: 'Board löschen', onclick: () => {
-                            if ((b.columns.length || b.titles.length) && !confirm(`Board „${b.title}“ löschen?`)) return;
-                            boards.splice(i, 1); save(); show(boards.length);
-                        } }, icon('minus')), ' ', h('div', { class: 'btn-group' },
-                            i > 0 && h('button', { class: 'btn btn-xs btn-success', title: 'Nach vorne', onclick: () => swap(i, i - 1) }, icon('arrow-up-long')),
-                            i < boards.length - 1 && h('button', { class: 'btn btn-xs btn-success', title: 'Nach hinten', onclick: () => swap(i, i + 1) }, icon('arrow-down-long')))))),
-                    h('tr', null, h('td', { colspan: 4 }, h('input', { type: 'text', placeholder: 'Neues Board', onchange: e => {
-                        const title = e.target.value.trim();
-                        if (!title) return;
-                        boards.push({ title, columns: [], buildingTypes: [], dispatchBuildings: [], titles: [], buildingSelection: { x: 0, y: 0, width: 25, height: 3 } });
-                        save(); show(boards.length);
-                    } }))))));
-        }
-
-        // ---------- Ein Board ----------
-        function renderBoard(el, board) {
-            const grid = h('div', { class: 'lssdb-grid' });
-            const items = [];                                    // { pos: { x, y, width, height }, el, fixedHeight }
-            el.append(grid);
-            const colWidth = () => (grid.clientWidth - GAP * (COLS + 1)) / COLS;
-            const stepX = () => colWidth() + GAP, stepY = ROW + GAP;
-
-            function layout() {
-                const w = colWidth();
-                let bottom = 40;
-                items.forEach(({ pos, el: x }) => {
-                    Object.assign(x.style, { left: `${pos.x * (w + GAP) + GAP}px`, top: `${pos.y * stepY + GAP}px`, width: `${pos.width * (w + GAP) - GAP}px`, height: `${pos.height * stepY - GAP}px` });
-                    bottom = Math.max(bottom, pos.y + pos.height);
-                });
-                grid.style.height = `${bottom * stepY + GAP}px`;
-            }
-            const overlap = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
-            // Was im Weg ist, rutscht nach unten
-            function pushAway(moved) {
-                const queue = [moved];
-                while (queue.length) {
-                    const cur = queue.shift();
-                    items.forEach(({ pos }) => { if (pos !== cur && pos !== moved && overlap(pos, cur)) { pos.y = cur.y + cur.height; queue.push(pos); } });
-                }
-            }
-            function freeSpot(width, height) {
-                for (let y = 0; ; y++) for (let x = 0; x + width <= COLS; x += 16) {
-                    const p = { x, y, width, height };
-                    if (!items.some(i => overlap(i.pos, p))) return p;
-                }
-            }
-            function drag(item, e, mode) {
-                if (e.button) return;
-                e.preventDefault();
-                const { pos } = item, from = { ...pos }, x0 = e.clientX, y0 = e.clientY, scroller = grid.closest('.lssdb-modal'), s0 = scroller.scrollTop;
-                item.el.classList.add('lssdb-drag');
-                const move = ev => {
-                    const dx = Math.round((ev.clientX - x0) / stepX()), dy = Math.round((ev.clientY - y0 + scroller.scrollTop - s0) / stepY);
-                    if (mode === 'move') { pos.x = Math.min(COLS - pos.width, Math.max(0, from.x + dx)); pos.y = Math.max(0, from.y + dy); }
-                    if (mode.includes('r')) pos.width = Math.min(COLS - pos.x, Math.max(5, from.width + dx));
-                    if (mode.includes('b')) pos.height = Math.max(3, from.height + dy);
-                    layout();
-                };
-                const end = () => {
-                    window.removeEventListener('pointermove', move);
-                    window.removeEventListener('pointerup', end);
-                    window.removeEventListener('pointercancel', end);
-                    item.el.classList.remove('lssdb-drag');
-                    pushAway(pos);
-                    layout();
-                    save();
-                };
-                window.addEventListener('pointermove', move);
-                window.addEventListener('pointerup', end);
-                window.addEventListener('pointercancel', end);
-            }
-            function addItem(pos, x, handle, fixedHeight) {
-                const item = { pos, el: x };
-                x.classList.add('lssdb-item');
-                (handle || x).addEventListener('pointerdown', e => { if (!e.target.closest('a, button, input, .v-select, .lssdb-size')) drag(item, e, 'move'); });
-                (fixedHeight ? ['r'] : ['r', 'b', 'rb']).forEach(m => x.append(h('span', { class: `lssdb-size lssdb-size-${m}`, onpointerdown: e => { e.stopPropagation(); drag(item, e, m); } }, m === 'rb' ? '⤡' : '')));
-                items.push(item);
-                grid.append(x);
-                return item;
-            }
-            const drop = (list, entry) => {
-                list.splice(list.indexOf(entry), 1);
-                const i = items.findIndex(x => x.pos === entry);
-                items[i].el.remove();
-                items.splice(i, 1);
-                layout();
-                save();
-                selection?.refresh();
-            };
-            const minus = fn => h('button', { class: 'btn btn-xs btn-danger', title: 'Entfernen', onclick: fn }, icon('minus'));
-            function addTitle(t) {
-                addItem(t, h('div', { class: 'board-title-item' }, minus(() => drop(board.titles, t)), h('b', null, t.title)));
-            }
-            const startHeight = id => Math.ceil(14 + vehiclesAt(id).length * 1.5);
-            function addBuilding(c) {
-                const b = D.byId.get(c.building);
-                const head = h('div', { class: 'panel-heading' }, link(`/buildings/${c.building}`, '', h('b', null, b ? b.caption : `Gebäude ${c.building} gibt es nicht mehr`)), minus(() => drop(board.columns, c)));
-                addItem(c, h('div', { class: 'panel panel-default' }, head, h('div', { class: 'panel-body' }, [...vehiclesAt(c.building)].sort((x, y) => -byCaption(x, y)).map(v => h('div', { class: 'building-vehicle' },
-                    h('span', { class: `building_list_fms building_list_fms_${v.fms_real}`, 'data-fms': v.id }, String(v.fms_show)), link(`/vehicles/${v.id}`, 'building_list_fms', v.caption))))), head);
-            }
-
-            // Auswahlfeld "Gebäude hinzufügen"
-            let picked = null, search = '', selection = null;
-            const candidates = text => {
-                const used = new Set(board.columns.map(c => c.building)), q = text.toLowerCase();
-                return D.buildings.filter(b => (!board.buildingTypes.length || board.buildingTypes.includes(b.building_type))
-                    && (!board.dispatchBuildings.length || board.dispatchBuildings.includes(b.leitstelle_building_id))
-                    && hasVehicles(b.building_type) && !used.has(b.id) && b.caption.toLowerCase().includes(q)).sort(byCaption);
-            };
-            const plus = h('button', { class: 'btn btn-success', title: 'Gebäude hinzufügen. Ohne Auswahl wird der eingetippte Text eine Überschrift.', disabled: true, onclick: () => {
-                if (picked !== null) {
-                    const c = { building: picked, ...freeSpot(15, startHeight(picked)) };
-                    board.columns.push(c);
-                    addBuilding(c);
-                } else {
-                    const t = { title: search.trim(), ...freeSpot(15, 3) };
-                    board.titles.push(t);
-                    addTitle(t);
-                }
-                selection.refresh();
-                layout();
-                save();
-            } }, icon('plus'));
-            const update = () => { plus.disabled = picked === null && !search.trim(); };
-            const pick = picker({ value: null, pageSize: 50, options: candidates, onchange: v => { picked = v; update(); }, onsearch: s => { search = s; update(); },
-                empty: 'Keine Gebäude gefunden. Passe ggf. die Filter für dieses Board im "Boards verwalten"-Tab an.' });
-            const all = h('button', { class: 'btn btn-warning', title: 'Alle passenden Gebäude hinzufügen', onclick: () => {
-                const list = candidates(search);
-                if (!list.length || (list.length >= ASK_FROM && !confirm(`Wirklich ${num(list.length)} Gebäude hinzufügen? Das Board kann dadurch langsam werden.`))) return;
-                let y = Math.max(8, ...items.map(i => i.pos.y + i.pos.height + 1)), row = 0;
-                list.forEach((b, i) => {
-                    if (i && i % 6 === 0) { y += row + 1; row = 0; }
-                    const height = startHeight(b.id), c = { building: b.id, x: (i % 6) * 16, y, width: 15, height };
-                    row = Math.max(row, height);
-                    board.columns.push(c);
-                    addBuilding(c);
-                });
-                selection.refresh();
-                layout();
-                save();
-            } }, icon('folder-plus'));
-            const selHead = h('div', { class: 'panel-heading' }, h('b', null, 'Gebäude hinzufügen:'));
-            selection = { refresh() { picked = null; pick.reset(); update(); } };
-            addItem(board.buildingSelection, h('div', { class: 'building-selection panel-default' }, selHead, pick.el, plus, all), selHead, true);
-            board.titles.forEach(addTitle);
-            board.columns.forEach(addBuilding);
-            layout();
-            const watch = new ResizeObserver(() => { if (grid.isConnected) layout(); else watch.disconnect(); });
-            watch.observe(el);
-        }
-        show(0);
-    }
-
-    // ======================================================================
-    // TEIL 8: START
+    // TEIL 7: START
     // ======================================================================
     const CSS = `
 .lssdb { position:fixed; inset:0; z-index:5001; display:flex; background:rgba(0,0,0,.2); overflow:hidden; }
@@ -1026,7 +785,6 @@ body.dark .lssdb-modal { background-color:#505050; color:#fff; }
 body.dark .lssdb .table > thead th { background-color:#323232; }
 .lssdb thead th:not(.noSort) { cursor:pointer; }
 .lssdb [data-fms].building_list_fms_2, .lssdb [data-fms].building_list_fms_6 { cursor:pointer; }
-.lssdb .building-vehicle [data-fms] { cursor:default !important; }
 
 .lssdb .tip-btn { cursor:pointer; }
 .lssdb .tip-btn + .alert { display:none; position:absolute; z-index:2; max-width:90%; }
@@ -1066,49 +824,6 @@ body.dark .lssdb .lssdb-drop > li > a { color:#fff; }
 body.dark .lssdb .lssdb-drop > li > a:hover { background-image:linear-gradient(to bottom, #5a5a5a 0, #353535 100%); }
 .lssdb td > .btn-group { display:flex; }
 
-.lssdb .v-select { position:relative; }
-.lssdb .vs__dropdown-toggle { display:flex; align-items:center; padding:0 0 4px; min-height:34px; border:1px solid rgba(60,60,60,.26); border-radius:4px; cursor:text; background:none; }
-.lssdb .vs__selected-options { display:flex; flex:1; flex-wrap:wrap; min-width:0; padding:0 2px; }
-.lssdb .vs__selected { display:flex; align-items:center; margin:4px 2px 0; padding:0 .25em; border-radius:4px; border:1px solid transparent; }
-.lssdb .vs--multiple .vs__selected { background:#f0f0f0; border-color:rgba(60,60,60,.26); }
-.lssdb .vs__deselect { background:none; border:0; margin-left:4px; padding:0; color:inherit; cursor:pointer; }
-.lssdb .vs__search { flex:1; width:0; min-width:40px; margin:4px 0 0; padding:0 7px; border:0; outline:0; background:none; box-shadow:none; color:inherit; line-height:1.4; }
-.lssdb .vs__open { padding:0 8px; opacity:.6; pointer-events:none; }
-.lssdb .vs__dropdown-menu { display:none; position:absolute; top:calc(100% - 1px); left:0; z-index:1000; width:100%; min-width:160px; max-height:350px; margin:0; padding:5px 0; overflow-y:auto; list-style:none; background:#fff; border:1px solid rgba(60,60,60,.26); border-radius:0 0 4px 4px; box-shadow:0 3px 6px rgba(0,0,0,.15); }
-.lssdb .vs__dropdown-option { padding:3px 20px; cursor:pointer; }
-.lssdb .vs__dropdown-option:hover { background:#5897fb; color:#fff; }
-.lssdb .vs__no-options { padding:3px 20px; text-align:center; }
-.lssdb .vs-pagination { display:flex; }
-.lssdb .vs-pagination .btn { width:50%; }
-body.dark .lssdb .vs__dropdown-toggle { border-color:dimgrey; }
-body.dark .lssdb .vs--multiple .vs__selected, body.dark .lssdb .vs__dropdown-menu { color:#fff; background-color:#505050; border-color:dimgrey; }
-.lssdb-manage input[type=text] { color:#333; }
-.lssdb-manage td:nth-child(2), .lssdb-manage td:nth-child(3) { width:35%; }
-
-.lssdb-grid { position:relative; }
-.lssdb-item { position:absolute; margin:0; box-sizing:border-box; }
-.lssdb-drag { opacity:.75; z-index:5; user-select:none; }
-.lssdb-size { position:absolute; touch-action:none; }
-.lssdb-size-r { top:0; bottom:0; right:-5px; width:8px; cursor:ew-resize; }
-.lssdb-size-b { left:0; right:0; bottom:-5px; height:8px; cursor:ns-resize; }
-.lssdb-size-rb { right:-1em; bottom:-1em; width:1em; line-height:1; cursor:nwse-resize; }
-.lssdb-item.panel { display:flex; flex-direction:column; }
-.lssdb-item > .panel-heading, .board-title-item { cursor:move; touch-action:none; }
-.lssdb-item.panel > .panel-heading { padding-right:4rem; position:relative; }
-.lssdb-item.panel > .panel-heading .btn { position:absolute; right:1rem; top:10px; }
-.lssdb-item.panel > .panel-body { flex:1; min-height:0; padding:10px; overflow:hidden auto; background:transparent; }
-.lssdb .building-vehicle { display:flex; height:20px; margin-bottom:10px; }
-.lssdb .building-vehicle > * { display:flex; align-items:center; justify-content:center; height:20px; margin:0; padding:.4em .6em .3em; border:1px solid; }
-.lssdb .building-vehicle > span { border-radius:.25em 0 0 .25em; }
-.lssdb .building-vehicle > a { flex:1; min-width:0; overflow:hidden; border-left:0; border-radius:0 .25em .25em 0; color:#4a4a4a; }
-body.dark .lssdb .building-vehicle > span { border-color:#ddd; }
-body.dark .lssdb .building-vehicle > a { color:inherit; }
-.board-title-item { display:flex; align-items:center; justify-content:center; border:1px solid transparent; }
-.board-title-item:hover { border-color:gray; }
-.board-title-item .btn { position:absolute; right:1rem; }
-.building-selection { display:flex; align-items:center; z-index:4; }
-.building-selection .panel-heading { white-space:nowrap; padding:7px 10px; }
-.building-selection .v-select { flex:1; min-width:0; margin-right:1rem; }
 `;
 
     async function open() {
@@ -1126,7 +841,6 @@ body.dark .lssdb .building-vehicle > a { color:inherit; }
             { title: 'Zusammenfassung', render: summary },
             { title: 'Statusübersicht', render: statusOverview },
             { title: 'Gebäudeübersicht', render: buildingOverview },
-            { title: 'Leitstellenansicht', render: dispatchView },
         ], 0, () => { onStatus = null; });
         content.replaceWith(t.el);
         t.start();
