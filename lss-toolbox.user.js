@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.6.0.1
+// @version      2.6.1.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter, First-Responder-Automat, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung)
@@ -210,7 +210,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.6.0.1';      // muss zur @version im Header passen
+    const VERSION = '2.6.1.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -14584,7 +14584,8 @@ h3 { font-size: 16px; margin: 0 0 4px; }
     // Herkunft: eigenes Modul (Idee Gr1su), mit KI-Unterstützung erstellt (Claude).
     // ======================================================================
     // KURZ ERKLÄRT
-    //   Was es tut:   Feld unten links auf der Landkarte: Namen eines Verbandsmitglieds wählen, die Karte zeigt dessen Gebäude.
+    //   Was es tut:   Feld im Filter-Menü der Landkarte, unter "Gebäude von Verbandsmitgliedern": Namen wählen, die Karte zeigt dessen Gebäude.
+    //                 Solange ein Mitglied gewählt ist, hat der Knopf des Menüs einen roten Rand.
     //                 "nur" blendet alles andere auf der Karte aus (andere Gebäude, Einsätze, Fahrzeuge), solange ein Mitglied gewählt ist.
     //   Wann es lädt: Die Mitgliederliste beim ersten Klick ins Feld, die Gebäude eines Mitglieds, wenn du es auswählst (eine Abfrage,
     //                 5 Minuten gemerkt). Sonst nichts.
@@ -14594,7 +14595,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
     register({
         id: 'mitglieder-karte',
         name: 'Mitglieder-Karte',
-        description: 'Filter auf der Landkarte: zeigt die Gebäude eines einzelnen Verbandsmitglieds, auf Wunsch ohne alles andere.',
+        description: 'Zusätzliches Feld im Filter-Menü der Landkarte: zeigt die Gebäude eines einzelnen Verbandsmitglieds, auf Wunsch ohne alles andere.',
         where: 'Hauptseite (Landkarte)',
         match: loc => IS_TOP && loc.pathname === '/',
 
@@ -14602,14 +14603,16 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             // ★ ANPASSBAR: bis zu so vielen Gebäuden im Kartenausschnitt werden Symbole gezeichnet, darüber Punkte (sonst ruckelt die Karte).
             const MAX_ICONS = 800;
             const KEEP_MS = 5 * 60000;
-            const ID = 'lsstb-mitglieder-karte', ONLY = 'lsstb-mk-only';
+            const ID = 'lsstb-mitglieder-karte', ONLY = 'lsstb-mk-only', ACTIVE = 'lsstb-mk-active';
             const h = ctx.dom.h;
 
             ctx.addStyle(`
-                #${ID} { background:#fff; color:#333; padding:5px 6px; border-radius:4px; box-shadow:0 1px 5px rgba(0,0,0,.5); font-size:12px; line-height:1.4; }
+                #${ID} { padding:4px 6px; font-size:12px; line-height:1.4; white-space:nowrap; list-style:none; }
+                #${ID}.leaflet-control { background:#fff; color:#333; border-radius:4px; box-shadow:0 1px 5px rgba(0,0,0,.5); }
+                .${ACTIVE} { box-shadow:0 0 0 3px #d9230f !important; }
                 #${ID} input[type=text] { width:150px; height:24px; padding:2px 5px; color:#333; background:#fff; border:1px solid #aaa; border-radius:3px; }
                 #${ID} button { height:24px; padding:0 7px; color:#333; background:#eee; border:1px solid #aaa; border-radius:3px; }
-                #${ID} label { margin:0 0 0 5px; font-weight:normal; color:#333; cursor:pointer; }
+                #${ID} label { display:inline-block !important; width:auto; margin:0 0 0 5px; padding:0; font-weight:normal; cursor:pointer; }
                 #${ID} label input { margin:0 3px 0 0; vertical-align:middle; }
                 #${ID} .info:empty { display:none; }
                 .lsstb-mk-icon { translate:-50% -100%; }
@@ -14626,7 +14629,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             const clear = h('button', { type: 'button', textContent: '✕', title: 'Filter aufheben' });
             const onlyBox = h('input', { type: 'checkbox', checked: only });
             const info = h('div', { className: 'info' });
-            const box = h('div', { id: ID }, input, ' ', clear,
+            const box = h('li', { id: ID }, input, ' ', clear,
                 h('label', { title: 'Alles andere auf der Karte ausblenden (andere Gebäude, Einsätze, Fahrzeuge), solange ein Mitglied gewählt ist' }, onlyBox, 'nur'), names, info);
             const say = text => { info.textContent = text; };
 
@@ -14678,6 +14681,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             function show(user, list) {
                 chosen = user;
                 buildings = list;
+                markButton();
                 hideRest(only && list.length > 0);
                 draw();
             }
@@ -14704,8 +14708,8 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     if (stopped || chosen !== user) return;
                     say(list.length ? `${user.name}: ${list.length.toLocaleString('de-DE')} Gebäude` : `${user.name}: keine Gebäude sichtbar`);
                     show(user, list);
-                    // unten Platz lassen, sonst verdeckt das Bedienfeld Gebäude
-                    if (list.length) map.fitBounds(list.map(b => [b.latitude, b.longitude]), { paddingTopLeft: [30, 50], paddingBottomRight: [30, 85], maxZoom: 13 });
+                    // unten Platz lassen, falls das Bedienfeld dort liegt, sonst verdeckt es Gebäude
+                    if (list.length) map.fitBounds(list.map(b => [b.latitude, b.longitude]), { paddingTopLeft: [30, 50], paddingBottomRight: [30, control ? 85 : 30], maxZoom: 13 });
                 } catch (e) {
                     ctx.warn('Gebäude nicht ladbar:', e);
                     if (stopped || chosen !== user) return;
@@ -14727,6 +14731,33 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 hideRest(only && buildings.length > 0);
             });
 
+            // Das Filter-Menü des Spiels meldet jede geänderte Checkbox an den Server, "nur" gehört nicht dazu
+            ctx.on(box, 'change', e => e.stopPropagation());
+
+            // ---------- Platz im Filter-Menü ----------
+            // Neues Menü des Spiels, sonst die ältere Ebenen-Auswahl. Gibt es keins von beiden, kommt das Feld unten links auf die Karte.
+            let tries = 0;
+            const button = () => document.getElementById('dropdownMapFiltersBtn') || map.getContainer().querySelector('.leaflet-control-layers');
+            function markButton() { button()?.classList.toggle(ACTIVE, buildings.length > 0); }
+            function place() {
+                if (!map || (box.isConnected && !control)) return;
+                const menu = document.getElementById('map_filters');
+                const ready = menu?.firstElementChild ? menu : map.getContainer().querySelector('.leaflet-control-layers-list');
+                if (ready) {
+                    control?.remove();
+                    control = null;
+                    box.className = 'filter_list__element filter_list__element--second';
+                    const after = ready === menu && document.getElementById('alliance_members')?.closest('#map_filters > li');
+                    if (after) after.after(box); else ready.append(box);
+                    markButton();
+                } else if (!control && ++tries > 5) {
+                    box.className = '';
+                    control = window.L.control({ position: 'bottomleft' });
+                    control.onAdd = () => box;
+                    control.addTo(map);
+                }
+            }
+
             // Die Karte kann später fertig werden als dieses Script
             function attach() {
                 const L = window.L, m = window.map;
@@ -14735,24 +14766,24 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 [['-punkte', 590], ['-symbole', 610]].forEach(([name, z]) => { (map.getPane(ID + name) || map.createPane(ID + name)).style.zIndex = z; });
                 dots = L.canvas({ pane: ID + '-punkte' });
                 group = L.layerGroup().addTo(map);
-                control = L.control({ position: 'bottomleft' });
-                control.onAdd = () => box;
-                control.addTo(map);
-                box.classList.add('leaflet-control');
                 L.DomEvent.disableClickPropagation(box);
                 L.DomEvent.disableScrollPropagation(box);
                 map.on('moveend', draw);
             }
             attach();
-            const waiting = ctx.interval(() => { attach(); if (map) clearInterval(waiting); }, 1000);
+            place();
+            ctx.interval(() => { attach(); place(); }, 1000);     // das Menü kommt später dazu und kann neu aufgebaut werden
             ctx.onCleanup(() => {
                 stopped = true;
                 if (!map) return;
                 hideRest(false);
+                buildings = [];
+                markButton();
                 map.off('moveend', draw);
                 group.remove();
                 dots.remove();
-                control.remove();
+                control?.remove();
+                box.remove();
                 [ID + '-punkte', ID + '-symbole'].forEach(p => { map.getPane(p)?.remove(); delete map.getPanes()[p]; });
             });
         },
