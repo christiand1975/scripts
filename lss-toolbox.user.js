@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.10.1.0
+// @version      2.11.0.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
-// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick, Dashboard)
+// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Wachen-Ausstatter, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick, Dashboard)
 // @match        https://www.leitstellenspiel.de/*
 // @match        https://leitstellenspiel.de/*
 // @match        https://polizei.leitstellenspiel.de/*
@@ -35,8 +35,8 @@
  *    LSS-Manager V3/V4 (LSS-Manager-Team, github.com/LSS-Manager), Umsetzung eigenständig
  *  - Fahrzeug-Abgleich: Zuordnung Anforderungstext -> Fahrzeugtypen abgeglichen mit dem
  *    LSS-Manager V4 (Modul extendedCallWindow, LSS-Manager-Team, CC BY-NC-SA 4.0)
- *  - Statuszähler, Statusübersicht und Dashboard: Idee nach Statuszähler und Dashboard des
- *    LSS-Manager V4 (LSS-Manager-Team, github.com/LSS-Manager), Umsetzung eigenständig
+ *  - Statuszähler: Idee nach dem LSS-Manager V4 (LSS-Manager-Team, github.com/LSS-Manager), Umsetzung eigenständig
+ *  - Dashboard: Nachbau des Dashboards aus dem LSS-Manager V4 (LSS-Manager-Team, CC BY-NC-SA 4.0)
  *  - @require API-Speicher: https://greasyfork.org/scripts/516844
  *  - Fahrzeugtypen und Gebäudedaten: LSSM-API (api.lss-manager.de)
  *
@@ -80,8 +80,6 @@
  *            Benennt Fahrzeuge einer Wache oder Leitstelle nach einer Vorlage um, mit Vorschau und Rückgängig.
  *  MODUL 14:  Statuszähler
  *            Zeigt über dem Funk, wie viele Fahrzeuge in welchem Status sind.
- *  MODUL 15:  Statusübersicht
- *            Tabelle: welcher Fahrzeugtyp ist wie oft in welchem Status. Jede Zahl öffnet die Fahrzeugliste.
  *  MODUL 16:  Wachen-Ausstatter
  *            Kauft die Fahrzeuge einer Vorlage-Wache für andere Wachen nach und weist ausgebildetes Personal zu.
  *  MODUL 18:  Einsatzfilter FW / POL / RD
@@ -101,7 +99,7 @@
  *  MODUL 25:  Credits-Knick
  *            Berechnet, ab welchem Verdienst sich Einsätze lohnen, markiert sie und blendet auf Klick den Kleinkram aus.
  *  MODUL 26:  Dashboard
- *            Überblick über Gebäude, Fahrzeuge und Personal, getrennt nach Feuerwehr, Rettungsdienst usw.
+ *            Diagramme zu Gebäuden und Fahrzeugen, Statusübersicht mit Fahrzeuglisten, alle Gebäude mit Ausbauten.
  *  NEUES MODUL        Vorlage für ein weiteres Modul
  *  START              Update-Hinweis und Start der Module
  *
@@ -138,14 +136,15 @@
  *      Übernommen sind nur Idee und Platzhalter-Namen, damit vorhandene Vorlagen weiter funktionieren;
  *      der Code ist eigenständig geschrieben. Sollte doch Code aus dem LSS-Manager übernommen werden,
  *      gilt für diese Teile CC BY-NC-SA 4.0.
- *  - Modul 14 Statuszähler, Modul 15 Statusübersicht: Idee nach "Statuszähler" und der Statusübersicht
- *      im "Dashboard" des LSS-Manager V4 (CC BY-NC-SA 4.0). Übernommen sind nur Idee und Aufbau
- *      (Status-Kästchen über dem Funk, Tabelle Fahrzeugtyp × Status mit Fahrzeuglisten); der Code
- *      ist eigenständig geschrieben, LSSM-Code ist nicht enthalten.
+ *  - Modul 14 Statuszähler: Idee nach dem "Statuszähler" des LSS-Manager V4 (CC BY-NC-SA 4.0). Übernommen sind nur
+ *      Idee und Aufbau (Status-Kästchen über dem Funk), der Code ist eigenständig geschrieben.
  *  - Modul 19 Tageszusammenfassung: Idee nach der "Creditszusammenfassung" des LSS-Manager V4 (CC BY-NC-SA 4.0).
  *      Übernommen sind Idee, Aufbau und die meisten Kategoriefarben, der Code ist eigenständig geschrieben.
- *  - Modul 26 Dashboard: Idee nach der "Zusammenfassung" im Dashboard des LSS-Manager V4 (CC BY-NC-SA 4.0).
- *      Übernommen ist nur die Idee, der Code ist eigenständig geschrieben.
+ *  - Modul 26 Dashboard: CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/deed.de), wie das Original.
+ *      Nachbau des Moduls "Dashboard" aus dem LSS-Manager V4 vom LSS-Manager-Team. Übernommen: Aufbau, Aussehen, Texte,
+ *      Kategorien, Formeln und Diagramm-Einstellungen. Geändert: neu geschrieben ohne Vue, ohne Leitstellenansicht,
+ *      Statusübersicht erweitert. Weitergabe nur mit Namensnennung, nicht kommerziell und unter gleicher Lizenz.
+ *      Diagramme: Highcharts (Highsoft AS, eigene Lizenz: https://www.highcharts.com/license), Symbole: Font Awesome Free 6 (CC BY 4.0).
  *  - Eigene Module (1, 2, 3, 5, 7, 8, 16, 18, 20, 21, 22): siehe oben, Lizenz noch offen.
  *  - @require API-Speicher (greasyfork.org/scripts/516844): Lizenz siehe dort.
  *
@@ -212,7 +211,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.10.1.0';      // muss zur @version im Header passen
+    const VERSION = '2.11.0.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -370,7 +369,7 @@
         }
 
         // Kompletter Fahrzeugbestand, seitenweise über /api/v2/vehicles (die alte Gesamtliste /api/vehicles läuft bei
-        // sehr vielen Fahrzeugen in Timeouts/503). Ein gemeinsamer Bestand für Statuszähler, Statusübersicht und
+        // sehr vielen Fahrzeugen in Timeouts/503). Ein gemeinsamer Bestand für Statuszähler, Dashboard und
         // Fahrzeug-Abgleich; gemerkt werden nur die Felder, die diese Module brauchen.
         const PAGE_SIZE = 10000;          // Höchstwert laut api-infos
         const PAGE_PAUSE_MS = 400;
@@ -841,7 +840,7 @@
     // Module, die hier fehlen, erscheinen unter "Weitere".
     const GROUPS = [
         ['Einsatzliste & Karte', ['einsatzfilter', 'credits-knick', 'freigabenwert', 'verfallswarnung', 'missionshare', 'tageszusammenfassung', 'mitglieder-karte']],
-        ['Alarmieren & Status', ['schnellanfahrt', 'fahrzeug-abgleich', 'fr-helfer', 'status-zaehler', 'status-uebersicht', 'zusammenfassung']],
+        ['Alarmieren & Status', ['schnellanfahrt', 'fahrzeug-abgleich', 'fr-helfer', 'status-zaehler', 'zusammenfassung']],
         ['Personal & Ausbildung', ['personal-uebersicht', 'personalzuweiser', 'personalbeschaffer', 'hire', 'lehrgangszuweiser', 'ausbildungs-mausschoner']],
         ['Wachen & Fahrzeuge', ['wachen-ausstatter', 'ausbildungscheck', 'kaufcheck', 'fahrzeuge-umbenennen', 'massenausbau', 'zentrale-einstellungen']],
     ];
@@ -9577,7 +9576,7 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
     });
 
     // ======================================================================
-    // GEMEINSAM: Fahrzeugbestand mit Live-Status (für Statuszähler und Statusübersicht)
+    // GEMEINSAM: Fahrzeugbestand mit Live-Status (für Statuszähler und Dashboard)
     // Lädt den gemeinsamen Bestand (api.allVehicles, seitenweise) einmal und hält den Status danach über die Funkmeldungen des Spiels
     // (window.radioMessage) aktuell. Alle 10 min wird zur Sicherheit neu geladen.
     // ======================================================================
@@ -9676,8 +9675,8 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
             get loaded() { return loadedAt > 0; },
         };
     })();
-    // Statusübersicht für einen Status (vom Statuszähler aus) oder einen Fahrzeugtyp (vom Dashboard aus) öffnen; 0 ohne Typ = Übersicht
-    const openStatusOverview = (status, type = null) => window.dispatchEvent(new CustomEvent('lsstb:status-overview', { detail: { status, type } }));
+    // Öffnet im Dashboard die Fahrzeugliste eines Status
+    const openStatusOverview = status => window.dispatchEvent(new CustomEvent('lsstb:status-overview', { detail: status }));
 
     // ======================================================================
     // MODUL 14: Statuszähler
@@ -9692,7 +9691,7 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
     register({
         id: 'status-zaehler',
         name: 'Statuszähler',
-        description: 'Zeigt über dem Funk, wie viele Fahrzeuge in welchem Status sind. Klick auf einen Status öffnet die Fahrzeugliste.',
+        description: 'Zeigt über dem Funk, wie viele Fahrzeuge in welchem Status sind. Klick auf einen Status öffnet die Fahrzeugliste (Modul Dashboard).',
         where: 'Hauptseite (Funk)',
         match: loc => IS_TOP && (loc.pathname === '/' || loc.pathname === ''),
 
@@ -9796,384 +9795,6 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
                 document.getElementById(ID)?.remove();
                 document.getElementById(ID + '-menu')?.remove();
             });
-        },
-    });
-
-    // ======================================================================
-    // MODUL 15: Statusübersicht (Fahrzeugtyp × Status, mit Fahrzeuglisten)
-    // Herkunft: Idee nach der "Statusübersicht" im Dashboard des LSS-Manager V4 (LSS-Manager-Team,
-    //   https://github.com/LSS-Manager, Lizenz CC BY-NC-SA 4.0). Danke! Der Code hier ist eigenständig geschrieben.
-    // ======================================================================
-    // KURZ ERKLÄRT
-    //   Was es tut:   Tabelle: welcher Fahrzeugtyp ist wie oft in welchem Status. Jede Zahl öffnet die Fahrzeugliste.
-    //   Wann es lädt: Beim Öffnen. Läuft der Statuszähler, nutzt sie dessen Bestand mit.
-    //   Braucht:      Gemeinsamer Fahrzeugbestand (Fleet), Gebäudeliste.
-    //   Anpassbar:    nichts im Code
-    register({
-        id: 'status-uebersicht',
-        name: 'Statusübersicht',
-        description: 'Tabelle Fahrzeugtyp × Status mit Suche und Sortierung; jede Zahl öffnet die Fahrzeugliste (Fahrzeuge anklickbar, S2/S6 umschaltbar).',
-        where: 'Hauptseite (Spielmenü und Statuszähler)',
-        match: loc => IS_TOP && (loc.pathname === '/' || loc.pathname === ''),
-
-        init(ctx) {
-            const OV = 'lsstb-so';
-            const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-            const fmt = n => Number(n).toLocaleString('de-DE');
-            const typeNames = new Map();
-            const buildingNames = new Map();
-            let unsub = null;
-            let overlay = null;
-            // Ansicht: { view: 'table' } oder { view: 'list', type: Typ-ID|null, status: 0|1..9 }
-            let state = { view: 'table', search: '', sort: 'title', dir: 1, listSearch: '', listSort: 'caption', listDir: 1, selected: new Set() };
-            let busy = false;
-
-            ctx.addStyle(`
-                #${OV} { position:fixed; inset:0; z-index:9990; background:rgba(0,0,0,.55); display:flex; align-items:center; justify-content:center; }
-                #${OV}.lsstb-so-low { z-index:900; }
-                #${OV} .so-box { background:#fff; color:#222; width:96vw; height:94vh; border-radius:6px; display:flex; flex-direction:column; overflow:hidden;
-                    font-size:13px; box-shadow:0 4px 24px rgba(0,0,0,.5); }
-                body.dark #${OV} .so-box { background:#2b2b2b; color:#ddd; }
-                #${OV} .so-head { display:flex; align-items:center; gap:10px; padding:10px 14px; border-bottom:1px solid rgba(128,128,128,.35); flex-wrap:wrap; }
-                #${OV} .so-head h3 { margin:0; font-size:16px; flex:1; min-width:180px; }
-                #${OV} .so-head input[type=search] { width:240px; max-width:50vw; padding:4px 8px; border:1px solid rgba(128,128,128,.5); border-radius:4px; background:transparent; color:inherit; }
-                #${OV} .so-x { background:none; border:0; font-size:22px; line-height:1; cursor:pointer; color:inherit; opacity:.7; padding:0 4px; }
-                #${OV} .so-x:hover { opacity:1; }
-                #${OV} .so-body { flex:1; overflow:auto; padding:0 14px 14px; }
-                #${OV} table { width:100%; border-collapse:collapse; }
-                #${OV} th { position:sticky; top:0; z-index:1; background:#f2f2f2; padding:6px 6px; text-align:center; white-space:nowrap; cursor:pointer; user-select:none;
-                    border-bottom:2px solid rgba(128,128,128,.5); }
-                body.dark #${OV} th { background:#333; }
-                #${OV} th.l, #${OV} td.l { text-align:left; }
-                #${OV} th .so-arrow { opacity:.6; font-size:10px; margin-left:3px; }
-                #${OV} td { padding:4px 6px; border-bottom:1px solid rgba(128,128,128,.18); text-align:center; font-variant-numeric:tabular-nums; }
-                #${OV} tbody tr:hover td { background:rgba(128,128,128,.08); }
-                #${OV} tfoot td { position:sticky; bottom:0; background:#f2f2f2; font-weight:bold; border-top:2px solid rgba(128,128,128,.5); }
-                body.dark #${OV} tfoot td { background:#333; }
-                #${OV} .so-n { display:inline-block; min-width:34px; padding:1px 6px; border-radius:3px; cursor:pointer; }
-                #${OV} .so-n:hover { background:rgba(51,122,183,.18); text-decoration:underline; }
-                #${OV} .so-z { opacity:.3; }
-                #${OV} .so-type { cursor:pointer; font-weight:600; }
-                #${OV} .so-type:hover { text-decoration:underline; }
-                #${OV} .so-sub { font-size:11px; opacity:.65; font-weight:normal; margin-left:4px; }
-                #${OV} th .building_list_fms { margin:0; cursor:pointer; }
-                #${OV} .so-dist { display:flex; height:10px; border-radius:5px; overflow:hidden; margin:10px 0 4px; background:rgba(128,128,128,.2); }
-                #${OV} .so-dist i { display:block; height:100%; cursor:pointer; }
-                #${OV} .so-legend { display:flex; flex-wrap:wrap; gap:4px 12px; font-size:12px; opacity:.85; margin-bottom:8px; }
-                #${OV} .so-legend span { cursor:pointer; }
-                #${OV} .so-bar { display:flex; align-items:center; gap:8px; padding:8px 0; flex-wrap:wrap; }
-                #${OV} .so-bar .so-info { opacity:.75; }
-                #${OV} .building_list_fms.so-toggle { cursor:pointer; }
-                #${OV} .building_list_fms.so-fixed { cursor:default; }
-                #${OV} .so-act a { margin-right:3px; }
-                #${OV} .so-muted { opacity:.6; }
-                #${OV} .so-msg { padding:20px; text-align:center; opacity:.8; }
-            `);
-            // Farben wie die Status-Kästchen des Spiels (für den Verteilungsbalken)
-            const COLOR = { 1: '#5a97f3', 2: '#77dc81', 3: '#f3d470', 4: '#f58558', 5: '#ff0000', 6: '#000000', 7: '#ff8600', 9: '#f3d470' };
-
-            async function loadNames() {
-                if (!typeNames.size) {
-                    try {
-                        const d = await ctx.api.lssmVehicles();
-                        Object.entries(d || {}).forEach(([id, t]) => { if (t && t.caption) typeNames.set(Number(id), t.caption); });
-                    } catch (e) { ctx.warn('Typnamen nicht ladbar', e); }
-                }
-                try {
-                    const bl = await ctx.api.buildings();
-                    buildingNames.clear();
-                    (bl || []).forEach(b => buildingNames.set(b.id, b.caption));
-                } catch (e) { ctx.warn('Gebäude nicht ladbar', e); }
-            }
-            const typeName = t => typeNames.get(Number(t)) || `Typ ${t}`;
-
-            // ---------- Fenster ----------
-            function open(initial) {
-                if (!overlay) {
-                    overlay = document.createElement('div');
-                    overlay.id = OV;
-                    overlay.innerHTML = `<div class="so-box">
-                        <div class="so-head"><h3></h3><input type="search" placeholder="Suchen …"><button class="so-x" title="Schließen (Esc)">×</button></div>
-                        <div class="so-body"></div></div>`;
-                    overlay.addEventListener('click', onClick);
-                    overlay.querySelector('input[type=search]').addEventListener('input', e => {
-                        if (state.view === 'table') state.search = e.target.value; else state.listSearch = e.target.value;
-                        render();
-                    });
-                    overlay.addEventListener('change', onChange);
-                    // Tastenkürzel des Spiels beim Tippen nicht auslösen
-                    ['keydown', 'keyup', 'keypress'].forEach(t => overlay.addEventListener(t, e => { if (e.key !== 'Escape') e.stopPropagation(); }));
-                    document.body.append(overlay);
-                    // Funkmeldungen kommen bis zu 4x je Sekunde: gebündelt neu zeichnen, nicht während eines Klicks
-                    let liveTimer = null, shown = Fleet.loaded;
-                    const live = () => {
-                        liveTimer = null;
-                        if (!overlay) return;
-                        if (overlay.querySelector('.so-body:active')) { liveTimer = setTimeout(live, 300); return; }
-                        render();
-                    };
-                    const off = Fleet.subscribe(() => {
-                        if (!shown) { shown = Fleet.loaded; render(); return; }
-                        if (!liveTimer) liveTimer = setTimeout(live, state.view === 'list' ? 3000 : 1000);
-                    });
-                    unsub = () => { off(); clearTimeout(liveTimer); };
-                    loadNames().then(render);
-                }
-                if (initial) Object.assign(state, initial);
-                render();
-            }
-            function close() {
-                if (busy) return;
-                if (unsub) { unsub(); unsub = null; }
-                overlay?.remove();
-                overlay = null;
-                state.selected.clear();
-            }
-            function showTable() { Object.assign(state, { view: 'table', listSearch: '' }); state.selected.clear(); render(); }
-            function showList(type, status) { Object.assign(state, { view: 'list', type, status, listSearch: '', listSort: 'caption', listDir: 1 }); state.selected.clear(); render(); }
-
-            // Links im Spiel-Fenster (Lightbox) öffnen; die Übersicht tritt so lange in den Hintergrund
-            function openInGame(href) {
-                if (typeof window.lightboxOpen === 'function') {
-                    overlay.classList.add('lsstb-so-low');
-                    window.lightboxOpen(href);
-                    const t = setInterval(() => {
-                        const lb = document.getElementById('lightbox_box');
-                        const visible = lb && lb.offsetParent !== null && getComputedStyle(lb).display !== 'none';
-                        if (!visible) { clearInterval(t); overlay?.classList.remove('lsstb-so-low'); }
-                    }, 500);
-                } else {
-                    window.open(href, '_blank');
-                }
-            }
-
-            // ---------- Daten ----------
-            function grouped() {
-                const types = new Map();   // typ -> { type, title, sub, fms: {s: [v]}, all: [v] }
-                Fleet.vehicles.forEach(v => {
-                    let g = types.get(v.vehicle_type);
-                    if (!g) {
-                        g = { type: v.vehicle_type, title: typeName(v.vehicle_type), fms: Object.fromEntries(STATUSES.map(s => [s, []])), all: [] };
-                        types.set(v.vehicle_type, g);
-                    }
-                    g.all.push(v);
-                    (g.fms[v.fms_show] || (g.fms[v.fms_show] = [])).push(v);
-                });
-                return [...types.values()];
-            }
-            function listVehicles() {
-                let list = [...Fleet.vehicles.values()];
-                if (state.type != null) list = list.filter(v => v.vehicle_type === state.type);
-                if (state.status) list = list.filter(v => v.fms_show === state.status);
-                return list;
-            }
-            const target = v => {
-                if (!v.target_type || !v.target_id) return { text: '', href: '' };
-                if (v.target_type === 'mission') {
-                    const cap = document.querySelector(`#mission_caption_${v.target_id}`)?.textContent.trim();
-                    return { text: cap || `Einsatz ${v.target_id}`, href: `/missions/${v.target_id}` };
-                }
-                return { text: buildingNames.get(v.target_id) || `Gebäude ${v.target_id}`, href: `/buildings/${v.target_id}` };
-            };
-
-            // ---------- Darstellung ----------
-            const arrow = (key, cur, dir) => key === cur ? `<span class="so-arrow">${dir > 0 ? '▲' : '▼'}</span>` : '';
-            function render() {
-                if (!overlay) return;
-                const body = overlay.querySelector('.so-body');
-                const title = overlay.querySelector('.so-head h3');
-                const search = overlay.querySelector('input[type=search]');
-                const scroll = body.scrollTop;
-                if (!Fleet.loaded) { title.textContent = 'Statusübersicht'; body.innerHTML = '<div class="so-msg">Fahrzeuge werden geladen …</div>'; return; }
-                if (state.view === 'table') {
-                    title.textContent = `Statusübersicht – ${fmt(Fleet.vehicles.size)} Fahrzeuge`;
-                    if (document.activeElement !== search) search.value = state.search;
-                    body.innerHTML = tableHtml();
-                } else {
-                    const what = state.type != null ? typeName(state.type) : 'Alle Fahrzeuge';
-                    const st = state.status ? ` · Status ${state.status} (${STATUS_TEXT[state.status]})` : '';
-                    title.textContent = `${what}${st}`;
-                    if (document.activeElement !== search) search.value = state.listSearch;
-                    body.innerHTML = listHtml();
-                }
-                body.scrollTop = scroll;
-            }
-
-            function tableHtml() {
-                const q = state.search.trim().toLowerCase();
-                let rows = grouped().filter(g => !q || g.title.toLowerCase().includes(q) || String(g.type) === q);
-                const val = g => state.sort === 'title' ? g.title.toLowerCase() : state.sort === 'sum' ? g.all.length : (g.fms[state.sort] || []).length;
-                rows.sort((a, b) => { const x = val(a), y = val(b); return (x < y ? -1 : x > y ? 1 : 0) * state.dir || a.title.localeCompare(b.title, 'de'); });
-                const sums = Object.fromEntries(STATUSES.map(s => [s, rows.reduce((t, g) => t + (g.fms[s] || []).length, 0)]));
-                const total = rows.reduce((t, g) => t + g.all.length, 0);
-                const cell = (n, type, s) => n
-                    ? `<span class="so-n" data-list="${type ?? ''}" data-status="${s}" title="Fahrzeuge anzeigen">${fmt(n)}</span>`
-                    : '<span class="so-z">0</span>';
-                const dist = STATUSES.filter(s => sums[s]).map(s =>
-                    `<i style="width:${(sums[s] / (total || 1) * 100).toFixed(2)}%;background:${COLOR[s]}" data-list="" data-status="${s}" title="Status ${s}: ${fmt(sums[s])} (${(sums[s] / (total || 1) * 100).toLocaleString('de-DE', { maximumFractionDigits: 1 })} %)"></i>`).join('');
-                const legend = STATUSES.filter(s => sums[s]).map(s =>
-                    `<span data-list="" data-status="${s}"><b style="color:${COLOR[s]}">■</b> S${s} ${(sums[s] / (total || 1) * 100).toLocaleString('de-DE', { maximumFractionDigits: 1 })} %</span>`).join('');
-                return `
-                    <div class="so-dist">${dist}</div><div class="so-legend">${legend}</div>
-                    <table>
-                        <thead><tr>
-                            <th class="l" data-sort="title">Fahrzeugtyp${arrow('title', state.sort, state.dir)}</th>
-                            ${STATUSES.map(s => `<th data-sort="${s}" title="Status ${s}: ${STATUS_TEXT[s]}"><span class="building_list_fms building_list_fms_${s}">${s}</span>${arrow(s, state.sort, state.dir)}</th>`).join('')}
-                            <th data-sort="sum">Summe${arrow('sum', state.sort, state.dir)}</th>
-                        </tr></thead>
-                        <tbody>${rows.map(g => `<tr>
-                            <td class="l"><span class="so-type" data-list="${g.type}" data-status="0" title="Alle Fahrzeuge dieses Typs">${esc(g.title)}</span></td>
-                            ${STATUSES.map(s => `<td>${cell((g.fms[s] || []).length, g.type, s)}</td>`).join('')}
-                            <td>${cell(g.all.length, g.type, 0)}</td>
-                        </tr>`).join('') || `<tr><td colspan="${STATUSES.length + 2}" class="so-msg">Kein Fahrzeugtyp passt zur Suche.</td></tr>`}</tbody>
-                        <tfoot><tr>
-                            <td class="l">Summe${q ? ' (gefiltert)' : ''}</td>
-                            ${STATUSES.map(s => `<td>${cell(sums[s], '', s)}</td>`).join('')}
-                            <td>${cell(total, '', 0)}</td>
-                        </tr></tfoot>
-                    </table>`;
-            }
-
-            function listHtml() {
-                const q = state.listSearch.trim().toLowerCase();
-                let list = listVehicles().map(v => ({ v, type: typeName(v.vehicle_type), building: buildingNames.get(v.building_id) || '', tgt: target(v) }));
-                if (q) list = list.filter(r => [r.v.caption, r.type, r.v.vehicle_type_caption, r.building, r.tgt.text, r.v.id].join(' ').toLowerCase().includes(q));
-                const key = { caption: r => (r.v.caption || '').toLowerCase(), type: r => r.type.toLowerCase(), fms: r => r.v.fms_show,
-                    building: r => r.building.toLowerCase(), target: r => r.tgt.text.toLowerCase() }[state.listSort] || (r => r.v.id);
-                list.sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * state.listDir || a.v.id - b.v.id; });
-                // Auswahl auf sichtbare Fahrzeuge begrenzen
-                const visible = new Set(list.map(r => r.v.id));
-                [...state.selected].forEach(id => { if (!visible.has(id)) state.selected.delete(id); });
-                const toggleable = list.filter(r => r.v.fms_real === 2 || r.v.fms_real === 6);
-                const sel = state.selected.size;
-                const selIds = [...state.selected];
-                const sel2 = selIds.filter(id => Fleet.vehicles.get(id)?.fms_real === 2).length;
-                const sel6 = selIds.filter(id => Fleet.vehicles.get(id)?.fms_real === 6).length;
-                const allOn = toggleable.length > 0 && toggleable.every(r => state.selected.has(r.v.id));
-                const th = (k, label) => `<th class="l" data-lsort="${k}">${label}${arrow(k, state.listSort, state.listDir)}</th>`;
-                return `
-                    <div class="so-bar">
-                        <button class="btn btn-default btn-xs" data-act="back">← Zur Übersicht</button>
-                        <span class="so-info">${fmt(list.length)} Fahrzeuge${sel ? ` · ${sel} ausgewählt` : ''}</span>
-                        ${sel ? `<button class="btn btn-default btn-xs" data-act="to6" ${sel2 ? '' : 'disabled'} title="Ausgewählte Fahrzeuge aus Status 2 außer Dienst stellen">${sel2} → Status 6</button>
-                                 <button class="btn btn-default btn-xs" data-act="to2" ${sel6 ? '' : 'disabled'} title="Ausgewählte Fahrzeuge aus Status 6 wieder in Dienst stellen">${sel6} → Status 2</button>
-                                 <button class="btn btn-link btn-xs" data-act="clearsel">Auswahl aufheben</button>` : ''}
-                        <span class="so-info" id="lsstb-so-progress"></span>
-                    </div>
-                    <table>
-                        <thead><tr>
-                            <th title="Alle in Status 2/6 auswählen"><input type="checkbox" data-selall ${allOn ? 'checked' : ''} ${toggleable.length ? '' : 'disabled'}></th>
-                            ${th('caption', 'Fahrzeug')}${th('type', 'Typ')}
-                            <th>Aktionen</th>
-                            <th data-lsort="fms">Status${arrow('fms', state.listSort, state.listDir)}</th>
-                            ${th('building', 'Wache')}${th('target', 'Ziel')}
-                        </tr></thead>
-                        <tbody>${list.map(({ v, type, building, tgt }) => {
-                            const canToggle = v.fms_real === 2 || v.fms_real === 6;
-                            return `<tr>
-                                <td><input type="checkbox" data-sel="${v.id}" ${state.selected.has(v.id) ? 'checked' : ''} ${canToggle ? '' : 'disabled title="Nur Fahrzeuge in Status 2 oder 6"'}></td>
-                                <td class="l"><a href="/vehicles/${v.id}" data-game="1">${esc(v.caption)}</a></td>
-                                <td class="l">${esc(type)}${v.vehicle_type_caption ? `<span class="so-sub">(${esc(v.vehicle_type_caption)})</span>` : ''}</td>
-                                <td class="so-act">
-                                    <a href="/vehicles/${v.id}/edit" data-game="1" class="btn btn-default btn-xs" title="Bearbeiten">✏</a>
-                                    <a href="/vehicles/${v.id}/zuweisung" data-game="1" class="btn btn-default btn-xs" title="Personal zuweisen">👥</a>
-                                </td>
-                                <td><span class="building_list_fms building_list_fms_${v.fms_real} ${canToggle ? 'so-toggle' : 'so-fixed'}" ${canToggle ? `data-toggle="${v.id}" title="Klick: auf Status ${v.fms_real === 2 ? 6 : 2} setzen"` : `title="${esc(STATUS_TEXT[v.fms_show] || '')}"`}>${v.fms_show}</span></td>
-                                <td class="l">${building ? `<a href="/buildings/${v.building_id}" data-game="1">${esc(building)}</a>` : `<span class="so-muted">${v.building_id}</span>`}</td>
-                                <td class="l">${tgt.href ? `<a href="${tgt.href}" data-game="1">${esc(tgt.text)}</a>` : ''}</td>
-                            </tr>`;
-                        }).join('') || '<tr><td colspan="7" class="so-msg">Keine Fahrzeuge.</td></tr>'}</tbody>
-                    </table>`;
-            }
-
-            // ---------- Aktionen ----------
-            async function setFms(ids, to) {
-                if (busy || !ids.length) return;
-                busy = true;
-                const prog = () => overlay?.querySelector('#lsstb-so-progress');
-                let ok = 0, fail = 0;
-                for (const id of ids) {
-                    if (!overlay) break;
-                    const p = prog(); if (p) p.textContent = `Setze Status ${to}: ${ok + fail + 1} / ${ids.length} …`;
-                    try {
-                        const r = await ctx.http.request(`/vehicles/${id}/set_fms/${to}`);
-                        if (!r.ok) throw new Error('HTTP ' + r.status);
-                        Fleet.setLocal(id, to);
-                        ok++;
-                    } catch (e) { fail++; ctx.warn('Status setzen fehlgeschlagen', id, e); }
-                    if (ids.length > 1) await new Promise(r => setTimeout(r, 150));
-                }
-                busy = false;
-                state.selected.clear();
-                render();
-                const p = prog(); if (p) p.textContent = `${ok} auf Status ${to} gesetzt${fail ? `, ${fail} fehlgeschlagen` : ''}.`;
-            }
-
-            function onClick(e) {
-                if (e.target === overlay) { close(); return; }
-                if (e.target.closest('.so-x')) { close(); return; }
-                const a = e.target.closest('a[data-game]');
-                if (a) { e.preventDefault(); openInGame(a.getAttribute('href')); return; }
-                const tog = e.target.closest('[data-toggle]');
-                if (tog) { const v = Fleet.vehicles.get(Number(tog.dataset.toggle)); if (v) setFms([v.id], v.fms_real === 2 ? 6 : 2); return; }
-                const lst = e.target.closest('[data-list]');
-                if (lst) { showList(lst.dataset.list === '' ? null : Number(lst.dataset.list), Number(lst.dataset.status) || 0); return; }
-                const srt = e.target.closest('[data-sort]');
-                if (srt) { const k = /^\d+$/.test(srt.dataset.sort) ? Number(srt.dataset.sort) : srt.dataset.sort;
-                    state.dir = state.sort === k ? -state.dir : (k === 'title' ? 1 : -1); state.sort = k; render(); return; }
-                const ls = e.target.closest('[data-lsort]');
-                if (ls) { const k = ls.dataset.lsort; state.listDir = state.listSort === k ? -state.listDir : 1; state.listSort = k; render(); return; }
-                const act = e.target.closest('[data-act]');
-                if (act) {
-                    const ids = [...state.selected];
-                    if (act.dataset.act === 'back') showTable();
-                    else if (act.dataset.act === 'clearsel') { state.selected.clear(); render(); }
-                    else if (act.dataset.act === 'to6') setFms(ids.filter(id => Fleet.vehicles.get(id)?.fms_real === 2), 6);
-                    else if (act.dataset.act === 'to2') setFms(ids.filter(id => Fleet.vehicles.get(id)?.fms_real === 6), 2);
-                }
-            }
-            function onChange(e) {
-                const t = e.target;
-                if (t.matches('[data-sel]')) { const id = Number(t.dataset.sel); t.checked ? state.selected.add(id) : state.selected.delete(id); render(); }
-                else if (t.matches('[data-selall]')) {
-                    listVehicles().filter(v => v.fms_real === 2 || v.fms_real === 6).forEach(v => { t.checked ? state.selected.add(v.id) : state.selected.delete(v.id); });
-                    // Suche berücksichtigen: render() entfernt nicht sichtbare wieder
-                    render();
-                }
-            }
-            ctx.on(document, 'keydown', e => {
-                if (e.key !== 'Escape' || !overlay || overlay.classList.contains('lsstb-so-low')) return;
-                if (state.view === 'list') showTable(); else close();
-            });
-            ctx.on(window, 'lsstb:status-overview', e => {
-                const s = Number(e.detail?.status) || 0, type = e.detail?.type ?? null;
-                open(s || type !== null ? { view: 'list', type, status: s, listSearch: '', listSort: 'caption', listDir: 1 } : { view: 'table' });
-            });
-
-            // ---------- Menüeintrag (unter dem Toolbox-Eintrag) ----------
-            function ensureMenu() {
-                if (document.getElementById('lsstb-so-menu')) return;
-                const after = document.getElementById('lsstb-menu-item');
-                if (!after) return;
-                const li = after.cloneNode(false);
-                li.id = 'lsstb-so-menu';
-                const a = document.createElement('a');
-                a.href = '#';
-                a.className = (document.getElementById('lsstb-menu-link')?.className) || '';
-                a.textContent = '📊 Statusübersicht';
-                a.addEventListener('click', e => { e.preventDefault(); open({ view: 'table' }); });
-                li.append(a);
-                after.after(li);
-            }
-            ensureMenu();
-            ctx.interval(ensureMenu, 2000);
-
-            ctx.onCleanup(() => {
-                busy = false;
-                close();
-                document.getElementById('lsstb-so-menu')?.remove();
-            });
-            return { open };
         },
     });
 
@@ -14828,258 +14449,851 @@ h3 { font-size: 16px; margin: 0 0 4px; }
     });
 
     // ======================================================================
-    // MODUL 26: Dashboard (Gebäude, Fahrzeuge, Personal)
-    // Herkunft: Idee nach der "Zusammenfassung" im Dashboard des LSS-Manager V4 (LSS-Manager-Team,
-    //   https://github.com/LSS-Manager, Lizenz CC BY-NC-SA 4.0). Danke! Der Code hier ist eigenständig geschrieben.
+    // MODUL 26: Dashboard (Zusammenfassung, Statusübersicht, Gebäudeübersicht)
+    // Herkunft: Nachbau des Dashboards aus dem LSS-Manager V4 (LSS-Manager-Team, https://github.com/LSS-Manager/LSSM-V.4). Danke!
+    //   Dieses Modul steht deshalb wie das Original unter CC BY-NC-SA 4.0, siehe LIZENZEN oben.
     // ======================================================================
     // KURZ ERKLÄRT
-    //   Was es tut:   Zeigt auf einen Blick, wie viele Gebäude, Fahrzeuge und wie viel Personal du hast, getrennt nach Feuerwehr, Rettungsdienst usw.
-    //                 Klick auf einen Gebäudetyp: welche Fahrzeuge dort stehen. Klick auf einen Fahrzeugtyp: Fahrzeugliste der Statusübersicht.
-    //   Wann es lädt: Erst beim Öffnen.
+    //   Was es tut:   Zeigt Gebäude und Fahrzeuge in Diagrammen, eine Tabelle Fahrzeugtyp × Status mit Fahrzeuglisten (S2/S6 umschaltbar,
+    //                 auch für mehrere auf einmal) und alle Gebäude mit ihren Ausbauten.
+    //   Wann es lädt: Erst beim Öffnen. Die Diagramme (Highcharts) kommen von cdn.jsdelivr.net.
     //   Braucht:      Gemeinsamer Fahrzeugbestand (Fleet), Gebäudeliste, Typlisten der LSSM-API.
-    //   Anpassbar:    AREAS und TOP (Suche nach "★ ANPASSBAR")
+    //   Anpassbar:    nichts im Code
     register({
         id: 'zusammenfassung',       // alte Kennung behalten, sonst geht die Ein/Aus-Einstellung verloren
         name: 'Dashboard',
-        description: 'Überblick über Gebäude, Fahrzeuge, Personal, Löschwasser und Schaum nach Bereichen. Klick auf einen Gebäudetyp zeigt die Fahrzeuge dort.',
-        where: 'Hauptseite (Spielmenü)',
+        description: 'Zusammenfassung mit Diagrammen, Statusübersicht mit Fahrzeuglisten (S2/S6 umschaltbar) und Gebäudeübersicht mit Ausbauten.',
+        where: 'Hauptseite (Spielmenü und Statuszähler)',
+        standalone: '#lssdb-menu',
         match: loc => IS_TOP && loc.pathname === '/',
 
         init(ctx) {
-            const OV = 'lsstb-zf', MENU = 'lsstb-zf-menu';
-            // ★ ANPASSBAR: Bereiche: Name, Farbe hell, Farbe dunkel, Gebäudetypen (Nummern des Spiels). Was nirgends steht, landet unter "Sonstiges".
-            const AREAS = [
-                ['Feuerwehr', '#cf3a34', '#e0564f', [0, 1, 18]],
-                ['Rettungsdienst', '#d97706', '#d9822b', [2, 3, 5, 12, 20, 21]],
-                ['Polizei', '#1f8a4c', '#36a368', [6, 8, 11, 13, 17, 19, 24, 29]],
-                ['THW', '#2a62c9', '#5b8def', [9, 10]],
-                ['Wasserrettung', '#0e94a6', '#22a3b5', [15]],
-                ['Bergrettung', '#8a6420', '#a8843f', [25]],
-                ['Seenotrettung', '#7a4fc4', '#9a78e0', [26, 27, 28]],
-                ['Sonstiges', '#6b7280', '#9aa1ab', []],
-            ];
-            // ★ ANPASSBAR: So viele Fahrzeugtypen zeigt jeder Bereich, bevor der Rest unter "Weitere" zusammengefasst wird.
-            const TOP = 7;
-
-            const OTHER = AREAS.length - 1;
-            const areaOfBuilding = type => { const i = AREAS.findIndex(a => a[3].includes(Number(type))); return i < 0 ? OTHER : i; };
-            // Bereich eines Fahrzeugtyps aus den Wachen, auf denen er stehen darf. So werden auch neue Fahrzeugtypen von selbst einsortiert.
-            function areaOfVehicle(type) {
-                const at = vehicleTypes[type]?.possibleBuildings || [];
-                if (!at.length) return OTHER;
-                if (at.includes(15)) return areaOfBuilding(15);                     // Taucher, Boote: auch auf Feuerwachen erlaubt
-                if (at.includes(2)) return areaOfBuilding(2);                       // RTW, NEF …: ebenso
-                return areaOfBuilding(at[0]);
-            }
-            const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-            const fmt = n => Math.round(n).toLocaleString('de-DE');
-            const pct = n => (n * 100).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' %';
-
-            let overlay = null, unsub = null, buildings = null, failed = '';
-            let vehicleTypes = {}, buildingTypes = {};
-            let picked = null;                    // angeklickter Gebäudetyp
-            const opened = new Set();             // Bereiche, die alle Fahrzeugtypen zeigen
-            const vehicleName = t => vehicleTypes[t]?.caption || `Typ ${t}`;
-            const buildingName = t => buildingTypes[t]?.caption || `Gebäudetyp ${t}`;
-
-            ctx.addStyle(`
-                #${OV} { --bg:#fff; --ink:#222; --soft:#666; --line:rgba(0,0,0,.14); --card:#f6f6f6;
-                    position:fixed; inset:0; z-index:9990; background:rgba(0,0,0,.55); display:flex; align-items:center; justify-content:center; }
-                body.dark #${OV} { --bg:#2b2b2b; --ink:#e4e4e4; --soft:#aaa; --line:rgba(255,255,255,.16); --card:#343434; }
-                ${AREAS.map(([, light, dark], i) => `#${OV} .zf-a${i} { --c:${light}; } body.dark #${OV} .zf-a${i} { --c:${dark}; }`).join('\n')}
-                #${OV} .zf-box { width:96vw; height:94vh; display:flex; flex-direction:column; overflow:hidden; border-radius:6px;
-                    background:var(--bg); color:var(--ink); font-size:13px; box-shadow:0 4px 24px rgba(0,0,0,.5); }
-                #${OV} .zf-head { display:flex; align-items:center; padding:10px 14px; border-bottom:1px solid var(--line); }
-                #${OV} .zf-head h3 { flex:1; margin:0; font-size:16px; color:inherit; }
-                #${OV} button { font:inherit; color:inherit; background:none; border:0; padding:0; text-align:left; }
-                #${OV} button:not(:disabled) { cursor:pointer; }
-                #${OV} button:focus-visible { outline:2px solid #2a78d6; outline-offset:1px; }
-                #${OV} .zf-x { font-size:22px; line-height:1; padding:0 4px; opacity:.7; }
-                #${OV} .zf-body { flex:1; overflow:auto; padding:14px; }
-                #${OV} .zf-figures { display:grid; grid-template-columns:repeat(auto-fit, minmax(135px, 1fr)); gap:10px; }
-                #${OV} .zf-figures > div { padding:8px 12px; border-radius:5px; background:var(--card); }
-                #${OV} .zf-figures b { display:block; font-size:21px; line-height:1.25; white-space:nowrap; }
-                #${OV} .zf-soft, #${OV} .zf-figures span { color:var(--soft); }
-                #${OV} h4 { margin:20px 0 8px; font-size:15px; color:inherit; }
-                #${OV} h4 small { font-size:12px; color:var(--soft); margin-left:6px; }
-                #${OV} .zf-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap:12px; align-items:start; }
-                #${OV} .zf-card { padding:10px 12px; border-radius:5px; background:var(--card); border-top:3px solid var(--c); min-width:0; }
-                #${OV} .zf-card h5 { display:flex; justify-content:space-between; margin:0 0 6px; font-size:14px; font-weight:bold; color:inherit; }
-                #${OV} .zf-row { display:grid; width:100%; grid-template-columns:minmax(0, 1fr) auto; gap:0 8px; padding:3px 4px; border-radius:3px; }
-                #${OV} .zf-row span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-                #${OV} .zf-row b { font-weight:normal; font-variant-numeric:tabular-nums; }
-                #${OV} .zf-row i { grid-column:1 / -1; height:6px; min-width:2px; border-radius:0 3px 3px 0; background:var(--c); }
-                #${OV} button.zf-row:hover:not(:disabled), #${OV} .zf-row.zf-on, #${OV} .zf-row.zf-hit { background:rgba(128,128,128,.25); }
-                #${OV} .zf-type { grid-template-columns:11px minmax(0, 1fr) auto auto; align-items:center; }
-                #${OV} .zf-type i { grid-column:auto; width:11px; height:11px; border-radius:2px; }
-                #${OV} .zf-type em { min-width:46px; text-align:right; font-style:normal; color:var(--soft); font-variant-numeric:tabular-nums; }
-                #${OV} .zf-ring { display:block; width:150px; height:150px; margin:4px auto 10px; }
-                #${OV} .zf-ring path { stroke:var(--card); stroke-width:2; }
-                #${OV} .zf-ring path.zf-hit { opacity:.65; }
-                #${OV} .zf-ring text { fill:var(--ink); font-size:30px; font-weight:bold; text-anchor:middle; dominant-baseline:central; }
-                #${OV} .zf-more { margin:6px 4px 0; text-decoration:underline; color:var(--soft); }
-                #${OV} .zf-drill { margin-top:12px; }
-                #${OV} .zf-drill .zf-list { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap:2px 16px; }
-                #${OV} .zf-msg { padding:24px; text-align:center; }
-            `);
-
-            // ---------- Daten ----------
-            const count = (list, key) => {
-                const m = new Map();
-                list.forEach(x => { const k = key(x); m.set(k, (m.get(k) || 0) + 1); });
-                return [...m].map(([type, n]) => ({ type, n })).sort((a, b) => b.n - a.n || a.type - b.type);
+            const BUILDING_CATEGORIES = {
+                Feuerwehr: { color: '#ff2d2d', buildings: [0, 1, 18] },
+                Rettungsdienst: { color: '#ffa500', buildings: [2, 3, 5, 12, 15, 20, 21, 25] },
+                Polizei: { color: '#00ac00', buildings: [6, 8, 11, 13, 17, 19, 24, 29] },
+                THW: { color: '#0000ff', buildings: [9, 10] },
+                Seenotrettung: { color: '#87530a', buildings: [26, 27, 28] },
+                Sonstiges: { color: '#02a18c', buildings: [4, 7, 14, 16, 22, 23] },
             };
-            // [{ type, n }] -> je Bereich { i, sum, rows }, leere Bereiche fallen weg
-            const byArea = (rows, areaOf) => AREAS.map((_, i) => {
-                const own = rows.filter(r => areaOf(r.type) === i);
-                return { i, rows: own, sum: own.reduce((s, r) => s + r.n, 0) };
-            }).filter(a => a.sum);
+            const VEHICLE_CATEGORIES = {
+                Feuerwehr: { color: '#ff2d2d', vehicles: {
+                    Löschfahrzeuge: [0, 1, 6, 7, 8, 9, 30, 37, 88, 89, 90],
+                    Tanklöschfahrzeuge: [17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 87, 121],
+                    Schlauchwagen: [11, 13, 14, 15, 16],
+                    Sonderfahrzeuge: [2, 3, 4, 5, 10, 12, 27, 33, 34, 36, 53, 57, 114, 118, 120, 126, 128, 129, 166, 167, 185],
+                    'WLF & Abrollbehälter': [46, 47, 48, 49, 54, 62, 71, 77, 78, 108, 116, 117, 119, 142, 169, 170, 178, 179, 180],
+                    Anhänger: [115, 143, 168, 186],
+                    Flughafenfeuerwehr: [75, 76],
+                    Werkfeuerwehr: [83, 84, 85, 86],
+                    Logistikfahrzeuge: [104, 105, 106, 107],
+                    Netzersatzanlagen: [111, 113],
+                    Verpflegung: [138, 139, 140, 141],
+                    Bahnrettung: [162, 163, 164],
+                    'Wald- und Vegetationsbrandbekämpfung': [187, 188, 189, 190, 191, 192],
+                } },
+                Rettungsdienst: { color: '#ffa500', vehicles: {
+                    Rettungsdienstfahrzeuge: [28, 29, 55, 56, 73, 74, 97],
+                    Rettungshubschrauber: [31, 157, 193],
+                    KTW: [38],
+                    'SEG-Fahrzeuge': [58, 59, 60],
+                    Rettungshundefahrzeuge: [91],
+                    Drohne: [127],
+                    'BT & VPF': [130, 131, 132, 133],
+                    Bergrettung: [149, 150, 151, 152, 153, 154, 155, 156, 157, 158],
+                    TeSi: [171, 172, 173, 174, 175],
+                } },
+                Polizei: { color: '#00ac00', vehicles: {
+                    Funkstreifenwagen: [32, 95, 98, 103, 184],
+                    'Bereitschaftspolizei-Fahrzeuge': [35, 50, 51, 52, 72, 165],
+                    Polizeihubschrauber: [61, 96, 156],
+                    SEK: [79, 80],
+                    MEK: [81, 82],
+                    Diensthunde: [94],
+                    Reiterstaffel: [134, 135, 136, 137],
+                } },
+                THW: { color: '#0000ff', vehicles: {
+                    GKW: [39],
+                    Notversorgung: [41, 110],
+                    Zugtrupp: [40],
+                    'Fachgruppe Räumen': [42, 43, 44, 45],
+                    'Fachgruppe Ortung': [92, 93],
+                    'Fachgruppe Wasserschaden/Pumpen': [100, 101, 102, 123],
+                    'Schwere Bergung': [109],
+                    Netzersatzanlagen: [112, 122],
+                    'MTW-OV': [124],
+                    'Tr UL': [125],
+                    'Fachzug Führung und Kommunikation': [144, 145, 146, 147, 148],
+                    'Logistik-Verpflegung': [176, 177, 178],
+                    'Fachgruppe Brückenbau': [181, 182, 183],
+                } },
+                Wasserrettung: { color: '#02a18c', vehicles: {
+                    'Rettungsdienst & Feuerwehr': [63, 64, 70],
+                    THW: [65, 66, 67, 68, 69],
+                } },
+                Seenotrettung: { color: '#ac640a', vehicles: {
+                    Boote: [159, 160],
+                    Hubschrauber: [161],
+                } },
+            };
+
+            // Wie viele Gebäude möglich sind. n = Zahl aller eigenen Gebäude
+            const per25 = n => (n < 125 ? 4 : Math.floor(n / 25));
+            const MAX_BUILDINGS = { 5: per25, 7: n => Math.floor(n / 10) + 1, 13: per25, 14: () => 1 };
+            // Wie viele Ausbauten möglich sind, wenn es nicht einfach "je Gebäude" ist. Schlüssel: Gebäudetyp_Ausbau, c(typ) = Zahl der Gebäude
+            const tenth = (a, b) => c => Math.floor((c(a) + c(b)) / 10);
+            const MAX_EXTENSIONS = {
+                '0_8': tenth(0, 18), '0_9': tenth(0, 18), '18_8': tenth(0, 18), '2_0': tenth(2, 20), '6_14': tenth(6, 19), '6_15': tenth(6, 19),
+                '4_9': c => Math.floor(c(4) / 5), '16_10': c => Math.floor(c(16) / 5),
+            };
+            const STATUS_COLORS = { 1: '#5a97f3', 2: '#77dc81', 3: '#f3d470', 4: '#f58558', 5: '#ff0000', 6: '#000000', 7: '#ff8600', 9: '#f3d470' };
+            // Font Awesome Free 6: [Breite, Pfad]
+            const ICONS = {
+                'building': [384, 'M48 0C21.5 0 0 21.5 0 48L0 464c0 26.5 21.5 48 48 48l96 0 0-80c0-26.5 21.5-48 48-48s48 21.5 48 48l0 80 96 0c26.5 0 48-21.5 48-48l0-416c0-26.5-21.5-48-48-48L48 0zM64 240c0-8.8 7.2-16 16-16l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32zm112-16l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32c0-8.8 7.2-16 16-16zm80 16c0-8.8 7.2-16 16-16l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32zM80 96l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32c0-8.8 7.2-16 16-16zm80 16c0-8.8 7.2-16 16-16l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32zM272 96l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32c0-8.8 7.2-16 16-16z'],
+                'chart-pie': [576, 'M304 240l0-223.4c0-9 7-16.6 16-16.6C443.7 0 544 100.3 544 224c0 9-7.6 16-16.6 16L304 240zM32 272C32 150.7 122.1 50.3 239 34.3c9.2-1.3 17 6.1 17 15.4L256 288 412.5 444.5c6.7 6.7 6.2 17.7-1.5 23.1C371.8 495.6 323.8 512 272 512C139.5 512 32 404.6 32 272zm526.4 16c9.3 0 16.6 7.8 15.4 17c-7.7 55.9-34.6 105.6-73.9 142.3c-6 5.6-15.4 5.2-21.2-.7L320 288l238.4 0z'],
+                'check': [448, 'M438.6 105.4c12.5 12.5 12.5 32.8 0 45.3l-256 256c-12.5 12.5-32.8 12.5-45.3 0l-128-128c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0L160 338.7 393.4 105.4c12.5-12.5 32.8-12.5 45.3 0z'],
+                'chevron-up': [512, 'M233.4 105.4c12.5-12.5 32.8-12.5 45.3 0l192 192c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L256 173.3 86.6 342.6c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3l192-192z'],
+                'compress': [448, 'M160 64c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 64-64 0c-17.7 0-32 14.3-32 32s14.3 32 32 32l96 0c17.7 0 32-14.3 32-32l0-96zM32 320c-17.7 0-32 14.3-32 32s14.3 32 32 32l64 0 0 64c0 17.7 14.3 32 32 32s32-14.3 32-32l0-96c0-17.7-14.3-32-32-32l-96 0zM352 64c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 96c0 17.7 14.3 32 32 32l96 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l-64 0 0-64zM320 320c-17.7 0-32 14.3-32 32l0 96c0 17.7 14.3 32 32 32s32-14.3 32-32l0-64 64 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l-96 0z'],
+                'expand': [448, 'M32 32C14.3 32 0 46.3 0 64l0 96c0 17.7 14.3 32 32 32s32-14.3 32-32l0-64 64 0c17.7 0 32-14.3 32-32s-14.3-32-32-32L32 32zM64 352c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 96c0 17.7 14.3 32 32 32l96 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l-64 0 0-64zM320 32c-17.7 0-32 14.3-32 32s14.3 32 32 32l64 0 0 64c0 17.7 14.3 32 32 32s32-14.3 32-32l0-96c0-17.7-14.3-32-32-32l-96 0zM448 352c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 64-64 0c-17.7 0-32 14.3-32 32s14.3 32 32 32l96 0c17.7 0 32-14.3 32-32l0-96z'],
+                'pencil': [512, 'M410.3 231l11.3-11.3-33.9-33.9-62.1-62.1L291.7 89.8l-11.3 11.3-22.6 22.6L58.6 322.9c-10.4 10.4-18 23.3-22.2 37.4L1 480.7c-2.5 8.4-.2 17.5 6.1 23.7s15.3 8.5 23.7 6.1l120.3-35.4c14.1-4.2 27-11.8 37.4-22.2L387.7 253.7 410.3 231zM160 399.4l-9.1 22.7c-4 3.1-8.5 5.4-13.3 6.9L59.4 452l23-78.1c1.4-4.9 3.8-9.4 6.9-13.3l22.7-9.1 0 32c0 8.8 7.2 16 16 16l32 0zM362.7 18.7L348.3 33.2 325.7 55.8 314.3 67.1l33.9 33.9 62.1 62.1 33.9 33.9 11.3-11.3 22.6-22.6 14.5-14.5c25-25 25-65.5 0-90.5L453.3 18.7c-25-25-65.5-25-90.5 0zm-47.4 168l-144 144c-6.2 6.2-16.4 6.2-22.6 0s-6.2-16.4 0-22.6l144-144c6.2-6.2 16.4-6.2 22.6 0s6.2 16.4 0 22.6z'],
+                'sort-down': [320, 'M182.6 470.6c-12.5 12.5-32.8 12.5-45.3 0l-128-128c-9.2-9.2-11.9-22.9-6.9-34.9s16.6-19.8 29.6-19.8l256 0c12.9 0 24.6 7.8 29.6 19.8s2.2 25.7-6.9 34.9l-128 128z'],
+                'sort-up': [320, 'M182.6 41.4c-12.5-12.5-32.8-12.5-45.3 0l-128 128c-9.2 9.2-11.9 22.9-6.9 34.9s16.6 19.8 29.6 19.8l256 0c12.9 0 24.6-7.8 29.6-19.8s2.2-25.7-6.9-34.9l-128-128z'],
+                'sort': [320, 'M137.4 41.4c12.5-12.5 32.8-12.5 45.3 0l128 128c9.2 9.2 11.9 22.9 6.9 34.9s-16.6 19.8-29.6 19.8L32 224c-12.9 0-24.6-7.8-29.6-19.8s-2.2-25.7 6.9-34.9l128-128zm0 429.3l-128-128c-9.2-9.2-11.9-22.9-6.9-34.9s16.6-19.8 29.6-19.8l256 0c12.9 0 24.6 7.8 29.6 19.8s2.2 25.7-6.9 34.9l-128 128c-12.5 12.5-32.8 12.5-45.3 0z'],
+                'users': [640, 'M144 0a80 80 0 1 1 0 160A80 80 0 1 1 144 0zM512 0a80 80 0 1 1 0 160A80 80 0 1 1 512 0zM0 298.7C0 239.8 47.8 192 106.7 192l42.7 0c15.9 0 31 3.5 44.6 9.7c-1.3 7.2-1.9 14.7-1.9 22.3c0 38.2 16.8 72.5 43.3 96c-.2 0-.4 0-.7 0L21.3 320C9.6 320 0 310.4 0 298.7zM405.3 320c-.2 0-.4 0-.7 0c26.6-23.5 43.3-57.8 43.3-96c0-7.6-.7-15-1.9-22.3c13.6-6.3 28.7-9.7 44.6-9.7l42.7 0C592.2 192 640 239.8 640 298.7c0 11.8-9.6 21.3-21.3 21.3l-213.3 0zM224 224a96 96 0 1 1 192 0 96 96 0 1 1 -192 0zM128 485.3C128 411.7 187.7 352 261.3 352l117.3 0C452.3 352 512 411.7 512 485.3c0 14.7-11.9 26.7-26.7 26.7l-330.7 0c-14.7 0-26.7-11.9-26.7-26.7z'],
+                'xmark': [384, 'M342.6 150.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0L192 210.7 86.6 105.4c-12.5-12.5-32.8-12.5-45.3 0s-12.5 32.8 0 45.3L146.7 256 41.4 361.4c-12.5 12.5-12.5 32.8 0 45.3s32.8 12.5 45.3 0L192 301.3 297.4 406.6c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L237.3 256 342.6 150.6z'],
+            };
+
+            // ---------- Daten: alles aus dem gemeinsamen Kern der Toolbox ----------
+            const D = { buildings: [], byId: new Map(), bTypes: {}, vTypes: {}, vehicles: Fleet.vehicles };
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
+            const byCaption = (a, b) => (a.caption < b.caption ? -1 : a.caption > b.caption ? 1 : 0);
+            const num = n => Number(n).toLocaleString('de-DE');
+            const vName = t => D.vTypes[t]?.caption ?? `Fahrzeugtyp ${t}`;
+            const bName = t => D.bTypes[t]?.caption ?? `Gebäudetyp ${t}`;
+            const vColor = t => D.vTypes[t]?.color ?? '#808080';
+            const bColor = t => D.bTypes[t]?.color ?? '#808080';
+            const ofType = t => D.buildings.filter(b => b.building_type === t);
+            const isDispatch = t => !!D.bTypes[t]?.isDispatchCenter;
+            let bCats = {}, vCats = {};
+            let onStatus = null;                                         // Reiter, der bei neuen Status neu zeichnet
+            let onBack = null;                                           // Esc geht zuerst hierhin zurück, statt das Fenster zu schließen
+            let startStatus = 0;                                         // vom Statuszähler: gleich die Liste dieses Status zeigen
 
             async function load() {
-                failed = '';
-                const names = (p, use) => p.then(use).catch(e => ctx.warn('Typnamen nicht ladbar', e));
-                await Promise.all([
-                    names(ctx.api.lssmVehicles(), d => { vehicleTypes = d || {}; }),
-                    names(ctx.api.lssmBuildings(), d => { buildingTypes = d || {}; }),
-                    ctx.api.buildings().then(d => { buildings = d; }),
-                    Fleet.load(),
-                ]).catch(e => { failed = 'Die Daten ließen sich nicht laden. Bitte schließen und später noch einmal öffnen.'; ctx.error('Laden fehlgeschlagen', e); });
+                const [buildings, bTypes, vTypes] = await Promise.all([ctx.api.buildings(), ctx.api.lssmBuildings(), ctx.api.lssmVehicles(), Fleet.load()]);
+                Object.assign(D, { buildings, bTypes, vTypes, byId: new Map(buildings.map(b => [b.id, b])) });
+                // Neue Typen, die noch in keiner Kategorie stehen, sollen nicht einfach fehlen
+                bCats = structuredClone(BUILDING_CATEGORIES);
+                vCats = structuredClone(VEHICLE_CATEGORIES);
+                const knownB = new Set(Object.values(bCats).flatMap(c => c.buildings));
+                const knownV = new Set(Object.values(vCats).flatMap(c => Object.values(c.vehicles).flat()));
+                bCats.Sonstiges.buildings.push(...new Set(buildings.map(b => b.building_type).filter(t => !knownB.has(t))));
+                const newV = [...new Set([...D.vehicles.values()].map(v => v.vehicle_type).filter(t => !knownV.has(t)))];
+                if (newV.length) vCats.Sonstige = { vehicles: { Sonstige: newV }, color: '#808080' };
+            }
+            // Der Bestand hat sich geändert (Funk oder neu geladen): sichtbare Status sofort anpassen, den Reiter gebündelt
+            function onFleet() {
+                document.querySelectorAll('.lssdb [data-fms]').forEach(el => {
+                    const v = D.vehicles.get(Number(el.dataset.fms));
+                    if (!v) return;
+                    el.className = `building_list_fms building_list_fms_${v.fms_real}`;
+                    el.textContent = v.fms_show;
+                    el.title = fmsTitle(v);
+                });
+                onStatus?.();
+            }
+            async function command(url) {
+                const res = await ctx.http.request(url);
+                if (!res.ok) throw new Error('HTTP ' + res.status);
             }
 
-            // ---------- Darstellung ----------
-            // Farbton eines Ringstücks: das größte ist kräftig, kleinere werden heller
-            const shade = (k, all) => `color-mix(in srgb, var(--c) ${Math.round(100 - 65 * k / Math.max(1, all - 1))}%, var(--card))`;
-            function ring(parts, sum, name) {
-                const at = (share, r) => { const w = share * 2 * Math.PI; return `${(r * Math.sin(w)).toFixed(2)} ${(-r * Math.cos(w)).toFixed(2)}`; };
-                let from = 0;
-                const paths = parts.map((p, k) => {
-                    const share = p.n / sum, to = from + share, big = share > .5 ? 1 : 0;
-                    const d = share > .9999
-                        ? 'M0 -98A98 98 0 1 1 0 98A98 98 0 1 1 0 -98ZM0 -60A60 60 0 1 0 0 60A60 60 0 1 0 0 -60Z'
-                        : `M${at(from, 98)}A98 98 0 ${big} 1 ${at(to, 98)}L${at(to, 60)}A60 60 0 ${big} 0 ${at(from, 60)}Z`;
-                    from = to;
-                    return `<path d="${d}" data-k="${k}" style="fill:${shade(k, parts.length)}"><title>${esc(p.name)}: ${fmt(p.n)} (${pct(share)})</title></path>`;
-                }).join('');
-                return `<svg class="zf-ring" viewBox="-100 -100 200 200" role="img" aria-label="${esc(name)}: ${fmt(sum)} Fahrzeuge nach Typ">${paths}<text>${fmt(sum)}</text></svg>`;
+            // Highcharts erst bei Bedarf laden. Die Prüfsummen stellen sicher, dass genau diese Dateien ausgeführt werden.
+            const HC_FILES = [
+                ['highcharts', 'sha384-jJK7kyTRzM0l/VxRiMUhTwDbneAW95K+ZtWiHu9/MBy5Ou/3zfllx8tKhDZrpgQl'],
+                ['highcharts-more', 'sha384-lFHKhpGfkNHzLQrV8PiFQz4W8YQwYRjzZeQXPsP479susnu4JttPMwxovggemCK3'],
+                ['modules/drilldown', 'sha384-nlw4vhx4JPhr4t6+aoY6L6DV88Ln0cLjSZUvDO4be8naRtr4r1QhBJziG3WlWx4S'],
+                ['modules/sunburst', 'sha384-wQvh4Gn2pVpJNmMkjmm+lz488BluJ4eT3SgfYPshJ3XE42Qdj2nQnOjKJBuMFFob'],
+                ['modules/exporting', 'sha384-SuM4KBKHP02OCl64OV7HllTDwHHf/D17pS6GN+WSmoo6TuIr6T6jcllg1xq6UsR3'],
+                ['modules/export-data', 'sha384-sgIbYDFQplzwU/yGb2tyg1PadlM46w+Ii8IY/E/+C4tqNPUeZigV7++0SWBG4jhB'],
+                ['modules/offline-exporting', 'sha384-TH6Z7oCfWAXBipKDt6Z6UatbIz3Znu3qWFK1rRm1uztloFU+mrUUwyVkP/26VqG3'],
+            ];
+            let hcLoading = null;
+            function loadHighcharts() {
+                return hcLoading ||= (async () => {
+                    const before = window.Highcharts;                    // ein Highcharts des Spiels oder anderer Scripte bleibt unberührt
+                    window.Highcharts = undefined;
+                    let own;
+                    try {
+                        for (const [file, integrity] of HC_FILES) {
+                            await new Promise((ok, fail) => {
+                                const s = Object.assign(document.createElement('script'), { src: `https://cdn.jsdelivr.net/npm/highcharts@11.4.9/${file}.js`, integrity, crossOrigin: 'anonymous' });
+                                s.onload = () => { s.remove(); ok(); };
+                                s.onerror = () => { s.remove(); fail(new Error('Highcharts nicht ladbar: ' + file)); };
+                                document.head.append(s);
+                            });
+                        }
+                        own = window.Highcharts;
+                        if (!own) throw new Error('Highcharts nicht verfügbar');
+                    } finally {
+                        if (before) window.Highcharts = before; else delete window.Highcharts;
+                    }
+                    own.setOptions({
+                        accessibility: { enabled: false },
+                        chart: { style: { fontSize: '14px' } },          // Das Spiel setzt die Grundschrift auf 10 px, damit wäre alles winzig
+                        lang: {
+                            contextButtonTitle: 'Vollbild, Export, …', decimalPoint: ',', thousandsSep: '.', downloadCSV: 'Als CSV herunterladen', downloadJPEG: 'Als JPEG Bild herunterladen',
+                            downloadPDF: 'Als PDF Dokument herunterladen', downloadPNG: 'Als PNG Bild herunterladen', downloadSVG: 'Als SVG Vektorgrafik herunterladen',
+                            downloadXLS: 'Als XLS Dokument herunterladen', drillUpText: 'Zurück', exitFullscreen: 'Vollbildmodus verlassen', exportData: { categoryHeader: 'Kategorie' },
+                            loading: 'Laden…', printChart: 'Drucken', viewData: 'Tabelle anzeigen', viewFullscreen: 'Im Vollbildmodus anzeigen',
+                        },
+                    });
+                    own.getOptions().colors?.unshift('transparent');
+                    return own;
+                })().catch(e => { hcLoading = null; throw e; });
             }
-            function vehicleCard({ i, rows, sum }) {
-                const long = rows.length > TOP + 1, name = AREAS[i][0];
-                const parts = (long ? rows.slice(0, TOP) : rows).map(r => ({ ...r, name: vehicleName(r.type) }));
-                const rest = long ? rows.slice(TOP) : [];
-                if (long) parts.push({ type: null, n: rest.reduce((s, r) => s + r.n, 0), name: `Weitere (${rest.length} Typen)` });
-                const link = running.has('status-uebersicht');
-                const row = (r, k) => `<button class="zf-row zf-type" ${k === null ? '' : `data-k="${k}"`} ${r.type !== null && link ? `data-vehicle="${r.type}"` : 'disabled'}
-                    title="${esc(r.name)}${r.type !== null && link ? ' – Fahrzeugliste öffnen' : ''}">
-                    <i style="background:${k === null ? 'transparent' : shade(k, parts.length)}"></i><span>${esc(r.name)}</span><b>${fmt(r.n)}</b><em>${pct(r.n / sum)}</em></button>`;
-                return `<div class="zf-card zf-a${i}"><h5><span>${name}</span></h5>${ring(parts, sum, name)}
-                    ${parts.map(row).join('')}
-                    ${opened.has(i) ? rest.map(r => row({ ...r, name: vehicleName(r.type) }, null)).join('') : ''}
-                    ${long ? `<button class="zf-more" data-more="${i}">${opened.has(i) ? 'Weniger zeigen' : 'Alle Typen zeigen'}</button>` : ''}</div>`;
+            const axisDark = { gridLineColor: '#707073', labels: { style: { color: '#E0E0E3' } }, lineColor: '#707073', minorGridLineColor: '#505053', tickColor: '#707073', title: { style: { color: '#A0A0A3' } } };
+            const DARK = {
+                chart: { backgroundColor: 'transparent', plotBorderColor: '#606063' },
+                title: { style: { color: '#ddd' } },
+                xAxis: axisDark, yAxis: { ...axisDark, tickWidth: 1 },
+                tooltip: { backgroundColor: 'rgba(0, 0, 0, 0.85)', style: { color: '#F0F0F0' } },
+                plotOptions: { series: { dataLabels: { color: '#B0B0B3' }, marker: { lineColor: '#333' } } },
+                credits: { style: { color: '#666' } },
+                drilldown: { activeAxisLabelStyle: { color: '#F0F0F3' }, activeDataLabelStyle: { color: '#F0F0F3' } },
+            };
+            // Zeichnet ein Diagramm. Der Dunkelmodus gilt je Diagramm, damit ein Wechsel im Spiel beim nächsten Öffnen greift.
+            function draw(HC, el, options) {
+                if (!el.isConnected) return null;
+                const chart = HC.chart(el, document.body.classList.contains('dark') ? HC.merge(DARK, options) : options);
+                charts.add(chart);
+                return chart;
             }
-            function drill(vehicles) {
-                if (picked === null) return '';
-                const at = new Set(buildings.filter(b => b.building_type === picked).map(b => b.id));
-                const list = count(vehicles.filter(v => at.has(v.building_id)), v => v.vehicle_type);
-                return `<div class="zf-card zf-drill zf-a${areaOfBuilding(picked)}">
-                    <h5><span>${esc(buildingName(picked))}: ${fmt(list.reduce((s, r) => s + r.n, 0))} Fahrzeuge an ${fmt(at.size)} Gebäuden</span><button data-building="${picked}" title="Schließen">×</button></h5>
-                    <div class="zf-list">${list.map(r => `<div class="zf-row"><span title="${esc(vehicleName(r.type))}">${esc(vehicleName(r.type))}</span><b>${fmt(r.n)}</b><i style="width:${r.n / list[0].n * 100}%"></i></div>`).join('')
-                        || '<span class="zf-soft">Hier stehen keine Fahrzeuge.</span>'}</div></div>`;
+            const charts = new Set();
+            // Diagramme in einem Bereich abbauen, bevor er neu gefüllt wird
+            function dropCharts(root) {
+                charts.forEach(c => { if (!c.renderTo || root.contains(c.renderTo)) { charts.delete(c); try { c.destroy(); } catch (e) { /* schon weg */ } } });
             }
-            function render() {
-                if (!overlay) return;
-                const body = overlay.querySelector('.zf-body');
-                if (failed || !buildings || !Fleet.loaded) { body.innerHTML = `<div class="zf-msg">${failed || 'Gebäude und Fahrzeuge werden geladen …'}</div>`; return; }
-                const vehicles = [...Fleet.vehicles.values()], scroll = body.scrollTop;
-                const types = count(vehicles, v => v.vehicle_type), houses = count(buildings, b => b.building_type);
-                const tank = key => types.reduce((s, t) => s + t.n * (Number(vehicleTypes[t.type]?.[key]) || 0), 0);
-                const figures = [
-                    ['Gebäude', buildings.length], ['Fahrzeuge', vehicles.length],
-                    ['Personal', buildings.reduce((s, b) => s + (Number(b.personal_count) || 0), 0)],
-                    ['Maximale Einsätze', window.mission_count_max], ['Maximale Sicherheitswachen', window.timed_mission_count_max],
-                    ['Löschwasser', tank('waterTank'), ' l'], ['Schaummittel', tank('foamTank'), ' l'],
-                ].filter(([, n]) => Number.isFinite(n));
-                const most = Math.max(1, ...houses.map(h => h.n));
-                body.innerHTML = `
-                    <div class="zf-figures">${figures.map(([label, n, unit]) => `<div><span>${label}</span><b>${fmt(n)}${unit || ''}</b></div>`).join('')}</div>
-                    <h4>Gebäude<small>Klick auf einen Typ zeigt die Fahrzeuge dort</small></h4>
-                    <div class="zf-grid">${byArea(houses, areaOfBuilding).map(a => `<div class="zf-card zf-a${a.i}"><h5><span>${AREAS[a.i][0]}</span><span>${fmt(a.sum)}</span></h5>
-                        ${a.rows.map(r => `<button class="zf-row${picked === r.type ? ' zf-on' : ''}" data-building="${r.type}"><span>${esc(buildingName(r.type))}</span><b>${fmt(r.n)}</b><i style="width:${r.n / most * 100}%"></i></button>`).join('')}</div>`).join('')}</div>
-                    ${drill(vehicles)}
-                    <h4>Fahrzeuge${running.has('status-uebersicht') ? '<small>Klick auf einen Typ öffnet die Fahrzeugliste</small>' : ''}</h4>
-                    <div class="zf-grid">${byArea(types, areaOfVehicle).map(vehicleCard).join('') || '<span class="zf-soft">Noch keine Fahrzeuge.</span>'}</div>`;
-                body.scrollTop = scroll;
+            const breadcrumbs = { buttonTheme: { fill: '#f7f7f7', padding: 8, stroke: '#cccccc', 'stroke-width': 1 }, floating: true, position: { align: 'right' }, showFullPath: false };
+
+            // ---------- BAUSTEINE ----------
+            // h('button', { class: 'btn', onclick: … }, 'Text'): Texte werden immer als reiner Text eingesetzt, nie als HTML
+            function h(tag, props, ...children) {
+                const el = document.createElement(tag);
+                Object.entries(props || {}).forEach(([k, v]) => {
+                    if (v === false || v === null || v === undefined) return;
+                    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+                    else if (k === 'value' || k === 'checked' || k === 'disabled') el[k] = v;
+                    else el.setAttribute(k, v === true ? '' : v);
+                });
+                el.append(...children.flat().filter(c => c !== null && c !== undefined && c !== false));
+                return el;
             }
+            function icon(name, cls = '') {
+                const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), path = document.createElementNS(NS, 'path');
+                svg.setAttribute('viewBox', `0 0 ${ICONS[name][0]} 512`);
+                svg.setAttribute('class', 'lssdb-icon ' + cls);
+                path.setAttribute('d', ICONS[name][1]);
+                path.setAttribute('fill', 'currentColor');
+                svg.append(path);
+                return svg;
+            }
+            const link = (href, cls, ...children) => h('a', { href, class: 'lightbox-open ' + cls }, ...children);
 
             // ---------- Fenster ----------
-            function open() {
-                if (overlay) return;
-                overlay = document.createElement('div');
-                overlay.id = OV;
-                overlay.innerHTML = '<div class="zf-box" role="dialog" aria-label="Dashboard"><div class="zf-head"><h3>Dashboard</h3><button class="zf-x" title="Schließen (Esc)">×</button></div><div class="zf-body"></div></div>';
-                overlay.addEventListener('click', onClick);
-                overlay.addEventListener('mouseover', onHover);
-                document.body.append(overlay);
-                render();
-                const mine = overlay;
-                load().then(() => {
-                    if (overlay !== mine) return;
-                    render();
-                    // Funkmeldungen ändern hier nichts: nur neu zeichnen, wenn Fahrzeuge dazukommen oder wegfallen
-                    let size = Fleet.vehicles.size;
-                    if (!failed) unsub = Fleet.subscribe(() => { if (Fleet.vehicles.size !== size) { size = Fleet.vehicles.size; render(); } });
+            const modals = [];
+            function modal({ width, height, big, onclose }, ...content) {
+                const box = h('div', { class: 'lssdb-modal', role: 'dialog', style: `width:${width};${height ? `height:${height};` : ''}` });
+                const root = h('div', { class: 'lssdb' }, box);
+                const btn = (name, title, fn) => h('span', { title, onclick: fn }, icon(name));
+                const full = btn('expand', 'Vollbildmodus aktivieren', () => {
+                    const on = root.classList.toggle('lssdb-full');
+                    full.title = on ? 'Vollbildmodus deaktivieren' : 'Vollbildmodus aktivieren';
+                    full.replaceChildren(icon(on ? 'compress' : 'expand'));
+                    // die ganze Seite in den Vollbildmodus: sonst wären Listen und Spiel-Fenster darüber unsichtbar
+                    if (on) document.documentElement.requestFullscreen?.().catch(() => {});
+                    else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
                 });
+                const title = btn('chevron-up', 'Überschrift verstecken', () => {
+                    title.title = root.classList.toggle('lssdb-notitle') ? 'Überschrift anzeigen' : 'Überschrift verstecken';
+                });
+                const me = {
+                    box,
+                    close() {
+                        const i = modals.indexOf(me);
+                        if (i < 0) return;
+                        modals.splice(i, 1);
+                        dropCharts(root);
+                        if (root.classList.contains('lssdb-full') && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+                        root.remove();
+                        onclose?.();
+                    },
+                };
+                box.append(h('div', { class: 'lssdb-controls' }, big && title, big && full, btn('xmark', 'Schließen', () => me.close())), ...content);
+                // Klick daneben schließt, aber nicht, wenn die Maus im Fenster gedrückt und erst draußen losgelassen wurde
+                let downOutside = false;
+                root.addEventListener('pointerdown', e => { downOutside = e.target === root; });
+                root.addEventListener('click', e => {
+                    if (e.target === root) { if (downOutside) me.close(); return; }
+                    const a = e.target.closest('.lightbox-open');
+                    if (!a || e.ctrlKey || e.metaKey || e.shiftKey || typeof window.lightboxOpen !== 'function') return;
+                    e.preventDefault();
+                    e.stopPropagation();                                 // sonst öffnet das Spiel das Fenster ein zweites Mal
+                    window.lightboxOpen(a.getAttribute('href'));
+                });
+                // Tastenkürzel des Spiels sollen beim Tippen im Fenster nicht auslösen
+                ['keydown', 'keyup', 'keypress'].forEach(t => root.addEventListener(t, e => { if (e.key !== 'Escape') e.stopPropagation(); }));
+                document.body.append(root);
+                modals.push(me);
+                return me;
             }
-            function close() {
-                unsub?.();
-                unsub = null;
-                overlay?.remove();
-                overlay = null;
-                picked = null;
-                opened.clear();
-            }
-            function onClick(e) {
-                if (e.target === overlay || e.target.closest('.zf-x')) { close(); return; }
-                const b = e.target.closest('button');
-                if (!b) return;
-                if (b.dataset.building) {
-                    const type = Number(b.dataset.building);
-                    picked = picked === type ? null : type;
-                    render();
-                    overlay.querySelector('.zf-drill')?.scrollIntoView({ block: 'nearest' });
-                } else if (b.dataset.more) {
-                    const i = Number(b.dataset.more);
-                    if (!opened.delete(i)) opened.add(i);
-                    render();
-                } else if (b.dataset.vehicle) openStatusOverview(0, Number(b.dataset.vehicle));
-            }
-            // Ringstück und Zeile gehören zusammen: beide hervorheben
-            function onHover(e) {
-                overlay.querySelectorAll('.zf-hit').forEach(x => x.classList.remove('zf-hit'));
-                const hit = e.target.closest('[data-k]');
-                if (hit) hit.closest('.zf-card').querySelectorAll(`[data-k="${hit.dataset.k}"]`).forEach(x => x.classList.add('zf-hit'));
-            }
-            // Vor den anderen Fenstern (capture): liegt die Statusübersicht oder das Toolbox-Fenster darüber, schließt Esc nur das obere
+            // capture: liegt das Toolbox-Fenster darüber, schließt Esc nur dieses
             ctx.on(window, 'keydown', e => {
-                if (e.key === 'Escape' && overlay && !document.querySelector('#lsstb-so, #lsstb-overlay.open')) close();
+                if (e.key !== 'Escape' || !modals.length || document.querySelector('#lsstb-overlay.open')) return;
+                const lb = document.getElementById('lightbox_box');
+                if (lb && getComputedStyle(lb).display !== 'none') return;   // erst das Spiel-Fenster darüber
+                if (onBack && modals.length === 1) onBack(); else modals.at(-1).close();
             }, true);
 
+            // ---------- Reiter ----------
+            // list: [{ title, render(body) }]
+            function tabs(list, start = 0, onselect) {
+                const body = h('div', { class: 'vue-tabpanel' });
+                const heads = list.map((t, i) => h('li', { class: 'vue-tab', role: 'tab', tabindex: '0', onclick: () => select(i), onkeydown: e => { if (e.key === 'Enter') select(i); } }, t.title));
+                function select(i) {
+                    onselect?.(i);
+                    heads.forEach((x, k) => x.setAttribute('aria-selected', String(k === i)));
+                    dropCharts(body);
+                    body.replaceChildren();
+                    list[i].render(body);
+                }
+                return { el: h('div', { class: 'vue-tabs' }, h('ul', { class: 'vue-tablist', role: 'tablist' }, heads), body), select, start: () => select(start) };
+            }
+
+            // ---------- Tabelle mit Sortierung und Suche ----------
+            // cols: { key: { title, titleAttr, noSort, first: -1 = beim ersten Klick absteigend } }, rows(search, sort, dir) -> Einträge, row(Eintrag) -> <tr>, foot(Einträge, Suche) -> <tr>
+            function table({ cols, cls, sort, rows, row, foot }) {
+                const st = { sort, dir: 1, search: '' };
+                const tbody = h('tbody'), tfoot = h('tfoot');
+                const more = h('div', { class: 'lssdb-more' });
+                let rest = [];
+                // Lange Listen stückweise aufbauen: weitere Zeilen kommen beim Herunterscrollen
+                const add = () => { tbody.append(...rest.splice(0, 200).map(row)); };
+                const seen = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting) && rest.length) { add(); seen.unobserve(more); seen.observe(more); } }, { rootMargin: '600px' });
+                seen.observe(more);
+                const heads = Object.entries(cols).map(([key, c]) => {
+                    const th = h('th', { title: c.titleAttr ?? c.title, class: c.noSort ? 'noSort' : '', onclick: () => {
+                        if (c.noSort) return;
+                        if (st.sort === key) st.dir *= -1; else Object.assign(st, { sort: key, dir: c.first ?? 1 });
+                        update();
+                    } }, c.title);
+                    return [key, c, th];
+                });
+                function update() {
+                    heads.forEach(([key, c, th]) => {
+                        if (c.noSort) return;
+                        th.querySelector('svg')?.remove();
+                        th.append(icon(key !== st.sort ? 'sort' : st.dir > 0 ? 'sort-down' : 'sort-up', 'pull-right'));
+                    });
+                    const count = tbody.children.length;
+                    const list = rows(st.search.toLowerCase(), st.sort, st.dir);
+                    rest = [...list];
+                    tbody.replaceChildren();
+                    do add(); while (rest.length && tbody.children.length < count);
+                    if (foot) tfoot.replaceChildren(foot(list, st.search));
+                }
+                const el = h('div', null,
+                    h('div', { class: 'lssdb-head' }, h('input', { type: 'search', class: 'search_input_field', placeholder: 'Suche', title: 'Suche', oninput: e => { st.search = e.target.value.trim(); update(); } })),
+                    h('table', { class: 'table ' + cls }, h('thead', null, h('tr', null, heads.map(x => x[2]))), tbody, tfoot), more);
+                update();
+                return { el, update };
+            }
+            const sorter = (value, dir) => (a, b) => {
+                const f = value(a) || '', s = value(b) || '';
+                return (typeof f === 'string' && typeof s === 'string' ? f.localeCompare(s, 'de', { numeric: true }) : f < s ? -1 : f > s ? 1 : 0) * dir;
+            };
+
+            // ---------- ZUSAMMENFASSUNG ----------
+            function summary(body) {
+                const count = {};
+                D.vehicles.forEach(v => { count[v.vehicle_type] = (count[v.vehicle_type] || 0) + 1; });
+                const sum = key => Object.entries(count).reduce((s, [t, n]) => s + n * (Number(D.vTypes[t]?.[key]) || 0), 0);
+                const water = sum('waterTank'), foam = sum('foamTank');
+                const withBonus = (amount, key) => amount * (100 + sum(key)) / 100;
+                const tip = text => [h('span', { class: 'glyphicon glyphicon-info-sign tip-btn' }), h('div', { class: 'alert alert-info' }, text)];
+                const facts = list => list.filter(([, v]) => v !== undefined && v !== null).flatMap(([label, v]) => [' | ', h('b', null, `${label}: ${v}`)]);
+                const buildingChart = h('div', { class: 'lssdb-bchart' }, 'Laden…');
+                const asColumn = h('input', { type: 'checkbox', checked: ctx.get('columnChart', false), onchange: () => { ctx.set('columnChart', asColumn.checked); drawBuildings(); } });
+                const n = Object.keys(vCats).length;
+                const rings = Object.keys(vCats).map(cat => [cat, h('div', { class: 'sunburst-chart', style: `flex:1 0 min(100%, max(250px, calc(100% / ${n})))` })]);
+                const missions = x => (Number.isFinite(x) ? num(x) : null);
+                body.append(
+                    h('div', { class: 'panel panel-default' },
+                        h('div', { class: 'panel-heading' }, h('b', null, `Gebäude: ${num(D.buildings.length)} `),
+                            tip('Klicke auf eine der Kategorien (z. B. Feuerwehr oder Polizei), um die dieser Kategorie zugeordneten Gebäudetypen vergrößert darzustellen. Klickst du anschließend auf einen Gebäudetyp, kannst du sehen, wie viele Fahrzeuge der einzelnen Fahrzeugtypen an den Gebäuden dieses Typs stehen. Somit kannst du z. B. schnell herausfinden, wie viele FuStW an Polizeiwachen und wie viele an Polizei-Kleinwachen stehen.'),
+                            facts([['Personal', num(D.buildings.reduce((s, b) => s + (Number(b.personal_count) || 0), 0))],
+                                ['Maximale Einsätze', missions(window.mission_count_max)], ['Maximale Sicherheitswachen', missions(window.timed_mission_count_max)]]),
+                            h('label', { class: 'pull-right' }, asColumn, ' Balkendiagramm verwenden')),
+                        h('div', { class: 'panel-body' }, buildingChart)),
+                    h('div', { class: 'panel panel-default' },
+                        h('div', { class: 'panel-heading' }, h('b', null, `Fahrzeuge: ${num(D.vehicles.size)} `), tip('Klicke auf eine Gruppe von Fahrzeugtypen, um nur diese Gruppe anzuzeigen.'),
+                            facts([['Wassermenge', `${num(water)} Liter (inkl. Bonus: ${num(withBonus(water, 'waterBonus'))} Liter)`],
+                                ['Schaummenge', `${num(foam)} Liter (inkl. Bonus: ${num(withBonus(foam, 'foamBonus'))} Liter)`]])),
+                        h('div', { class: 'panel-body sunburst-grid' }, rings.map(r => r[1]))));
+
+                let HC = null;
+                loadHighcharts().then(lib => {
+                    if (!body.contains(buildingChart)) return;            // inzwischen anderer Reiter
+                    HC = lib;
+                    drawBuildings();
+                    rings.forEach(([cat, el]) => drawRing(cat, el));
+                }).catch(e => {
+                    ctx.error(e);
+                    buildingChart.replaceChildren(h('div', { class: 'alert alert-danger' }, 'Die Diagramme ließen sich nicht laden (Highcharts von cdn.jsdelivr.net). Die übrigen Reiter funktionieren trotzdem.'));
+                });
+
+                function drawBuildings() {
+                    if (!HC) return;
+                    const column = asColumn.checked, drills = [], at = {};      // at: Gebäudetyp -> { Fahrzeugtyp: Anzahl }
+                    D.vehicles.forEach(v => { const k = at[D.byId.get(v.building_id)?.building_type] ??= {}; k[v.vehicle_type] = (k[v.vehicle_type] || 0) + 1; });
+                    dropCharts(buildingChart);
+                    buildingChart.replaceChildren();
+                    // Heißt ein Gebäude wie seine Kategorie (THW), würde das Diagramm beide Balken übereinanderlegen
+                    const label = t => (bName(t) in bCats ? `${bName(t)} (Wache)` : bName(t));
+                    const total = types => types.reduce((s, t) => s + ofType(t).length, 0);
+                    const categories = Object.entries(bCats).map(([cat, { buildings: types }]) => ({
+                        name: cat, id: cat, type: 'column',
+                        data: types.map(type => {
+                            const kinds = at[type] || {};
+                            const id = `${cat}_${type}`, any = Object.keys(kinds).length > 0;
+                            if (any) drills.push({ id, name: bName(type), type: 'column', data: Object.entries(kinds).map(([t, y]) => ({ id: `${id}_${t}`, name: vName(t), y, color: vColor(t) })) });
+                            return { name: label(type), y: ofType(type).length, color: bColor(type), drilldown: any ? id : undefined };
+                        }),
+                    }));
+                    draw(HC, buildingChart, {
+                        chart: { type: column ? 'column' : 'waterfall' },
+                        title: { text: null },
+                        legend: { enabled: false },
+                        xAxis: { type: 'category' },
+                        yAxis: { title: { text: 'Anzahl' } },
+                        tooltip: { headerFormat: '<span style="font-size:11px">{series.name}</span><br>', pointFormat: '<span style="color:{point.color}">{point.name}</span>: <b>{point.y}</b>' },
+                        exporting: { fallbackToExportServer: false, filename: 'lss_gebaeude' },
+                        plotOptions: { waterfall: { pointPadding: 0, groupPadding: 0 } },
+                        series: Object.entries(bCats).map(([cat, { buildings: types, color }]) => ({
+                            name: cat,
+                            data: [...types.map(t => ({ name: label(t), y: ofType(t).length, color: bColor(t) })), { name: cat, isSum: !column, color, drilldown: cat, y: total(types) }],
+                        })),
+                        drilldown: { breadcrumbs, series: [...categories, ...drills] },
+                    });
+                }
+                function drawRing(cat, el) {
+                    const groups = Object.entries(vCats[cat].vehicles), data = [{ id: cat }];
+                    let all = 0;
+                    groups.forEach(([group, types]) => {
+                        const parent = groups.length > 1 ? `${cat}_${group}` : cat;
+                        let mix = 0;
+                        const points = types.map(t => {
+                            const value = count[t] || 0;
+                            all += value;
+                            mix += parseInt(vColor(t).slice(1), 16) || 0;
+                            return { id: `${parent}_${t}`, name: vName(t), parent, value, color: vColor(t) };
+                        }).filter(p => p.value);
+                        // Die Gruppenfarbe ist wie im Original der Durchschnitt der Farbnummern
+                        if (groups.length > 1) data.push({ id: parent, name: group, parent: cat, color: '#' + Math.floor(mix / types.length).toString(16).padStart(6, '0') });
+                        data.push(...points);
+                    });
+                    if (!all) { el.append(h('div', { class: 'alert alert-danger' }, `Du hast in der Kategorie ${cat} noch keine Fahrzeuge!`)); return; }
+                    draw(HC, el, {
+                        chart: { height: '100%', type: 'sunburst' },
+                        exporting: { fallbackToExportServer: false, filename: `lss_fahrzeuge_${cat}` },
+                        title: { text: `${cat}: ${num(all)}` },
+                        series: [{ type: 'sunburst', name: cat, data, allowDrillToNode: true, cursor: 'pointer', levelIsConstant: false, breadcrumbs }],
+                    });
+                }
+            }
+
+            // ---------- STATUSÜBERSICHT (mit Fahrzeugliste, früher Modul 15) ----------
+            const canToggle = v => v.fms_real === 2 || v.fms_real === 6;
+            const fmsTitle = v => (canToggle(v) ? `Klick: auf Status ${v.fms_real === 2 ? 6 : 2} setzen` : STATUS_TEXT[v.fms_show] ?? '');
+            function missionName(id) {
+                const all = document.getElementById('mission_caption_' + id)?.textContent ?? '';
+                return all.replace(document.getElementById('mission_old_caption_' + id)?.textContent ?? '', '').trim();
+            }
+            // Setzt ein Fahrzeug auf Status 2 oder 6. Wirft bei einem Fehler.
+            const setFms = (id, to) => command(`/vehicles/${id}/set_fms/${to}`).then(() => Fleet.setLocal(id, to));
+
+            function statusOverview(body) {
+                const overview = h('div'), listBox = h('div');
+                let list = null;                                         // offene Fahrzeugliste: { update }
+                body.append(overview, listBox);
+
+                // ---------- Tabelle Fahrzeugtyp × Status ----------
+                let sums = {}, total = 0, chart = null, showChart = false;
+                const share = s => (total ? sums[s] / total * 100 : 0);
+                const percent = s => share(s).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' %';
+                const count = (n, type, s) => (n ? h('button', { type: 'button', class: 'lssdb-n', title: 'Fahrzeuge anzeigen', onclick: () => openList(type, s) }, num(n)) : h('span', { class: 'lssdb-zero' }, '0'));
+                const dist = h('div', { class: 'lssdb-dist' }), legend = h('div', { class: 'lssdb-legend' });
+                function group() {
+                    const types = new Map();
+                    D.vehicles.forEach(v => {
+                        let g = types.get(v.vehicle_type);
+                        if (!g) types.set(v.vehicle_type, g = { type: v.vehicle_type, title: vName(v.vehicle_type), fms: Object.fromEntries(STATUSES.map(s => [s, 0])), all: 0 });
+                        g.all++;
+                        if (v.fms_show in g.fms) g.fms[v.fms_show]++;
+                    });
+                    return [...types.values()];
+                }
+                const t = table({
+                    cols: {
+                        title: { title: 'Fahrzeugtyp' },
+                        ...Object.fromEntries(STATUSES.map(s => ['s' + s, { title: h('span', { class: `building_list_fms building_list_fms_${s}` }, String(s)), titleAttr: `Status ${s}: ${STATUS_TEXT[s]}`, first: -1 }])),
+                        sum: { title: 'Summe', first: -1 },
+                    },
+                    cls: 'table-striped lssdb-status', sort: 'title',
+                    rows: (search, sort, dir) => {
+                        const value = g => (sort === 'title' ? g.title : sort === 'sum' ? g.all : g.fms[sort.slice(1)]);
+                        const byTitle = sorter(g => g.title, 1), by = sorter(value, dir);
+                        return group().filter(g => !search || g.title.toLowerCase().includes(search)).sort((a, b) => by(a, b) || byTitle(a, b));
+                    },
+                    row: g => h('tr', null, h('td', null, h('button', { type: 'button', class: 'lssdb-n', title: 'Alle Fahrzeuge dieses Typs', onclick: () => openList(g.type, 0) }, g.title)),
+                        STATUSES.map(s => h('td', null, count(g.fms[s], g.type, s))), h('td', null, count(g.all, g.type, 0))),
+                    foot: (rows, search) => {
+                        sums = Object.fromEntries(STATUSES.map(s => [s, rows.reduce((n, g) => n + g.fms[s], 0)]));
+                        total = rows.reduce((n, g) => n + g.all, 0);
+                        const used = STATUSES.filter(s => sums[s]);
+                        // Die Summen gelten für die gefilterten Typen, die Liste dahinter ebenso
+                        const types = search ? new Set(rows.map(g => g.type)) : null;
+                        dist.replaceChildren(...used.map(s => h('i', { style: `width:${share(s)}%;background:${STATUS_COLORS[s]}`, title: `Status ${s}: ${num(sums[s])} (${percent(s)})`, onclick: () => openList(types, s) })));
+                        legend.replaceChildren(...used.map(s => h('button', { type: 'button', class: 'lssdb-n', title: STATUS_TEXT[s], onclick: () => openList(types, s) }, h('b', { style: `background:${STATUS_COLORS[s]}` }), ` S${s} ${percent(s)}`)));
+                        chart?.series?.[0]?.setData(points());
+                        return h('tr', null, h('th', null, search ? 'Summe (gefiltert)' : 'Summe'), STATUSES.map(s => h('th', null, count(sums[s], types, s))), h('th', null, count(total, types, 0)));
+                    },
+                });
+                function points() { return STATUSES.map(s => ({ name: 'S' + s, y: sums[s], value: num(sums[s]), color: STATUS_COLORS[s] })); }
+                const chartBox = h('div');
+                overview.append(dist, legend, t.el, h('span', { class: 'lssdb-pie', title: 'Status-Zusammenfassung', onclick: () => {
+                    showChart = !showChart;
+                    dropCharts(chartBox);
+                    chart = null;
+                    chartBox.replaceChildren();
+                    if (!showChart) return;
+                    loadHighcharts().then(HC => {
+                        if (!showChart || chart) return;
+                        chart = draw(HC, chartBox, {
+                            chart: { type: 'pie', backgroundColor: 'rgba(0, 0, 0, 0.05)', margin: 0, spacing: [5, 10, 0, 10], height: '500px', borderRadius: '4px' },
+                            tooltip: { pointFormat: '<b>{point.value}</b> ({point.percentage:.1f}%)' },
+                            plotOptions: { pie: { cursor: 'pointer', dataLabels: { enabled: true, format: '<b>{point.name}</b>: {point.value} ({point.percentage:.1f}%)' } } },
+                            title: { text: 'Status-Zusammenfassung', align: 'left' },
+                            exporting: { fallbackToExportServer: false, filename: 'lss_status' },
+                            series: [{ name: '', data: points() }],
+                        });
+                    }).catch(e => { ctx.error(e); chartBox.append(h('div', { class: 'alert alert-danger' }, 'Das Diagramm ließ sich nicht laden.')); });
+                } }, icon('chart-pie')), chartBox);
+
+                // ---------- Wechsel zwischen Tabelle und Fahrzeugliste ----------
+                // type: Typ-Nummer, Menge von Typ-Nummern oder null (alle), status: 0 = alle
+                function openList(type, status) {
+                    overview.style.display = 'none';
+                    list = vehicleList(listBox, type, status, closeList);
+                    onBack = closeList;
+                    body.closest('.lssdb-modal').scrollTop = 0;
+                }
+                function closeList() {
+                    onBack = list = null;
+                    listBox.replaceChildren();
+                    overview.style.display = '';
+                    t.update();
+                }
+
+                // Funkmeldungen gebündelt übernehmen, nicht mitten in einem Klick
+                let timer = null;
+                const live = () => {
+                    timer = null;
+                    if (!body.isConnected || !body.contains(overview)) return;
+                    if (body.querySelector('button:active, input:active, a:active')) { timer = setTimeout(live, 300); return; }
+                    (list || t).update();
+                };
+                onStatus = () => { if (!timer) timer = setTimeout(live, list ? 3000 : 1000); };
+                if (startStatus) openList(null, startStatus);
+                startStatus = 0;
+            }
+
+            // ---------- Fahrzeugliste mit Auswahl ----------
+            function vehicleList(box, type, status, back) {
+                const home = v => D.byId.get(v.building_id)?.caption ?? '';
+                const target = v => (!v.target_id ? '' : v.target_type === 'mission' ? missionName(v.target_id) || `Einsatz ${v.target_id}` : D.byId.get(v.target_id)?.caption ?? `Gebäude ${v.target_id}`);
+                const values = { caption: v => v.caption, vehicle_type: v => vName(v.vehicle_type), fms_show: v => v.fms_show, building: home, target };
+                const selected = new Set();                              // Fahrzeug-Nummern
+                let shown = [], busy = false;
+                const what = type instanceof Set ? 'Gefilterte Fahrzeuge' : type === null ? 'Alle Fahrzeuge' : vName(type);
+                const info = h('span'), progress = h('span'), actions = h('span');
+                const all = h('input', { type: 'checkbox', title: 'Alle in Status 2 und 6 auswählen', onchange: () => {
+                    shown.filter(canToggle).forEach(v => (all.checked ? selected.add(v.id) : selected.delete(v.id)));
+                    box.querySelectorAll('input[data-id]').forEach(x => { x.checked = selected.has(Number(x.dataset.id)); });
+                    refresh();
+                } });
+                function refresh() {
+                    const free = shown.filter(canToggle), of = s => [...selected].filter(id => D.vehicles.get(id)?.fms_real === s);
+                    all.disabled = busy || !free.length;
+                    all.checked = free.length > 0 && free.every(v => selected.has(v.id));
+                    all.indeterminate = !all.checked && selected.size > 0;
+                    info.textContent = `${num(shown.length)} Fahrzeuge${selected.size ? ` · ${num(selected.size)} ausgewählt` : ''}`;
+                    const change = (from, to, title) => { const ids = of(from); return h('button', { class: 'btn btn-default btn-xs', title, disabled: busy || !ids.length, onclick: () => setMany(ids, from, to) }, `${num(ids.length)} → Status ${to}`); };
+                    actions.replaceChildren(...(selected.size ? [change(2, 6, 'Ausgewählte Fahrzeuge aus Status 2 außer Dienst stellen'), ' ', change(6, 2, 'Ausgewählte Fahrzeuge aus Status 6 wieder in Dienst stellen'), ' ',
+                        h('button', { class: 'btn btn-default btn-xs', disabled: busy, onclick: () => { selected.clear(); t.update(); } }, 'Auswahl aufheben')] : []));
+                }
+                // Nacheinander mit kleiner Pause. Wer die Liste verlässt, bricht den Rest ab.
+                async function setMany(ids, from, to) {
+                    busy = true;
+                    refresh();
+                    let ok = 0, failed = 0;
+                    for (const id of ids) {
+                        if (!t.el.isConnected) return;
+                        progress.textContent = `Setze Status ${to}: ${num(ok + failed + 1)} / ${num(ids.length)} …`;
+                        if (D.vehicles.get(id)?.fms_real !== from) continue;               // inzwischen alarmiert
+                        try { await setFms(id, to); ok++; selected.delete(id); } catch (e) { failed++; ctx.error(e); }
+                        await sleep(150);
+                    }
+                    busy = false;
+                    progress.textContent = `${num(ok)} auf Status ${to} gesetzt${failed ? `, ${num(failed)} fehlgeschlagen` : ''}.`;
+                    t.update();
+                }
+                async function toggle(v) {
+                    if (busy || !canToggle(v)) return;
+                    try { await setFms(v.id, v.fms_real === 2 ? 6 : 2); refresh(); } catch (e) {
+                        ctx.error(e);
+                        progress.textContent = `Der Status von „${v.caption}“ ließ sich nicht ändern (${e.message}).`;
+                    }
+                }
+                const t = table({
+                    cols: { select: { title: all, titleAttr: '', noSort: true }, caption: { title: 'Name' }, vehicle_type: { title: 'Typ' }, actions: { title: '', noSort: true }, fms_show: { title: 'FMS' }, building: { title: 'Gebäude' }, target: { title: 'Anfahrt' } },
+                    cls: 'table-striped lssdb-list', sort: 'caption',
+                    rows: (search, sort, dir) => {
+                        shown = [...D.vehicles.values()].filter(v => (type === null || (type instanceof Set ? type.has(v.vehicle_type) : v.vehicle_type === type)) && (!status || v.fms_show === status)
+                            && (!search || [vName(v.vehicle_type), v.vehicle_type_caption, v.caption, home(v), target(v), v.id].join('\n').toLowerCase().includes(search))).sort(sorter(values[sort], dir));
+                        // Ausgewählt bleibt nur, was noch zu sehen und umschaltbar ist
+                        const visible = new Set(shown.filter(canToggle).map(v => v.id));
+                        if (!busy) selected.forEach(id => { if (!visible.has(id)) selected.delete(id); });
+                        return shown;
+                    },
+                    row: v => h('tr', null,
+                        h('td', null, h('input', { type: 'checkbox', 'data-id': v.id, checked: selected.has(v.id), disabled: !canToggle(v), title: canToggle(v) ? null : 'Nur Fahrzeuge in Status 2 oder 6', onchange: e => { if (e.target.checked) selected.add(v.id); else selected.delete(v.id); refresh(); } })),
+                        h('td', null, link(`/vehicles/${v.id}`, '', v.caption)),
+                        h('td', null, h('a', { class: 'btn btn-default btn-xs disabled' }, vName(v.vehicle_type)), v.vehicle_type_caption && h('a', { class: 'btn btn-default btn-xs disabled' }, v.vehicle_type_caption)),
+                        h('td', null, h('div', { class: 'btn-group' }, h('a', { href: `/vehicles/${v.id}/edit`, class: 'lightbox-open btn btn-default btn-xs', title: 'Bearbeiten' }, icon('pencil')), h('a', { href: `/vehicles/${v.id}/zuweisung`, class: 'lightbox-open btn btn-default btn-xs', title: 'Personal zuweisen' }, icon('users')))),
+                        h('td', null, h('span', { class: `building_list_fms building_list_fms_${v.fms_real}`, 'data-fms': v.id, title: fmsTitle(v), onclick: () => toggle(v) }, String(v.fms_show))),
+                        h('td', null, link(`/buildings/${v.building_id}`, '', home(v) || `Gebäude ${v.building_id}`)),
+                        h('td', null, v.target_id && link(`/${v.target_type}s/${v.target_id}`, '', target(v)))),
+                    foot: list => (list.length ? '' : h('tr', null, h('td', { colspan: 7, class: 'text-center' }, 'Keine Fahrzeuge.'))),
+                });
+                box.replaceChildren(
+                    h('h4', null, `${what}${status ? ` · Status ${status} (${STATUS_TEXT[status]})` : ''}`),
+                    h('div', { class: 'lssdb-bar' }, h('button', { class: 'btn btn-default btn-xs', onclick: back }, '← Zur Übersicht'), info, actions, progress), t.el);
+                refresh();
+                return { update() { t.update(); refresh(); } };
+            }
+
+            // ---------- GEBÄUDEÜBERSICHT ----------
+            function buildingOverview(body) {
+                const amount = type => ofType(type).length;
+                const btn = (listType, title, list) => h('button', { class: 'btn btn-default btn-xs building-btn', title: 'Gebäudeliste', onclick: () => buildingList(listType, title, list) }, icon('building'));
+                const cells = (total, enabled, unavailable, max) => [h('td', null, `${num(total)} (${num(enabled)})`), h('td', null, num(unavailable)), h('td', null, typeof max === 'number' ? num(max) : max)];
+                const sections = Object.entries(bCats).map(([cat, { buildings: types, color }]) => {
+                    const rows = [];
+                    types.forEach((type, ti) => {
+                        const shade = ti % 2 ? 'dark' : 'bright', own = ofType(type);
+                        // Gleichnamige Ausbauten (z. B. Zellen) bilden eine Zeile
+                        const names = new Map();
+                        (D.bTypes[type]?.extensions || []).forEach((e, i) => { if (!e) return; if (!names.has(e.caption)) names.set(e.caption, []); names.get(e.caption).push(i); });
+                        rows.push([`building-${shade}`, h('td', { rowspan: names.size + 1 }, bName(type), ' ', btn('building', bName(type), own)), h('td'),
+                            ...cells(own.length, own.filter(b => b.enabled).length, 0, MAX_BUILDINGS[type]?.(D.buildings.length) ?? '–')]);
+                        [...names].forEach(([caption, ids], ei) => {
+                            const list = own.map(b => {
+                                const ext = (b.extensions || []).filter(e => ids.includes(e.type_id)), built = ext.filter(e => e.available);
+                                return { b, any: ext.length, built: built.length, enabled: built.filter(e => e.enabled).length, pending: ext.length - built.length };
+                            }).filter(x => x.any);
+                            const total = key => list.reduce((s, x) => s + x[key], 0);
+                            const rule = ids.map(i => MAX_EXTENSIONS[`${type}_${i}`]).find(Boolean);
+                            rows.push([`extension-${shade}-${ei % 2 ? 'dark' : 'bright'}`, h('td', null, h('span', null, caption), ' ', btn('extension', caption, list)),
+                                ...cells(total('built'), total('enabled'), total('pending'), rule ? rule(amount) : ids.length * own.length)]);
+                        });
+                    });
+                    return h('tbody', null, rows.map(([cls, ...tds], i) => h('tr', { class: cls }, !i && h('td', { rowspan: rows.length }, h('b', { style: `color:${color}` }, cat)), tds)));
+                });
+                body.append(h('table', { class: 'table lssdb-buildings' }, h('thead', null, h('tr', null, ['', 'Gebäude', 'Ausbau', 'Anzahl (aktiv)', 'Im Bau', 'Maximal möglich'].map(x => h('th', { class: 'noSort' }, x)))), sections));
+            }
+
+            // ---------- Gebäudeliste ----------
+            // list: Gebäude oder, bei Ausbauten, { b, built, enabled, pending }
+            function buildingList(listType, title, list) {
+                const ext = listType === 'extension', rows = ext ? list : list.map(b => ({ b }));
+                const hasBeds = !ext && 'startBeds' in (D.bTypes[rows[0]?.b.building_type] || {});
+                const beds = b => (D.bTypes[b.building_type].startBeds || 0) + (b.level || 0)
+                    + (b.extensions || []).reduce((s, e) => s + (e.available ? D.bTypes[b.building_type].extensions[e.type_id]?.newBeds || 0 : 0), 0);
+                const free = b => beds(b) - (b.patient_count || 0);
+                const centers = [...D.buildings.filter(b => isDispatch(b.building_type)).sort(byCaption), { id: 0, caption: 'Keine Leitstelle' }];
+                const values = { building_type: x => bName(x.b.building_type), caption: x => x.b.caption, beds: x => beds(x.b), bedsFree: x => free(x.b) };
+
+                function dispatchChooser(b) {
+                    const now = () => centers.find(c => c.id === (b.leitstelle_building_id ?? 0));
+                    const main = h('button', { class: 'btn btn-default btn-xs' });
+                    const show = () => {
+                        main.textContent = now()?.caption ?? '';
+                        const id = b.leitstelle_building_id;
+                        main.classList.toggle('lightbox-open', !!id);
+                        main.setAttribute('href', id ? `/buildings/${id}` : '#');
+                    };
+                    show();
+                    const menu = h('ul', { class: 'dropdown-menu lssdb-drop' });
+                    const group = h('div', { class: 'btn-group' }, link(`/buildings/${b.id}/edit`, 'btn btn-default btn-xs', icon('pencil')), main,
+                        h('button', { class: 'btn btn-default btn-xs dropdown-toggle', title: 'Leitstelle ändern', onclick: e => {
+                            e.stopPropagation();
+                            const was = group.classList.contains('open');
+                            closeDrops();
+                            if (was) return;
+                            menu.replaceChildren(...centers.map(c => h('li', null, h('a', null, c.caption, h('button', { class: 'btn btn-xs btn-success pull-right', style: 'margin-left:1ch', title: 'Zuweisen', onclick: async () => {
+                                try {
+                                    await command(`/buildings/${b.id}/leitstelle-set/${c.id}`);
+                                    b.leitstelle_building_id = c.id || null;
+                                    show();
+                                } catch (err) { ctx.error(err); alert(`Die Leitstelle von „${b.caption}“ ließ sich nicht ändern (${err.message}).`); }
+                            } }, icon('check'))))));
+                            group.classList.add('open');
+                        } }, h('span', { class: 'caret' })), menu);
+                    return group;
+                }
+                const t = table({
+                    cols: { building_type: { title: 'Typ' }, caption: { title: 'Name' }, actions: { title: '', noSort: true },
+                        ...(ext && { current: { title: 'Anzahl (aktiv)', noSort: true }, unavailable: { title: 'Im Bau', noSort: true } }), ...(hasBeds && { beds: { title: 'Betten' }, bedsFree: { title: 'Freie Betten' } }) },
+                    cls: 'table-striped', sort: 'caption',
+                    rows: (search, sort, dir) => rows.filter(x => !search || `${bName(x.b.building_type)}\n${x.b.caption}`.toLowerCase().includes(search)).sort(sorter(values[sort], dir)),
+                    row: x => h('tr', null,
+                        h('td', null, h('a', { class: 'btn btn-default btn-xs disabled' }, bName(x.b.building_type))),
+                        h('td', null, link(`/buildings/${x.b.id}`, '', x.b.caption)),
+                        h('td', null, ext || isDispatch(x.b.building_type) ? link(`/buildings/${x.b.id}/edit`, 'btn btn-default btn-xs', icon('pencil')) : dispatchChooser(x.b)),
+                        ext && [h('td', null, `${num(x.built)} (${num(x.enabled)})`), h('td', null, num(x.pending))],
+                        hasBeds && [h('td', null, num(beds(x.b))), h('td', null, num(free(x.b)))]),
+                });
+                modal({ width: 'min(600px, 100%)' }, h('h4', null, `Alle ${title}: ${num(rows.length)}`), t.el);
+            }
+            const closeDrops = () => document.querySelectorAll('.lssdb .btn-group.open').forEach(g => g.classList.remove('open'));
+
+            // ---------- Aussehen ----------
+            ctx.addStyle(`
+        .lssdb { position:fixed; inset:0; z-index:5001; display:flex; background:rgba(0,0,0,.2); overflow:hidden; }
+        .lssdb-modal { position:relative; margin:auto; max-width:100%; max-height:100vh; padding:1rem; overflow:auto; background:#fff; border-radius:3px; box-shadow:0 20px 60px -2px rgba(27,33,58,.4); box-sizing:border-box; }
+        body.dark .lssdb-modal { background-color:#505050; color:#fff; }
+        .lssdb-full .lssdb-modal { width:100% !important; height:100% !important; border-radius:0; }
+        .lssdb h1 { margin-top:20px; transition:font-size 1s, margin 1s, opacity 1s; }
+        .lssdb-notitle h1 { font-size:0; margin:0; opacity:0; }
+        .lssdb-controls { display:flex; position:absolute; right:1rem; top:1rem; }
+        .lssdb-controls > span { cursor:pointer; width:32px; height:32px; display:flex; align-items:center; justify-content:center; }
+        .lssdb-controls svg { transition:transform 1s; }
+        .lssdb-notitle .lssdb-controls > span:first-child svg { transform:rotate(180deg); }
+        .lssdb-icon { height:1em; vertical-align:-.125em; overflow:visible; }
+        .lssdb-icon.pull-right { margin-top:.2em; }
+        .lssdb-wait { padding:4rem; text-align:center; font-size:120%; }
+
+        .lssdb .vue-tablist { list-style:none; display:flex; flex-flow:wrap; padding-left:0; border-bottom:1px solid #e2e2e2; }
+        .lssdb .vue-tab { padding:5px 10px; cursor:pointer; user-select:none; border:1px solid transparent; border-bottom-color:#e2e2e2; border-radius:3px 3px 0 0; position:relative; bottom:-1px; font-weight:bold; font-size:120%; }
+        .lssdb .vue-tab[aria-selected='true'] { border-color:#e2e2e2; border-bottom-color:transparent; }
+
+        .lssdb-head { display:flex; justify-content:end; align-items:end; margin-bottom:5px; min-height:24px; }
+        .lssdb-more { height:1px; }
+        .lssdb .table > thead { position:sticky; top:-1rem; z-index:1; }
+        .lssdb .table > thead th { background-color:#fff; }
+        body.dark .lssdb .table > thead th { background-color:#323232; }
+        .lssdb thead th:not(.noSort) { cursor:pointer; }
+        .lssdb [data-fms].building_list_fms_2, .lssdb [data-fms].building_list_fms_6 { cursor:pointer; }
+
+        .lssdb .tip-btn { cursor:pointer; }
+        .lssdb .tip-btn + .alert { display:none; position:absolute; z-index:2; max-width:90%; }
+        .lssdb .tip-btn:hover + .alert { display:block; }
+        .lssdb-bchart { min-height:400px; }
+        .lssdb .sunburst-grid { display:flex; flex-flow:row wrap; justify-content:space-evenly; align-items:center; }
+        .lssdb .sunburst-grid::before, .lssdb .sunburst-grid::after { display:none; }
+        .lssdb .sunburst-chart { max-width:500px; }
+        .lssdb .sunburst-chart .alert { margin:4rem; }
+        body.dark .lssdb .highcharts-axis-labels text, body.dark .lssdb .highcharts-axis-title { color:#fff !important; fill:#fff !important; }
+        .lssdb .highcharts-data-table { max-height:300px; overflow:auto; }
+
+        .lssdb-status td:first-child, .lssdb-status td:last-child { font-weight:bold; }
+        .lssdb-status tbody tr { transition:opacity .5s; }
+        .lssdb-status tbody:hover tr:hover { border:2px solid black !important; }
+        .lssdb-status tbody:hover tr:not(:hover) { opacity:.5; }
+        .lssdb-status th .building_list_fms { margin:0; }
+        .lssdb-status > tfoot { position:sticky; bottom:-1rem; }
+        .lssdb-status > tfoot th { background-color:#fff; }
+        body.dark .lssdb-status > tfoot th { background-color:#323232; }
+        .lssdb-n { padding:0; border:0; background:none; color:inherit; font:inherit; text-align:left; cursor:pointer; }
+        .lssdb-n:hover { text-decoration:underline; }
+        .lssdb-zero { opacity:.35; }
+        .lssdb-dist { display:flex; height:10px; margin:0 0 6px; border-radius:5px; overflow:hidden; background:rgba(128,128,128,.3); }
+        .lssdb-dist i { cursor:pointer; }
+        .lssdb-legend { display:flex; flex-wrap:wrap; gap:4px 14px; }
+        .lssdb-legend b { display:inline-block; width:10px; height:10px; border:1px solid rgba(128,128,128,.6); border-radius:2px; }
+        .lssdb-bar { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+        .lssdb-pie { cursor:pointer; }
+
+        body:not(.dark) .lssdb .building-dark { background-color:#cccccc !important; }
+        body:not(.dark) .lssdb .extension-dark-bright { background-color:#dddddd !important; }
+        body:not(.dark) .lssdb .extension-dark-dark { background-color:#bbbbbb !important; }
+        body:not(.dark) .lssdb .building-bright { background-color:#eeeeee !important; }
+        body:not(.dark) .lssdb .extension-bright-bright { background-color:#ffffff !important; }
+        body:not(.dark) .lssdb .extension-bright-dark { background-color:#dddddd !important; }
+        body.dark .lssdb .building-dark { background-color:#323232 !important; }
+        body.dark .lssdb .extension-dark-bright { background-color:#424242 !important; }
+        body.dark .lssdb .extension-dark-dark { background-color:#222222 !important; }
+        body.dark .lssdb .building-bright { background-color:#505050 !important; }
+        body.dark .lssdb .extension-bright-bright { background-color:#606060 !important; }
+        body.dark .lssdb .extension-bright-dark { background-color:#404040 !important; }
+        .lssdb-drop { right:0; left:auto; max-height:50vh; overflow:auto; }
+        .lssdb-drop > li > a { display:flex; justify-content:space-between; align-items:center; cursor:default; }
+        body.dark .lssdb .lssdb-drop { background-image:linear-gradient(to bottom, #505050 0, #000 100%); border-color:#000; }
+        body.dark .lssdb .lssdb-drop > li > a { color:#fff; }
+        body.dark .lssdb .lssdb-drop > li > a:hover { background-image:linear-gradient(to bottom, #5a5a5a 0, #353535 100%); }
+        .lssdb td > .btn-group { display:flex; }
+
+        `);
+
+            // ---------- Öffnen ----------
+            async function open(status = 0) {
+                if (modals.length) return;
+                startStatus = status;
+                const content = h('div', { class: 'lssdb-wait' }, 'Gebäude und Fahrzeuge werden geladen…');
+                const off = Fleet.subscribe(onFleet);                    // hält die Status über den Funk aktuell
+                const reset = () => { onStatus = onBack = null; };
+                const win = modal({ width: '96%', height: '96%', big: true, onclose: () => { off(); reset(); } }, h('h1', null, 'Dashboard'), content);
+                try { await load(); } catch (e) {
+                    ctx.error('Laden fehlgeschlagen', e);
+                    content.replaceChildren(h('div', { class: 'alert alert-danger' }, `Die Daten ließen sich nicht laden (${e.message}). Bitte schließen und später noch einmal öffnen.`));
+                    return;
+                }
+                if (!modals.includes(win)) return;
+                const t = tabs([
+                    { title: 'Zusammenfassung', render: summary },
+                    { title: 'Statusübersicht', render: statusOverview },
+                    { title: 'Gebäudeübersicht', render: buildingOverview },
+                ], status ? 1 : 0, reset);
+                content.replaceWith(t.el);
+                t.start();
+            }
+            ctx.on(document, 'click', closeDrops);
+            ctx.on(window, 'lsstb:status-overview', e => open(Number(e.detail) || 0));
+
             // ---------- Menüeintrag (unter dem Toolbox-Eintrag) ----------
+            const MENU = 'lsstb-dashboard-menu';
             function ensureMenu() {
                 const after = document.getElementById('lsstb-menu-item');
                 if (!after || document.getElementById(MENU)) return;
-                const li = after.cloneNode(false), a = document.createElement('a');
+                const li = after.cloneNode(false);
                 li.id = MENU;
-                a.href = '#';
-                a.className = document.getElementById('lsstb-menu-link')?.className || '';
-                a.textContent = '📈 Dashboard';
-                a.addEventListener('click', e => { e.preventDefault(); open(); });
-                li.append(a);
+                li.append(h('a', { href: '#', class: document.getElementById('lsstb-menu-link')?.className, onclick: e => { e.preventDefault(); open(); } }, '📈 Dashboard'));
                 after.after(li);
             }
             ensureMenu();
             ctx.interval(ensureMenu, 2000);
             ctx.onCleanup(() => {
-                close();
+                while (modals.length) modals.at(-1).close();
                 document.getElementById(MENU)?.remove();
             });
         },
