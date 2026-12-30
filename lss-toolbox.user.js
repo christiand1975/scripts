@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.6.1.0
+// @version      2.7.0.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
-// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter, First-Responder-Automat, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung)
+// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter, First-Responder-Automat, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick)
 // @match        https://www.leitstellenspiel.de/*
 // @match        https://leitstellenspiel.de/*
 // @match        https://polizei.leitstellenspiel.de/*
@@ -24,7 +24,7 @@
  * QUELLEN UND AUTOREN DER MODULE (Details jeweils beim Modul)
  *  - Eigene Module: Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht,
  *    Massenausbau, Kauf -> Zuweisungs-Tab, Einstellungsphase-Automat, Wachen-Ausstatter,
- *    Einsatzfilter, Schnellanfahrt, Freigabenwert, Mitglieder-Karte, Verfallswarnung, FR-Helfer (drückt ebenfalls nur den Knopf von FirstResponderReloaded),
+ *    Einsatzfilter, Schnellanfahrt, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick, FR-Helfer (drückt ebenfalls nur den Knopf von FirstResponderReloaded),
  *    First-Responder-Automat (drückt den Knopf von [LSS]FirstResponderReloaded, SaibotH; kein Fremdcode enthalten)
  *  - Lehrgangszuweiser: neu aufgebaut, Grundidee [LSS] Schooling Assigner (BOS-Ernie)
  *  - Personalzuweiser: BOS-Ernie / leeSalami (v2.6.8)
@@ -102,6 +102,8 @@
  *            Filter auf der Landkarte: zeigt die Gebäude eines einzelnen Verbandsmitglieds.
  *  MODUL 24:  Verfallswarnung
  *            Markiert in der Einsatzliste die Einsätze, die in der kommenden Nacht verfallen.
+ *  MODUL 25:  Credits-Knick
+ *            Berechnet, ab welchem Verdienst sich Einsätze lohnen, markiert sie und blendet auf Klick den Kleinkram aus.
  *  NEUES MODUL        Vorlage für ein weiteres Modul
  *  START              Update-Hinweis und Start der Module
  *
@@ -210,7 +212,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.6.1.0';      // muss zur @version im Header passen
+    const VERSION = '2.7.0.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -555,6 +557,11 @@
                     const c = JSON.parse(el.getAttribute('data-sortable-by')).average_credits;
                     return c === null || c === undefined || !Number.isFinite(Number(c)) ? null : Number(c);
                 } catch (e) { return null; }
+            },
+            // Durchschnittlicher Verdienst eines Eintrags, list = Ergebnis von api.missions() oder null. null = unbekannt
+            value(el, list) {
+                const hit = list && list[this.missionKeys(el)?.full];
+                return hit ? hit.credits : this.credits(el);          // nicht in der Liste: Wert, den das Spiel zum Sortieren ablegt
             },
             // Knopf von FirstResponderReloaded: eigener Knopf oder, falls dort eine AAO eingestellt ist, diese AAO
             frButton(doc = document) {
@@ -14480,12 +14487,6 @@ h3 { font-size: 16px; margin: 0 0 4px; }
 
             let list = null;                     // gemeinsame Einsatzliste (Einsatzart -> Eintrag mit credits), null = noch nicht geladen
 
-            // Durchschnittlicher Verdienst eines Eintrags. null = unbekannt
-            function valueOf(el) {
-                const hit = list && list[ctx.game.missionKeys(el)?.full];
-                return hit ? hit.credits : ctx.game.credits(el);      // nicht in der Liste: Wert, den das Spiel zum Sortieren ablegt
-            }
-
             function count() {
                 const seen = new Set();
                 const shared = { n: 0, sum: 0, unknown: 0 }, mine = { n: 0, sum: 0, unknown: 0 }, all = { n: 0, sum: 0, unknown: 0 };
@@ -14497,7 +14498,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     const isShared = own && document.getElementById('mission_panel_' + id)?.classList.contains('panel-success');
                     const isMine = ctx.game.joined(id);
                     if (!own && !isMine) return;
-                    const v = valueOf(el);
+                    const v = ctx.game.value(el, list);
                     [isShared && shared, isMine && mine, own && all].filter(Boolean).forEach(x => {
                         x.n++;
                         if (v === null) x.unknown++; else x.sum += v;
@@ -14876,6 +14877,146 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             ctx.onCleanup(() => {
                 clearTimeout(timer);
                 observer.disconnect();
+                document.querySelectorAll(`[${ATTR}]`).forEach(el => el.removeAttribute(ATTR));
+            });
+        },
+    });
+
+    // ======================================================================
+    // MODUL 25: Credits-Knick
+    // Herkunft: eigenes Modul (Idee Gr1su), mit KI-Unterstützung erstellt (Claude).
+    // ======================================================================
+    // KURZ ERKLÄRT
+    //   Was es tut:   Sucht in deiner Einsatzliste den Betrag, ab dem sich Einsätze lohnen, und trennt sie vom Kleinkram.
+    //                 Lohnende Einsätze bekommen rechts einen grünen Balken. Ein Klick auf den Knopf blendet den Kleinkram aus.
+    //   Rechnung:     Einsätze nach Verdienst sortieren und aufsummieren. Der Knick ist die Stelle, an der die Kurve am weitesten über der
+    //                 gleichmäßigen Verteilung liegt. Das ist genau dort, wo ein Einsatz unter den Durchschnitt der Liste fällt.
+    //                 Statt "Knick" geht auch ein fester Anteil: die wertvollsten Einsätze, die zusammen 70, 80 oder 90 % der Credits bringen.
+    //   Wann es lädt: Die gemeinsame Einsatzliste (höchstens einmal in 24 Stunden), sonst nichts.
+    //   Braucht:      nichts
+    //   Anpassbar:    MIN_MISSIONS und COLOR (Suche nach "★ ANPASSBAR")
+    register({
+        id: 'credits-knick',
+        name: 'Credits-Knick',
+        description: 'Berechnet aus der Einsatzliste, ab welchem Verdienst die meisten Credits zusammenkommen, markiert diese Einsätze und blendet auf Klick den Kleinkram aus.',
+        where: 'Hauptseite (Einsatzliste)',
+        match: loc => IS_TOP && loc.pathname === '/',
+
+        init(ctx) {
+            // ★ ANPASSBAR: unter so vielen Einsätzen mit bekanntem Wert wird nichts berechnet, der Schnitt wäre Zufall.
+            const MIN_MISSIONS = 10;
+            // ★ ANPASSBAR: Farbe der Markierung.
+            const COLOR = '#3c9a3c';
+            const ID = 'lsstb-credits-knick', ATTR = 'data-lsstb-knick';
+            const h = ctx.dom.h, num = n => Math.round(n).toLocaleString('de-DE');
+
+            ctx.addStyle(`
+                #${ID} { display:inline-block; margin:2px 0 2px 4px; white-space:nowrap; }
+                #${ID} select { height:22px; padding:0 2px; font-size:12px; color:#333; background:#fff; border:1px solid #ccc; border-radius:3px; vertical-align:middle; }
+                [${ATTR}="top"] > .panel { border-right:5px solid ${COLOR}; }
+            `);
+            const hideStyle = ctx.addStyle('');
+
+            let list = null, hide = !!ctx.get('hide', false), mode = String(ctx.get('mode', 'knick'));
+            let body = null, timer = null, stopped = false;
+
+            const button = h('button', { type: 'button' });
+            const select = h('select', { title: 'Wie der Schnitt berechnet wird' },
+                ...[['knick', 'Knick'], ['70', '70 %'], ['80', '80 %'], ['90', '90 %']].map(([value, text]) => h('option', { value, textContent: text })));
+            select.value = mode;
+            if (!select.value) select.value = mode = 'knick';
+            const box = h('span', { id: ID }, button, ' ', select);
+
+            // Kleinster Betrag, der noch lohnt. null = zu wenige Einsätze
+            function threshold(values) {
+                if (values.length < MIN_MISSIONS) return null;
+                const sorted = [...values].sort((a, b) => b - a);
+                const total = sorted.reduce((a, b) => a + b, 0);
+                if (mode === 'knick') return total / sorted.length;
+                let sum = 0;
+                return sorted.find(v => (sum += v) >= total * Number(mode) / 100) ?? sorted[sorted.length - 1];
+            }
+
+            function place() {
+                if (box.isConnected) return true;
+                const area = document.getElementById('missions-panel-body');
+                if (!area) return false;
+                const last = document.getElementById('lsstb-einsatzfilter') || [...document.querySelectorAll('.missions-panel-main .mission_selection')].pop();
+                if (last) last.after(box); else area.before(box);
+                return true;
+            }
+
+            function draw() {
+                if (stopped || !place()) return;
+                const found = new Map();                     // Nummer -> { els, value }, jeder Einsatz zählt einmal
+                document.querySelectorAll('[id^="mission_list"] .missionSideBarEntry[id^="mission_"]').forEach(el => {
+                    const id = ctx.game.missionId(el);
+                    if (!id || el.classList.contains('mission_deleted')) return;
+                    const hit = found.get(id);
+                    if (hit) hit.els.push(el); else found.set(id, { els: [el], value: ctx.game.value(el, list) });
+                });
+                const all = [...found.values()], known = all.filter(x => x.value > 0);
+                const limit = threshold(known.map(x => x.value));
+                all.forEach(x => {
+                    // Einsätze ohne Wertangabe bekommen kein Merkmal und bleiben deshalb immer sichtbar
+                    const mark = limit === null || !(x.value > 0) ? null : x.value >= limit ? 'top' : 'klein';
+                    x.els.forEach(el => {
+                        if (mark === null) el.removeAttribute(ATTR);
+                        else if (el.getAttribute(ATTR) !== mark) el.setAttribute(ATTR, mark);
+                    });
+                });
+                const css = hide && limit !== null ? `[${ATTR}="klein"] { display:none !important; }` : '';
+                if (css !== hideStyle.textContent) {
+                    hideStyle.textContent = css;
+                    // Das Spiel zeichnet Einträge erst, wenn sie in Sicht kommen
+                    try { window.missionScrollUpdate?.(); } catch (e) { /* dann beim nächsten Scrollen */ }
+                }
+
+                button.className = 'btn btn-xs ' + (css ? 'btn-success' : 'btn-default');
+                button.disabled = limit === null;
+                if (limit === null) {
+                    button.textContent = 'Lohnend: –';
+                    button.title = `Erst ab ${MIN_MISSIONS} Einsätzen mit bekanntem Verdienst (gerade ${known.length})`;
+                    return;
+                }
+                const top = known.filter(x => x.value >= limit), sum = a => a.reduce((s, x) => s + x.value, 0);
+                const share = Math.round(sum(top) / sum(known) * 100);
+                button.textContent = `Lohnend ab ${num(Math.min(...top.map(x => x.value)))}: ${num(top.length)} von ${num(known.length)} = ${share} %`;
+                button.title = [
+                    `${num(top.length)} Einsätze bringen zusammen ≈ ${num(sum(top))} Credits (${share} %)`,
+                    `Kleinkram: ${num(known.length - top.length)} Einsätze, ≈ ${num(sum(known) - sum(top))} Credits (${100 - share} %)`,
+                    all.length > known.length && `${num(all.length - known.length)} ohne Wertangabe (z. B. reiner Rettungsdienst) zählen nicht mit und bleiben sichtbar`,
+                    '', css ? 'Klick: Kleinkram wieder zeigen' : 'Klick: Kleinkram ausblenden',
+                ].filter(x => x !== false).join('\n');
+            }
+
+            ctx.on(button, 'click', () => { hide = !hide; ctx.set('hide', hide); draw(); });
+            ctx.on(select, 'change', () => { mode = select.value; ctx.set('mode', mode); draw(); });
+
+            const later = () => { if (!timer) timer = setTimeout(() => { timer = null; draw(); }, 500); };
+            const observer = new MutationObserver(later);
+            async function tick() {
+                if (document.hidden) return;
+                const now = document.getElementById('missions-panel-body');
+                if (now && now !== body) {
+                    body = now;
+                    observer.disconnect();
+                    observer.observe(body, { childList: true, subtree: true, attributes: true, attributeFilter: ['mission_type_id', 'data-overlay-index', 'data-additive-overlays'] });
+                    draw();
+                } else if (!box.isConnected) draw();
+                const fresh = await ctx.api.missions();
+                if (stopped || !fresh || fresh === list) return;
+                list = fresh;
+                draw();
+            }
+            tick();
+            ctx.interval(tick, 5000);
+            ctx.on(document, 'visibilitychange', tick);
+            ctx.onCleanup(() => {
+                stopped = true;
+                clearTimeout(timer);
+                observer.disconnect();
+                box.remove();
                 document.querySelectorAll(`[${ATTR}]`).forEach(el => el.removeAttribute(ATTR));
             });
         },
