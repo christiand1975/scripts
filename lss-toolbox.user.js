@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.7.2.0
+// @version      2.7.2.1
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Statusübersicht, Wachen-Ausstatter, First-Responder-Automat, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick)
@@ -212,7 +212,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.7.2.0';      // muss zur @version im Header passen
+    const VERSION = '2.7.2.1';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -14938,8 +14938,8 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             // ★ ANPASSBAR: Farbe der Markierung.
             const COLOR = '#3c9a3c';
             const ID = 'lsstb-credits-knick', ATTR = 'data-lsstb-knick';
-            // Listen des Verbands und der geplanten Einsätze (im Spiel "sicherheitswache") auslassen
-            const OWN = '[id^="mission_list"]:not([id*="alliance"]):not([id*="sicherheitswache"]) .missionSideBarEntry[id^="mission_"]';
+            // Nur die Liste der eigenen Notfälle, wie der rote Zähler des Spiels: ohne Verband, geplante ("sicherheitswache") und Krankentransporte
+            const OWN = '[id^="mission_list"]:not([id*="alliance"]):not([id*="sicherheitswache"]):not([id*="krankentransport"]) .missionSideBarEntry[id^="mission_"]';
             const h = ctx.dom.h, num = n => Math.round(n).toLocaleString('de-DE');
 
             ctx.addStyle(`
@@ -15017,12 +15017,12 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 }
                 const top = known.filter(x => x.value >= limit), sum = a => a.reduce((s, x) => s + x.value, 0);
                 const share = Math.round(sum(top) / sum(known) * 100);
-                button.textContent = `Lohnend ab ${num(Math.min(...top.map(x => x.value)))}: ${num(top.length)} von ${num(known.length)} = ${share} %`;
-                counted = known;
+                button.textContent = `Lohnend ab ${num(Math.min(...top.map(x => x.value)))}: ${num(top.length)} von ${num(all.length)} = ${share} %`;
+                counted = all;
                 tip = [
                     `${num(top.length)} Einsätze bringen zusammen ≈ ${num(sum(top))} Credits (${share} %)`,
                     `Kleinkram: ${num(known.length - top.length)} Einsätze, ≈ ${num(sum(known) - sum(top))} Credits (${100 - share} %)`,
-                    all.length > known.length && `${num(all.length - known.length)} ohne Wertangabe (z. B. reiner Rettungsdienst) zählen nicht mit und bleiben sichtbar`,
+                    all.length > known.length && `${num(all.length - known.length)} ohne Verdienstangabe vom Spiel (z. B. reiner Rettungsdienst): nicht in den Prozenten, bleiben sichtbar`,
                     'Verbandseinsätze und geplante zählen nicht mit und bleiben sichtbar',
                     '', css ? 'Klick: Kleinkram wieder zeigen' : 'Klick: Kleinkram ausblenden',
                 ].filter(x => x !== false).join('\n');
@@ -15038,7 +15038,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 const hidden = counted.filter(({ els }) => els.every(el => !el.getClientRects().length)).length;
                 hideStyle.textContent = css;
                 button.title = [
-                    `Gezählt: ${num(counted.length)} eigene Einsätze mit Verdienstangabe`,
+                    `Gezählt: ${num(counted.length)} eigene Einsätze`,
                     `Davon gerade durch Filter oder Suche ausgeblendet: ${num(hidden)}`, '', tip,
                 ].join('\n');
             }
