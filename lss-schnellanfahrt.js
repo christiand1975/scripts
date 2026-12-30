@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Schnellanfahrt
 // @namespace    lss-schnellanfahrt
-// @version      1.34.0
+// @version      1.34.1
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Stellt im Einsatzfenster die benötigten Fahrzeuge zusammen (nach Einsatzanforderung oder AAO) und führt dich mit einer Taste durch deine eigenen freigegebenen Einsätze, bei denen du noch nicht dabei bist. Jede Auswahl und jede Alarmierung löst du selbst aus.
@@ -1892,6 +1892,10 @@
     // TEIL 5: START
     // ======================================================================
     if (theModule.match(location)) {
+        // Gibt es auch als Modul der LSS Toolbox. Ist es dort an, bleibt dieses einzelne Script aus.
+        const claims = window.__lssAktiv = window.__lssAktiv || {};
+        if (claims['schnellanfahrt'] === 'toolbox') return;
+        claims['schnellanfahrt'] = 'einzeln';
         const tag = '[' + theModule.name + ']';
         theModule.init({
             log: (...a) => console.log(tag, ...a),

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Freigabenwert
 // @namespace    lss-freigabenwert
-// @version      1.2.0
+// @version      1.2.1
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Zeigt neben der Sortierung der Einsatzliste, wie viel deine im Verband freigegebenen Einsätze, alle Einsätze mit deinen Fahrzeugen und alle eigenen Einsätze ungefähr wert sind (Durchschnitt laut „Mögliche Einsätze“).
@@ -36,6 +36,10 @@
 (function () {
     'use strict';
     if (window.top !== window || location.pathname !== '/') return;
+    // Gibt es auch als Modul der LSS Toolbox. Ist es dort an, bleibt dieses einzelne Script aus.
+    const claims = window.__lssAktiv = window.__lssAktiv || {};
+    if (claims['freigabenwert'] === 'toolbox') return;
+    claims['freigabenwert'] = 'einzeln';
 
     // ★ ANPASSBAR: Texte vor den Werten.
     const LABEL = 'Freigegeben';

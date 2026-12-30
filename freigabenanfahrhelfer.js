@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS FR-Helfer (Verbandsfreigaben)
 // @namespace    lss-fr-helfer
-// @version      0.5.0
+// @version      0.5.1
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Führt dich durch die Verbandseinsätze, bei denen du noch nicht dabei bist, und wählt den First Responder vor. Alarmiert wird nur, wenn du S drückst.
@@ -51,6 +51,10 @@
 
 (function () {
     'use strict';
+    // Gibt es auch als Modul der LSS Toolbox. Ist es dort an, bleibt dieses einzelne Script aus.
+    const claims = window.__lssAktiv = window.__lssAktiv || {};
+    if (claims['fr-helfer'] === 'toolbox') return;
+    claims['fr-helfer'] = 'einzeln';
 
     // ======================================================================
     // TEIL 1: EINSTELLUNGEN
