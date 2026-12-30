@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Dashboard (Nachbau LSSM V4)
 // @namespace    lss-dashboard
-// @version      1.1.0
+// @version      1.2.0
 // @author       Gr1su
 // @license      CC-BY-NC-SA-4.0
 // @homepageURL  https://github.com/christiand1975/scripts
@@ -128,7 +128,6 @@
     // Font Awesome Free 6: [Breite, Pfad]
     const ICONS = {
         'building': [384, 'M48 0C21.5 0 0 21.5 0 48L0 464c0 26.5 21.5 48 48 48l96 0 0-80c0-26.5 21.5-48 48-48s48 21.5 48 48l0 80 96 0c26.5 0 48-21.5 48-48l0-416c0-26.5-21.5-48-48-48L48 0zM64 240c0-8.8 7.2-16 16-16l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32zm112-16l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32c0-8.8 7.2-16 16-16zm80 16c0-8.8 7.2-16 16-16l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32zM80 96l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32c0-8.8 7.2-16 16-16zm80 16c0-8.8 7.2-16 16-16l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32zM272 96l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32c0-8.8 7.2-16 16-16z'],
-        'car-side': [640, 'M171.3 96L224 96l0 96-112.7 0 30.4-75.9C146.5 104 158.2 96 171.3 96zM272 192l0-96 81.2 0c9.7 0 18.9 4.4 25 12l67.2 84L272 192zm256.2 1L428.2 68c-18.2-22.8-45.8-36-75-36L171.3 32c-39.3 0-74.6 23.9-89.1 60.3L40.6 196.4C16.8 205.8 0 228.9 0 256L0 368c0 17.7 14.3 32 32 32l33.3 0c7.6 45.4 47.1 80 94.7 80s87.1-34.6 94.7-80l130.7 0c7.6 45.4 47.1 80 94.7 80s87.1-34.6 94.7-80l33.3 0c17.7 0 32-14.3 32-32l0-48c0-65.2-48.8-119-111.8-127zM434.7 368a48 48 0 1 1 90.5 32 48 48 0 1 1 -90.5-32zM160 336a48 48 0 1 1 0 96 48 48 0 1 1 0-96z'],
         'chart-pie': [576, 'M304 240l0-223.4c0-9 7-16.6 16-16.6C443.7 0 544 100.3 544 224c0 9-7.6 16-16.6 16L304 240zM32 272C32 150.7 122.1 50.3 239 34.3c9.2-1.3 17 6.1 17 15.4L256 288 412.5 444.5c6.7 6.7 6.2 17.7-1.5 23.1C371.8 495.6 323.8 512 272 512C139.5 512 32 404.6 32 272zm526.4 16c9.3 0 16.6 7.8 15.4 17c-7.7 55.9-34.6 105.6-73.9 142.3c-6 5.6-15.4 5.2-21.2-.7L320 288l238.4 0z'],
         'check': [448, 'M438.6 105.4c12.5 12.5 12.5 32.8 0 45.3l-256 256c-12.5 12.5-32.8 12.5-45.3 0l-128-128c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0L160 338.7 393.4 105.4c12.5-12.5 32.8-12.5 45.3 0z'],
         'chevron-up': [512, 'M233.4 105.4c12.5-12.5 32.8-12.5 45.3 0l192 192c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L256 173.3 86.6 342.6c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3l192-192z'],
@@ -154,14 +153,16 @@
     const byCaption = (a, b) => (a.caption < b.caption ? -1 : a.caption > b.caption ? 1 : 0);
     const num = n => Number(n).toLocaleString('de-DE');
 
-    async function getJSON(url) {
+    // Abfrage ans Spiel, bei Überlastung (429/503) mit Wartezeit noch einmal
+    async function request(url) {
         for (let i = 0; ; i++) {
             const res = await fetch(url, { credentials: 'same-origin' });
-            if (res.ok) return res.json();
+            if (res.ok) return res;
             if (![429, 503].includes(res.status) || i >= 3) throw new Error(`HTTP ${res.status} bei ${url}`);
             await sleep((Number(res.headers.get('Retry-After')) || 1.5 * (i + 1)) * 1000);
         }
     }
+    const getJSON = async url => (await request(url)).json();
     // Typlisten: 24 Stunden merken, bei Ausfall den alten Stand nehmen
     async function typeList(name) {
         const old = store.get('types.' + name, null);
@@ -228,7 +229,8 @@
     }
 
     // Funkmeldungen halten die Status aktuell, ohne das Spiel zusätzlich abzufragen
-    let hooked = null, onStatus = null;
+    let hooked = null, onStatus = null;                          // onStatus: Reiter, der bei neuen Status neu zeichnet
+    let onBack = null;                                           // Esc geht zuerst hierhin zurück, statt das Fenster zu schließen
     function onRadio(m) {
         if (m?.type !== 'vehicle_fms' || (window.user_id && m.user_id !== window.user_id)) return;
         if (loading && !missed.includes(m)) missed.push(m);
@@ -254,6 +256,7 @@
         document.querySelectorAll(`.lssdb [data-fms="${v.id}"]`).forEach(el => {
             el.className = `building_list_fms building_list_fms_${v.fms_real}`;
             el.textContent = v.fms_show;
+            el.title = fmsTitle(v);
         });
     }
 
@@ -402,7 +405,7 @@
         if (e.key !== 'Escape' || !modals.length) return;
         const lb = document.getElementById('lightbox_box');
         if (lb && getComputedStyle(lb).display !== 'none') return;   // erst das Spiel-Fenster darüber
-        modals.at(-1).close();
+        if (onBack && modals.length === 1) onBack(); else modals.at(-1).close();
     });
 
     // ---------- Reiter ----------
@@ -421,7 +424,7 @@
     }
 
     // ---------- Tabelle mit Sortierung und Suche ----------
-    // cols: { key: { title, titleAttr, noSort } }, rows(search, sort, dir) -> Einträge, row(Eintrag) -> <tr>, foot(Einträge) -> <tr>
+    // cols: { key: { title, titleAttr, noSort, first: -1 = beim ersten Klick absteigend } }, rows(search, sort, dir) -> Einträge, row(Eintrag) -> <tr>, foot(Einträge, Suche) -> <tr>
     function table({ cols, cls, sort, rows, row, foot }) {
         const st = { sort, dir: 1, search: '' };
         const tbody = h('tbody'), tfoot = h('tfoot');
@@ -434,7 +437,7 @@
         const heads = Object.entries(cols).map(([key, c]) => {
             const th = h('th', { title: c.titleAttr ?? c.title, class: c.noSort ? 'noSort' : '', onclick: () => {
                 if (c.noSort) return;
-                if (st.sort === key) st.dir *= -1; else Object.assign(st, { sort: key, dir: 1 });
+                if (st.sort === key) st.dir *= -1; else Object.assign(st, { sort: key, dir: c.first ?? 1 });
                 update();
             } }, c.title);
             return [key, c, th];
@@ -450,7 +453,7 @@
             rest = [...list];
             tbody.replaceChildren();
             do add(); while (rest.length && tbody.children.length < count);
-            if (foot) tfoot.replaceChildren(foot(list));
+            if (foot) tfoot.replaceChildren(foot(list, st.search));
         }
         const el = h('div', null,
             h('div', { class: 'lssdb-head' }, h('input', { type: 'search', class: 'search_input_field', placeholder: 'Suche', title: 'Suche', oninput: e => { st.search = e.target.value.trim(); update(); } })),
@@ -565,41 +568,76 @@
     }
 
     // ======================================================================
-    // TEIL 5: STATUSÜBERSICHT
+    // TEIL 5: STATUSÜBERSICHT (vereint den Reiter des LSSM V4 mit der Statusübersicht der LSS Toolbox)
     // ======================================================================
+    const canToggle = v => v.fms_real === 2 || v.fms_real === 6;
+    const fmsTitle = v => (canToggle(v) ? `Klick: auf Status ${v.fms_real === 2 ? 6 : 2} setzen` : FMS_TEXTS[v.fms_show] ?? '');
+    function missionName(id) {
+        const all = document.getElementById('mission_caption_' + id)?.textContent ?? '';
+        return all.replace(document.getElementById('mission_old_caption_' + id)?.textContent ?? '', '').trim();
+    }
+    // Setzt ein Fahrzeug auf Status 2 oder 6. Wirft bei einem Fehler.
+    async function setFms(v, to) {
+        if (v.busy) return;
+        v.busy = true;
+        try {
+            await request(`/vehicles/${v.id}/set_fms/${to}`);
+            v.fms_real = v.fms_show = to;
+            showFms(v);
+            onStatus?.();
+        } finally { delete v.busy; }
+    }
+
     function statusOverview(body) {
-        const carBtn = (title, list) => h('button', { class: 'btn btn-default btn-xs vehicle-btn', title: 'Fahrzeugliste', onclick: () => vehicleList(title, list) }, icon('car-side'));
-        const inStatus = (type, s) => (s ? `Alle ${type} im Status ${s}` : `Alle ${type}`);
-        let sums = {}, chart = null, showChart = false;
+        const overview = h('div'), listBox = h('div');
+        let list = null;                                         // offene Fahrzeugliste: { update }
+        body.append(overview, listBox);
+
+        // ---------- Tabelle Fahrzeugtyp × Status ----------
+        let sums = {}, total = 0, chart = null, showChart = false;
+        const share = s => (total ? sums[s] / total * 100 : 0);
+        const percent = s => share(s).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' %';
+        const count = (n, type, s) => (n ? h('button', { type: 'button', class: 'lssdb-n', title: 'Fahrzeuge anzeigen', onclick: () => openList(type, s) }, num(n)) : h('span', { class: 'lssdb-zero' }, '0'));
+        const dist = h('div', { class: 'lssdb-dist' }), legend = h('div', { class: 'lssdb-legend' });
         function group() {
             const types = new Map();
             D.vehicles.forEach(v => {
                 let g = types.get(v.vehicle_type);
-                if (!g) types.set(v.vehicle_type, g = { title: vName(v.vehicle_type), fms: Object.fromEntries(STATUSES.map(s => [s, []])), all: [] });
-                g.all.push(v);
-                g.fms[v.fms_show]?.push(v);
+                if (!g) types.set(v.vehicle_type, g = { type: v.vehicle_type, title: vName(v.vehicle_type), fms: Object.fromEntries(STATUSES.map(s => [s, 0])), all: 0 });
+                g.all++;
+                if (v.fms_show in g.fms) g.fms[v.fms_show]++;
             });
             return [...types.values()];
         }
         const t = table({
-            cols: { title: { title: 'Fahrzeugtyp' }, ...Object.fromEntries(STATUSES.map(s => ['s' + s, { title: `Status ${s}`, titleAttr: `Status ${s}: ${FMS_TEXTS[s]}` }])), sum: { title: 'Summe' } },
+            cols: {
+                title: { title: 'Fahrzeugtyp' },
+                ...Object.fromEntries(STATUSES.map(s => ['s' + s, { title: h('span', { class: `building_list_fms building_list_fms_${s}` }, String(s)), titleAttr: `Status ${s}: ${FMS_TEXTS[s]}`, first: -1 }])),
+                sum: { title: 'Summe', first: -1 },
+            },
             cls: 'table-striped lssdb-status', sort: 'title',
-            rows: (search, sort, dir) => group()
-                .filter(g => !search || g.title.toLowerCase().includes(search) || g.all.some(v => v.caption.toLowerCase().includes(search)))
-                .sort(sorter(g => (sort === 'title' ? g.title : sort === 'sum' ? g.all.length : g.fms[sort.slice(1)].length), dir)),
-            row: g => h('tr', null, h('td', null, g.title, ' ', carBtn(inStatus(g.title), g.all)),
-                STATUSES.map(s => h('td', null, num(g.fms[s].length), ' ', carBtn(inStatus(g.title, s), g.fms[s]))), h('td', null, num(g.all.length))),
-            foot: list => {
-                sums = Object.fromEntries(STATUSES.map(s => [s, list.flatMap(g => g.fms[s])]));
-                refreshChart();
-                return h('tr', null, h('th', null, 'Summe'), STATUSES.map(s => h('th', null, num(sums[s].length), ' ', carBtn(inStatus('Fahrzeuge', s), sums[s]))),
-                    h('th', null, num(list.reduce((n, g) => n + g.all.length, 0))));
+            rows: (search, sort, dir) => {
+                const value = g => (sort === 'title' ? g.title : sort === 'sum' ? g.all : g.fms[sort.slice(1)]);
+                const byTitle = sorter(g => g.title, 1), by = sorter(value, dir);
+                return group().filter(g => !search || g.title.toLowerCase().includes(search)).sort((a, b) => by(a, b) || byTitle(a, b));
+            },
+            row: g => h('tr', null, h('td', null, h('button', { type: 'button', class: 'lssdb-n', title: 'Alle Fahrzeuge dieses Typs', onclick: () => openList(g.type, 0) }, g.title)),
+                STATUSES.map(s => h('td', null, count(g.fms[s], g.type, s))), h('td', null, count(g.all, g.type, 0))),
+            foot: (rows, search) => {
+                sums = Object.fromEntries(STATUSES.map(s => [s, rows.reduce((n, g) => n + g.fms[s], 0)]));
+                total = rows.reduce((n, g) => n + g.all, 0);
+                const used = STATUSES.filter(s => sums[s]);
+                // Die Summen gelten für die gefilterten Typen, die Liste dahinter ebenso
+                const types = search ? new Set(rows.map(g => g.type)) : null;
+                dist.replaceChildren(...used.map(s => h('i', { style: `width:${share(s)}%;background:${STATUS_COLORS[s]}`, title: `Status ${s}: ${num(sums[s])} (${percent(s)})`, onclick: () => openList(types, s) })));
+                legend.replaceChildren(...used.map(s => h('button', { type: 'button', class: 'lssdb-n', title: FMS_TEXTS[s], onclick: () => openList(types, s) }, h('b', { style: `background:${STATUS_COLORS[s]}` }), ` S${s} ${percent(s)}`)));
+                chart?.series?.[0]?.setData(points());
+                return h('tr', null, h('th', null, search ? 'Summe (gefiltert)' : 'Summe'), STATUSES.map(s => h('th', null, count(sums[s], types, s))), h('th', null, count(total, types, 0)));
             },
         });
-        const points = () => STATUSES.map(s => ({ name: 'S' + s, y: sums[s].length, value: num(sums[s].length), color: STATUS_COLORS[s] }));
-        function refreshChart() { chart?.series?.[0]?.setData(points()); }
+        function points() { return STATUSES.map(s => ({ name: 'S' + s, y: sums[s], value: num(sums[s]), color: STATUS_COLORS[s] })); }
         const chartBox = h('div');
-        body.append(t.el, h('span', { class: 'lssdb-pie', title: 'Status-Zusammenfassung', onclick: () => {
+        overview.append(dist, legend, t.el, h('span', { class: 'lssdb-pie', title: 'Status-Zusammenfassung', onclick: () => {
             showChart = !showChart;
             dropCharts(chartBox);
             chart = null;
@@ -618,54 +656,105 @@
             }).catch(e => { console.error('[LSS-Dashboard]', e); chartBox.append(h('div', { class: 'alert alert-danger' }, 'Das Diagramm ließ sich nicht laden.')); });
         } }, icon('chart-pie')), chartBox);
 
+        // ---------- Wechsel zwischen Tabelle und Fahrzeugliste ----------
+        // type: Typ-Nummer, Menge von Typ-Nummern oder null (alle), status: 0 = alle
+        function openList(type, status) {
+            overview.style.display = 'none';
+            list = vehicleList(listBox, type, status, closeList);
+            onBack = closeList;
+            body.closest('.lssdb-modal').scrollTop = 0;
+        }
+        function closeList() {
+            onBack = list = null;
+            listBox.replaceChildren();
+            overview.style.display = '';
+            t.update();
+        }
+
         // Funkmeldungen gebündelt übernehmen, nicht mitten in einem Klick
         let timer = null;
         const live = () => {
             timer = null;
-            if (!body.contains(t.el)) return;
-            if (t.el.querySelector('button:active')) { timer = setTimeout(live, 300); return; }
-            t.update();
+            if (!body.isConnected || !body.contains(overview)) return;
+            if (body.querySelector('button:active, input:active, a:active')) { timer = setTimeout(live, 300); return; }
+            (list || t).update();
         };
-        onStatus = () => { if (!timer) timer = setTimeout(live, 1000); };
+        onStatus = () => { if (!timer) timer = setTimeout(live, list ? 3000 : 1000); };
     }
 
-    // ---------- Fahrzeugliste ----------
-    function missionName(id) {
-        const all = document.getElementById('mission_caption_' + id)?.textContent ?? '';
-        return all.replace(document.getElementById('mission_old_caption_' + id)?.textContent ?? '', '').trim();
-    }
-    async function toggleFms(v) {
-        if (![2, 6].includes(v.fms_real) || v.busy) return;
-        const target = v.fms_real === 2 ? 6 : 2;
-        v.busy = true;
-        try {
-            const res = await fetch(`/vehicles/${v.id}/set_fms/${target}`, { credentials: 'same-origin' });
-            if (!res.ok) throw new Error('HTTP ' + res.status);
-            v.fms_real = v.fms_show = target;
-            showFms(v);
-            onStatus?.();
-        } catch (e) {
-            console.error('[LSS-Dashboard]', e);
-            alert(`Der Status von „${v.caption}“ ließ sich nicht ändern (${e.message}).`);
-        } finally { delete v.busy; }
-    }
-    function vehicleList(title, vehicles) {
+    // ---------- Fahrzeugliste mit Auswahl ----------
+    function vehicleList(box, type, status, back) {
         const home = v => D.byId.get(v.building_id)?.caption ?? '';
-        const target = v => (v.target_type === 'building' ? D.byId.get(v.target_id)?.caption : v.target_type === 'mission' ? missionName(v.target_id) : '') || (v.target_id ? `${v.target_id} ${v.target_type}` : '');
-        const values = { vehicle_type: v => vName(v.vehicle_type), caption: v => v.caption, fms_show: v => v.fms_show, building: home, target };
+        const target = v => (!v.target_id ? '' : v.target_type === 'mission' ? missionName(v.target_id) || `Einsatz ${v.target_id}` : D.byId.get(v.target_id)?.caption ?? `Gebäude ${v.target_id}`);
+        const values = { caption: v => v.caption, vehicle_type: v => vName(v.vehicle_type), fms_show: v => v.fms_show, building: home, target };
+        const selected = new Set();
+        let shown = [], busy = false;
+        const what = type instanceof Set ? 'Gefilterte Fahrzeuge' : type === null ? 'Alle Fahrzeuge' : vName(type);
+        const info = h('span'), progress = h('span'), actions = h('span');
+        const all = h('input', { type: 'checkbox', title: 'Alle in Status 2 und 6 auswählen', onchange: () => {
+            shown.filter(canToggle).forEach(v => (all.checked ? selected.add(v) : selected.delete(v)));
+            box.querySelectorAll('input[data-id]').forEach(x => { x.checked = selected.has(D.vehicles.get(Number(x.dataset.id))); });
+            refresh();
+        } });
+        function refresh() {
+            const free = shown.filter(canToggle), of = s => [...selected].filter(v => v.fms_real === s);
+            all.disabled = busy || !free.length;
+            all.checked = free.length > 0 && free.every(v => selected.has(v));
+            all.indeterminate = !all.checked && selected.size > 0;
+            info.textContent = `${num(shown.length)} Fahrzeuge${selected.size ? ` · ${num(selected.size)} ausgewählt` : ''}`;
+            const change = (from, to, title) => { const vs = of(from); return h('button', { class: 'btn btn-default btn-xs', title, disabled: busy || !vs.length, onclick: () => setMany(vs, from, to) }, `${num(vs.length)} → Status ${to}`); };
+            actions.replaceChildren(...(selected.size ? [change(2, 6, 'Ausgewählte Fahrzeuge aus Status 2 außer Dienst stellen'), ' ', change(6, 2, 'Ausgewählte Fahrzeuge aus Status 6 wieder in Dienst stellen'), ' ',
+                h('button', { class: 'btn btn-default btn-xs', disabled: busy, onclick: () => { selected.clear(); t.update(); } }, 'Auswahl aufheben')] : []));
+        }
+        // Nacheinander mit kleiner Pause. Wer die Liste verlässt, bricht den Rest ab.
+        async function setMany(vs, from, to) {
+            busy = true;
+            refresh();
+            let ok = 0, failed = 0;
+            for (const v of vs) {
+                if (!t.el.isConnected) return;
+                progress.textContent = `Setze Status ${to}: ${num(ok + failed + 1)} / ${num(vs.length)} …`;
+                if (v.fms_real !== from) continue;               // inzwischen alarmiert
+                try { await setFms(v, to); ok++; selected.delete(v); } catch (e) { failed++; console.error('[LSS-Dashboard]', e); }
+                await sleep(150);
+            }
+            busy = false;
+            progress.textContent = `${num(ok)} auf Status ${to} gesetzt${failed ? `, ${num(failed)} fehlgeschlagen` : ''}.`;
+            t.update();
+        }
+        async function toggle(v) {
+            if (busy || !canToggle(v)) return;
+            try { await setFms(v, v.fms_real === 2 ? 6 : 2); refresh(); } catch (e) {
+                console.error('[LSS-Dashboard]', e);
+                progress.textContent = `Der Status von „${v.caption}“ ließ sich nicht ändern (${e.message}).`;
+            }
+        }
         const t = table({
-            cols: { vehicle_type: { title: 'Typ' }, caption: { title: 'Name' }, actions: { title: '', noSort: true }, fms_show: { title: 'FMS' }, building: { title: 'Gebäude' }, target: { title: 'Anfahrt' } },
-            cls: 'table-striped', sort: 'caption',
-            rows: (search, sort, dir) => vehicles.filter(v => !search || [vName(v.vehicle_type), v.vehicle_type_caption, v.caption, home(v), target(v)].join('\n').toLowerCase().includes(search)).sort(sorter(values[sort], dir)),
+            cols: { select: { title: all, titleAttr: '', noSort: true }, caption: { title: 'Name' }, vehicle_type: { title: 'Typ' }, actions: { title: '', noSort: true }, fms_show: { title: 'FMS' }, building: { title: 'Gebäude' }, target: { title: 'Anfahrt' } },
+            cls: 'table-striped lssdb-list', sort: 'caption',
+            rows: (search, sort, dir) => {
+                shown = [...D.vehicles.values()].filter(v => (type === null || (type instanceof Set ? type.has(v.vehicle_type) : v.vehicle_type === type)) && (!status || v.fms_show === status)
+                    && (!search || [vName(v.vehicle_type), v.vehicle_type_caption, v.caption, home(v), target(v), v.id].join('\n').toLowerCase().includes(search))).sort(sorter(values[sort], dir));
+                // Ausgewählt bleibt nur, was noch zu sehen und umschaltbar ist
+                const visible = new Set(shown);
+                if (!busy) selected.forEach(v => { if (!visible.has(v) || !canToggle(v)) selected.delete(v); });
+                return shown;
+            },
             row: v => h('tr', null,
-                h('td', null, h('a', { class: 'btn btn-default btn-xs disabled' }, vName(v.vehicle_type)), v.vehicle_type_caption && h('a', { class: 'btn btn-default btn-xs disabled' }, v.vehicle_type_caption)),
+                h('td', null, h('input', { type: 'checkbox', 'data-id': v.id, checked: selected.has(v), disabled: !canToggle(v), title: canToggle(v) ? null : 'Nur Fahrzeuge in Status 2 oder 6', onchange: e => { if (e.target.checked) selected.add(v); else selected.delete(v); refresh(); } })),
                 h('td', null, link(`/vehicles/${v.id}`, '', v.caption)),
-                h('td', null, h('div', { class: 'btn-group' }, link(`/vehicles/${v.id}/edit`, 'btn btn-default btn-xs', icon('pencil')), link(`/vehicles/${v.id}/zuweisung`, 'btn btn-default btn-xs', icon('users')))),
-                h('td', null, h('span', { class: `building_list_fms building_list_fms_${v.fms_real}`, 'data-fms': v.id, onclick: () => toggleFms(v) }, String(v.fms_show))),
-                h('td', null, link(`/buildings/${v.building_id}`, '', home(v))),
+                h('td', null, h('a', { class: 'btn btn-default btn-xs disabled' }, vName(v.vehicle_type)), v.vehicle_type_caption && h('a', { class: 'btn btn-default btn-xs disabled' }, v.vehicle_type_caption)),
+                h('td', null, h('div', { class: 'btn-group' }, h('a', { href: `/vehicles/${v.id}/edit`, class: 'lightbox-open btn btn-default btn-xs', title: 'Bearbeiten' }, icon('pencil')), h('a', { href: `/vehicles/${v.id}/zuweisung`, class: 'lightbox-open btn btn-default btn-xs', title: 'Personal zuweisen' }, icon('users')))),
+                h('td', null, h('span', { class: `building_list_fms building_list_fms_${v.fms_real}`, 'data-fms': v.id, title: fmsTitle(v), onclick: () => toggle(v) }, String(v.fms_show))),
+                h('td', null, link(`/buildings/${v.building_id}`, '', home(v) || `Gebäude ${v.building_id}`)),
                 h('td', null, v.target_id && link(`/${v.target_type}s/${v.target_id}`, '', target(v)))),
+            foot: list => (list.length ? '' : h('tr', null, h('td', { colspan: 7, class: 'text-center' }, 'Keine Fahrzeuge.'))),
         });
-        modal({ width: '45%' }, h('h4', null, `${title}: ${num(vehicles.length)}`), t.el);
+        box.replaceChildren(
+            h('h4', null, `${what}${status ? ` · Status ${status} (${FMS_TEXTS[status]})` : ''}`),
+            h('div', { class: 'lssdb-bar' }, h('button', { class: 'btn btn-default btn-xs', onclick: back }, '← Zur Übersicht'), info, actions, progress), t.el);
+        refresh();
+        return { update() { t.update(); refresh(); } };
     }
 
     // ======================================================================
@@ -801,8 +890,18 @@ body.dark .lssdb .highcharts-axis-labels text, body.dark .lssdb .highcharts-axis
 .lssdb-status tbody tr { transition:opacity .5s; }
 .lssdb-status tbody:hover tr:hover { border:2px solid black !important; }
 .lssdb-status tbody:hover tr:not(:hover) { opacity:.5; }
-.lssdb-status td .vehicle-btn { visibility:hidden; }
-.lssdb-status td:hover .vehicle-btn, .lssdb-status td .vehicle-btn:focus-visible { visibility:visible; }
+.lssdb-status th .building_list_fms { margin:0; }
+.lssdb-status > tfoot { position:sticky; bottom:-1rem; }
+.lssdb-status > tfoot th { background-color:#fff; }
+body.dark .lssdb-status > tfoot th { background-color:#323232; }
+.lssdb-n { padding:0; border:0; background:none; color:inherit; font:inherit; text-align:left; cursor:pointer; }
+.lssdb-n:hover { text-decoration:underline; }
+.lssdb-zero { opacity:.35; }
+.lssdb-dist { display:flex; height:10px; margin:0 0 6px; border-radius:5px; overflow:hidden; background:rgba(128,128,128,.3); }
+.lssdb-dist i { cursor:pointer; }
+.lssdb-legend { display:flex; flex-wrap:wrap; gap:4px 14px; }
+.lssdb-legend b { display:inline-block; width:10px; height:10px; border:1px solid rgba(128,128,128,.6); border-radius:2px; }
+.lssdb-bar { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
 .lssdb-pie { cursor:pointer; }
 
 body:not(.dark) .lssdb .building-dark { background-color:#cccccc !important; }
@@ -829,7 +928,7 @@ body.dark .lssdb .lssdb-drop > li > a:hover { background-image:linear-gradient(t
     async function open() {
         if (modals.length) return;
         const content = h('div', { class: 'lssdb-wait' }, 'Gebäude und Fahrzeuge werden geladen…');
-        const win = modal({ width: '96%', height: '96%', big: true, onclose: () => { onStatus = null; } }, h('h1', null, 'Dashboard'), content);
+        const win = modal({ width: '96%', height: '96%', big: true, onclose: () => { onStatus = onBack = null; } }, h('h1', null, 'Dashboard'), content);
         hookRadio();
         try { await load(); } catch (e) {
             console.error('[LSS-Dashboard]', e);
@@ -841,7 +940,7 @@ body.dark .lssdb .lssdb-drop > li > a:hover { background-image:linear-gradient(t
             { title: 'Zusammenfassung', render: summary },
             { title: 'Statusübersicht', render: statusOverview },
             { title: 'Gebäudeübersicht', render: buildingOverview },
-        ], 0, () => { onStatus = null; });
+        ], 0, () => { onStatus = onBack = null; });
         content.replaceWith(t.el);
         t.start();
     }
