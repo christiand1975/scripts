@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.11.1.0
+// @version      2.11.2.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Wachen-Ausstatter, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick, Dashboard)
@@ -11,7 +11,6 @@
 // @run-at       document-idle
 // @updateURL    https://raw.githubusercontent.com/christiand1975/scripts/main/lss-toolbox.user.js
 // @downloadURL  https://raw.githubusercontent.com/christiand1975/scripts/main/lss-toolbox.user.js
-// @require      https://update.greasyfork.org/scripts/516844/API-Speicher.user.js
 // @grant        none
 // ==/UserScript==
 
@@ -37,7 +36,6 @@
  *    LSS-Manager V4 (Modul extendedCallWindow, LSS-Manager-Team, CC BY-NC-SA 4.0)
  *  - Statuszähler: Idee nach dem LSS-Manager V4 (LSS-Manager-Team, github.com/LSS-Manager), Umsetzung eigenständig
  *  - Dashboard: Nachbau des Dashboards aus dem LSS-Manager V4 (LSS-Manager-Team, CC BY-NC-SA 4.0)
- *  - @require API-Speicher: https://greasyfork.org/scripts/516844
  *  - Fahrzeugtypen und Gebäudedaten: LSSM-API (api.lss-manager.de)
  *
  * FAIR USE
@@ -146,7 +144,6 @@
  *      Statusübersicht erweitert. Weitergabe nur mit Namensnennung, nicht kommerziell und unter gleicher Lizenz.
  *      Diagramme: Highcharts (Highsoft AS, eigene Lizenz: https://www.highcharts.com/license), Symbole: Font Awesome Free 6 (CC BY 4.0).
  *  - Eigene Module (1, 2, 3, 5, 7, 8, 16, 18, 20, 21, 22): siehe oben, Lizenz noch offen.
- *  - @require API-Speicher (greasyfork.org/scripts/516844): Lizenz siehe dort.
  *
  * ---------------------------------------------------------------------------
  * BSD 3-Clause License
@@ -211,7 +208,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.11.1.0';      // muss zur @version im Header passen
+    const VERSION = '2.11.2.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -5606,14 +5603,14 @@
     });
     // ======================================================================
     // MODUL 9: Personalzuweiser (BOS-Ernie / leeSalami, v2.6.8)
-    // Herkunft: Personalzuweiser von BOS-Ernie / leeSalami (v2.6.8), unverändert eingebunden.
+    // Herkunft: Personalzuweiser von BOS-Ernie / leeSalami (v2.6.8). Angepasst: Die Fahrzeugtypen kommen aus dem Kern
+    //   der Toolbox (ctx.api.lssmVehicles), das Script API-Speicher wird nicht mehr gebraucht.
     // Lizenz: BSD-3-Clause (Text im Lizenzblock am Dateianfang).
-    // Benötigt API-Speicher.user.js (wird über @require geladen).
     // ======================================================================
     // KURZ ERKLÄRT
     //   Was es tut:   Weist auf der Zuweisungsseite passendes Personal zu (Haken-Knopf oder Taste K) und hebt es wieder auf (L).
     //   Wann es lädt: Nur nach Klick oder Taste. Ein Klick weist dabei mehrere Leute zu.
-    //   Braucht:      API-Speicher (@require). Fremdes Script, möglichst nicht verändern.
+    //   Braucht:      Typliste des LSS-Managers. Basiert auf fremdem Script, möglichst nicht verändern.
     //   Anpassbar:    die vier Tasten (…_HOTKEY) (Suche nach "★ ANPASSBAR")
     register({
         id: 'personalzuweiser',
@@ -5636,7 +5633,6 @@
                 if (previousPersonnelInit === undefined) delete unsafeWindow.personnelInit;
                 else unsafeWindow.personnelInit = previousPersonnelInit;
             });
-            /* global openDb, updateVehicleTypes, getData, getAllData */   // aus API-Speicher (@require)
             (async function () {
               'use strict';
 
@@ -5649,6 +5645,9 @@
 
               const CUSTOM_VEHICLE_TRAINING = {
                 150: { 'no_training': true },
+                // 122 LKW 7 Lbw (FGr E): bisheriges Verhalten. Laut Typliste bräuchte er für den Anhänger NEA200 die Fachgruppe
+                // Elektroversorgung. Zeile löschen, dann wird ausgebildetes Personal zugewiesen.
+                122: { 'no_training': true },
               };
 
               let running = false;
@@ -5710,7 +5709,7 @@
                 return;
               }
 
-              let db;
+              let vehicleTypes = {};   // Typ-ID -> Fahrzeugtyp
               const loadingText = I18n.t('common.loading');
               addButtonGroup();
 
@@ -5739,13 +5738,7 @@
                 const vehicleTypeId = await getVehicleTypeId();
 
                 if (numberOfPersonnelToAssign > 0 && vehicleTypeId !== null) {
-                  // Diese Funktionen kommen aus API-Speicher (@require)
-                  if (typeof openDb !== 'function' || typeof updateVehicleTypes !== 'function' ||
-                      typeof getData !== 'function' || typeof getAllData !== 'function') {
-                    throw new Error('API-Speicher (@require) nicht geladen');
-                  }
-                  db = await openDb();
-                  await updateVehicleTypes(db);
+                  vehicleTypes = await ctx.api.lssmVehicles();
                   const vehicleTraining = await getIdentifierByVehicleTypeId(vehicleTypeId);
 
                   if (vehicleTraining === null) {
@@ -6056,7 +6049,7 @@
                   return CUSTOM_VEHICLE_TRAINING[vehicleTypeId];
                 }
 
-                const vehicle = await getData(db, 'vehicleTypes', vehicleTypeId);
+                const vehicle = vehicleTypes[vehicleTypeId];
 
                 if (!vehicle || (allowTrailer === false && vehicle['isTrailer'] === true)) {
                   return null;
@@ -6067,7 +6060,7 @@
                 }
 
                 if (!('training' in vehicle['staff'])) {
-                  const vehicles = await getAllData(db, 'vehicleTypes');
+                  const vehicles = vehicleTypes;
                   for (const vehicleId in vehicles) {
                     if ('tractiveVehicles' in vehicles[vehicleId] && vehicles[vehicleId]['tractiveVehicles'].includes(vehicleTypeId) && 'training' in vehicles[vehicleId]['staff'] && vehicles[vehicleId]['tractiveVehicles'].length <= 5) {
                       return getIdentifierByVehicleTypeId(parseInt(vehicleId, 10), true, maxPersonnel);
