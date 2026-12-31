@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.11.0.0
+// @version      2.11.1.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Wachen-Ausstatter, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick, Dashboard)
@@ -211,7 +211,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.11.0.0';      // muss zur @version im Header passen
+    const VERSION = '2.11.1.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -260,6 +260,7 @@
     })();
 
     // Abrufe an das Spiel: höchstens 3 gleichzeitig je Frame, mindestens 120 ms Abstand, Wiederholung bei 429/503 (mit Wartezeit)
+    // acts: true = der Link löst etwas aus (Umschalter, Start-Link), auch wenn er ein GET ist. Dann bei 503 nie wiederholen, sonst passiert es doppelt.
     const http = (() => {
         const MAX_PARALLEL = 3;
         const MIN_GAP_MS = 120;
@@ -284,13 +285,13 @@
             pump();
         });
 
-        async function request(url, opts = {}, { tries = 4 } = {}) {
+        async function request(url, opts = {}, { tries = 4, acts = false } = {}) {
             const method = String(opts.method || 'GET').toUpperCase();
             let status = 0;
             for (let i = 0; i < tries; i++) {
                 const res = await enqueue(() => fetch(url, { credentials: 'same-origin', ...opts }));
                 status = res.status;
-                if (status === 429 || (status === 503 && method === 'GET')) {
+                if (status === 429 || (status === 503 && method === 'GET' && !acts)) {
                     const ra = parseInt(res.headers.get('Retry-After') || '', 10);
                     await sleep((isNaN(ra) ? 1500 * (i + 1) : ra * 1000) + Math.random() * 300);
                     continue;
@@ -338,13 +339,24 @@
             return d;
         };
 
-        // LSSM-Daten ändern sich selten: 24 h im Speicher und im localStorage, bei Ausfall wird der alte Stand verwendet
+        // LSSM-Daten ändern sich selten: 24 h im Speicher und im localStorage, bei Ausfall wird der alte Stand verwendet.
+        // Nach einem Fehler gilt eine Pause (für alle Seiten und Tabs): 10 min, ohne alten Stand nur 1 min.
         async function lssm(name, url) {
             const key = 'lssm.' + name;
             const fresh = e => e && e.data && Date.now() - e.t < DAY;
             if (fresh(mem[key])) { stale[name] = false; return mem[key].data; }
             const saved = lsGet(key);
             if (fresh(saved)) { mem[key] = saved; stale[name] = false; return saved.data; }
+            const old = (mem[key] && mem[key].data) ? mem[key] : (saved && saved.data ? saved : null);
+            const since = Date.now() - (Number(lsGet(key + '.fehler')) || 0);
+            if (since < (old ? 10 : 1) * 60000 && !inflight.has(key)) {
+                if (!old) throw new Error(url + ' war gerade nicht ladbar, neuer Versuch in einer Minute');
+                stale[name] = true;
+                return old.data;
+            }
+            let left = false;                                    // Seite während des Ladens gewechselt: zählt nicht als Fehler
+            const leave = () => { left = true; };
+            window.addEventListener('pagehide', leave);
             try {
                 const data = await cached(key, 0, async () => {
                     const res = await Promise.race([
@@ -358,14 +370,14 @@
                 stale[name] = false;
                 return data;
             } catch (e) {
-                const old = (mem[key] && mem[key].data) ? mem[key] : saved;
-                if (old && old.data) {
+                if (!left) lsSet(key + '.fehler', Date.now());
+                if (old) {
                     stale[name] = true;
                     console.warn('[LSS-Toolbox] ' + url + ' nicht ladbar, alter Stand wird verwendet:', e);
                     return old.data;
                 }
                 throw e;
-            }
+            } finally { window.removeEventListener('pagehide', leave); }
         }
 
         // Kompletter Fahrzeugbestand, seitenweise über /api/v2/vehicles (die alte Gesamtliste /api/vehicles läuft bei
@@ -573,6 +585,62 @@
         };
     })();
 
+    // Ein gemeinsamer Beobachter der Einsatzliste für alle Module. Änderungen werden gebündelt gemeldet und nur bei sichtbarem Tab,
+    // nach der Rückkehr in den Tab wird Verpasstes einmal nachgeholt. Module melden sich über ctx.onMissions(fn) an.
+    // classes: true = auch bei geänderten Klassen melden (freigegeben, beteiligt, erledigt)
+    const missionList = (() => {
+        const WAIT_MS = 300;
+        const subs = new Set();
+        let body = null, timer = null, poll = null;
+        let changed = false, structure = false;                  // structure = mehr als nur Klassen geändert
+        function flush() {
+            timer = null;
+            if (!changed || document.hidden) return;
+            const all = structure;
+            changed = structure = false;
+            [...subs].forEach(x => {
+                if (!all && !x.classes) return;
+                try { x.fn(); } catch (e) { console.error('[LSS-Toolbox] Einsatzliste', e); }
+            });
+        }
+        function mark(more) {
+            changed = true;
+            structure = structure || more;
+            if (!timer && !document.hidden) timer = setTimeout(flush, WAIT_MS);
+        }
+        const observer = new MutationObserver(list => mark(list.some(m => m.type === 'childList' || m.attributeName !== 'class')));
+        // Die Liste kann später kommen oder neu aufgebaut werden
+        function attach() {
+            const now = document.getElementById('missions-panel-body') || document.getElementById('missions');
+            if (!now || now === body) return;
+            body = now;
+            observer.disconnect();
+            observer.observe(body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'mission_type_id', 'data-overlay-index', 'data-additive-overlays'] });
+            mark(true);
+        }
+        const back = () => { if (!document.hidden) { attach(); flush(); } };
+        return {
+            subscribe(fn, { classes = false } = {}) {
+                const sub = { fn, classes };
+                subs.add(sub);
+                if (subs.size === 1) {
+                    attach();
+                    poll = setInterval(attach, 3000);
+                    document.addEventListener('visibilitychange', back);
+                }
+                return () => {
+                    if (!subs.delete(sub) || subs.size) return;
+                    clearInterval(poll);
+                    clearTimeout(timer);
+                    timer = body = null;
+                    changed = structure = false;
+                    observer.disconnect();
+                    document.removeEventListener('visibilitychange', back);
+                };
+            },
+        };
+    })();
+
     // ======================================================================
     // AUSBILDUNGS-ZUORDNUNG: gemeinsame Quelle für Ausbildungscheck (Modul 2) und Kauf-Tab (Modul 7)
     // Bis v2.3.10.5 hatte der Ausbildungscheck eine eigene Kopie mit anderen Werten:
@@ -722,6 +790,8 @@
                 cleanups.push(() => clearInterval(t));
                 return t;
             },
+            // Bei Änderungen der Einsatzliste aufrufen, siehe missionList
+            onMissions(fn, opts) { cleanups.push(missionList.subscribe(fn, opts)); },
             addStyle(css) {
                 const s = document.createElement('style');
                 s.textContent = css;
@@ -1702,6 +1772,7 @@
 
     let rendering = false, again = false;
     let timer = null;
+    let lastSig = '', lastHtml = '';     // zuletzt gezeichneter Stand
 
     async function render() {
         if (!alive) return;
@@ -1711,8 +1782,10 @@
             const source = document.getElementById(SOURCE_ID);
             const anchor = source || document.querySelector('#mission_general_info, #missionH1, h1');
             if (!anchor) return;
+            lastSig = signature();      // dieser Stand wird gerade gezeichnet, die Sekundenprüfung muss ihn nicht noch einmal melden
             let box = document.getElementById(BOX_ID);
             if (!box) {
+                lastHtml = '';
                 box = document.createElement('div');
                 box.id = BOX_ID;
                 box.addEventListener('click', e => {
@@ -1848,7 +1921,7 @@
                     help.chances.length ? ' Mögliche Nachforderung: ' + esc(help.chances.map(c => `${c.name} ${c.pct} %`).join(', ')) + '.' : ''}</div>`
                 : '';
 
-            box.innerHTML = `
+            const html = `
                 <div class="hd" title="Klicken zum Ein-/Ausklappen">
                     <span class="t">Fahrzeug-Abgleich</span>${chips}
                     <span class="tg">${collapsed ? '▸' : '▾'}</span>
@@ -1865,6 +1938,7 @@
                     ${warn ? `<div class="warn">${esc(warn)}</div>` : ''}
                 </div>
             `;
+            if (html !== lastHtml) box.innerHTML = lastHtml = html;      // nichts geändert: Kasten stehen lassen
             if (HIDE_ORIGINAL && source) source.style.display = 'none';
         } catch (e) {
             ctx.error('Fehler beim Aufbau', e);
@@ -1900,11 +1974,8 @@
         schedule();
     }, true);
 
-    let lastSig = signature();
     ctx.interval(() => {
-        if (document.hidden) return;
-        const sig = signature();
-        if (sig !== lastSig) { lastSig = sig; render(); }
+        if (!document.hidden && !timer && signature() !== lastSig) render();
     }, 1000);
 
     // Aufräumen beim Ausschalten
@@ -2084,16 +2155,16 @@
     function ladeDaten() {
     Promise.all([
         // 1. Wachenname
-        fetch(`/api/buildings/${buildingId}`)
+        ctx.http.request(`/api/buildings/${buildingId}`)
             .then(r => r.ok ? r.json() : {})
             .catch(() => ({})),
 
         // 2. Personal + Ausbildungen (via schooling_personal_select HTML)
-        fetch(`/buildings/${buildingId}/schooling_personal_select`)
+        ctx.http.request(`/buildings/${buildingId}/schooling_personal_select`)
             .then(r => { if (!r.ok) throw new Error('Personal nicht ladbar (HTTP ' + r.status + ')'); return r.text(); }),
 
         // 3. Vorhandene Fahrzeuge der Wache
-        fetch(`/api/buildings/${buildingId}/vehicles`)
+        ctx.http.request(`/api/buildings/${buildingId}/vehicles`)
             .then(r => { if (!r.ok) throw new Error('Fahrzeuge der Wache nicht ladbar (HTTP ' + r.status + ')'); return r.json(); }),
 
         // 4. LSSM Fahrzeugtypen (Ausbildungs-Mapping), aus dem gemeinsamen Cache
@@ -3386,7 +3457,7 @@
                 if (!planned.has(m)) {
                     if (msgText !== '') {
                         form.set('mission_reply[mission_id]', missionId);
-                        const res = await fetch('/mission_replies', {
+                        const res = await ctx.http.request('/mission_replies', {
                             method: 'POST',
                             credentials: 'same-origin',
                             body: new URLSearchParams(form),
@@ -3442,9 +3513,10 @@
         }).join(' ');
     }
 
-    function findNotesLinks() {
+    // quick = nur nach der Adresse suchen, statt den Text jedes Links der Seite zu prüfen
+    function findNotesLinks(quick) {
         const res = [];
-        const links = document.querySelectorAll('a');
+        const links = document.querySelectorAll(quick ? 'a[href^="/note"]' : 'a');
         for (let i = 0; i < links.length; i++) {
             const x = links[i];
             if (x.closest('.mx-menu-entry') || x.closest('#lsstb-overlay')) continue;
@@ -3464,11 +3536,12 @@
     let lastMenuScan = 0;
     function addMenuEntry() {
         if (!alive) return false;
-        // Der Scan geht über alle Links der Seite. Bei vorhandenem Eintrag höchstens alle 5 s, sonst höchstens 1x pro Sekunde.
+        // Ohne Eintrag werden alle Links der Seite geprüft, höchstens 1x pro Sekunde. Mit Eintrag reicht alle 5 s die schnelle Suche,
+        // falls noch ein zweites Menü (Handy) dazukommt.
         const hasEntry = document.querySelector('.mx-menu-entry') !== null;
         if (Date.now() - lastMenuScan < (hasEntry ? 5000 : 1000)) return hasEntry;
         lastMenuScan = Date.now();
-        findNotesLinks().forEach(function (notes) {
+        findNotesLinks(hasEntry).forEach(function (notes) {
             const li = notes.closest('li');
             const anchor = li || notes;
             const parent = anchor.parentNode;
@@ -3606,22 +3679,6 @@
                 cost: (l.cost === null || l.cost === undefined) ? NaN : l.cost,
                 href: l.href
             };
-        }
-
-        // ---------- Request mit Wiederholung bei Überlastung ----------
-        async function fetchRetry(url, opts, retry5xx) {
-            let lastStatus = 0;
-            for (let i = 0; i < 4; i++) {
-                const res = await fetch(url, opts);
-                lastStatus = res.status;
-                if (res.status === 429 || (retry5xx && res.status >= 500)) {
-                    const ra = parseInt(res.headers.get('Retry-After') || '', 10);
-                    await sleep((isNaN(ra) ? 1000 * (i + 1) : ra * 1000) + Math.random() * 300);
-                    continue;
-                }
-                return res;
-            }
-            throw new Error('HTTP ' + lastStatus + ' (zu viele Versuche)');
         }
 
         // ---------- Parallel-Ausführung mit Limit ----------
@@ -3770,7 +3827,7 @@
             const urls = ['/api/credits', '/api/userinfo'];
             for (const url of urls) {
                 try {
-                    const j = await (await fetch(url, { credentials: 'same-origin' })).json();
+                    const j = await ctx.http.json(url);
                     const v = firstNum(j.credits_user_current, j.user_credits, j.credits_user, j.credits);
                     if (v !== null) return v;
                 } catch (e) { /* nächste Quelle */ }
@@ -4146,11 +4203,11 @@
                 $('mx-status').textContent = 'Baue ' + (i + 1) + '/' + jobs.length + '…';
                 try {
                     // POST wird nur bei HTTP 429 wiederholt (nicht bei 5xx), damit nichts doppelt gebaut wird
-                    const res = await fetchRetry(l.href, {
+                    const res = await ctx.http.request(l.href, {
                         method: 'POST',
                         credentials: 'same-origin',
                         headers: { 'X-CSRF-Token': csrf(), 'X-Requested-With': 'XMLHttpRequest' }
-                    }, false);
+                    }, { acts: true });
                     if (res.ok) {
                         ok++;
                         remaining -= l.cost;
@@ -4205,7 +4262,7 @@
                         headers: { 'X-CSRF-Token': csrf(), 'X-Requested-With': 'XMLHttpRequest' }
                     };
                     if (a.method !== 'get') opts.method = a.method.toUpperCase();
-                    const res = await fetchRetry(a.href, opts, false);
+                    const res = await ctx.http.request(a.href, opts, { acts: true });
                     if (res.ok) {
                         ok++;
                         okJobs.push(jobs[i]);
@@ -4867,7 +4924,7 @@
                     const c = ctx.get('vcache', null);
                     if (c && String(c.bid) === String(bid) && Array.isArray(c.list) && Date.now() - c.t < maxAgeMs) return c.list;
                 }
-                const r = await fetch('/api/buildings/' + bid + '/vehicles', { credentials: 'same-origin', cache: 'no-store' });
+                const r = await ctx.http.request('/api/buildings/' + bid + '/vehicles', { cache: 'no-store' });
                 if (!r.ok) throw new Error('HTTP ' + r.status + ' (Fahrzeugliste)');
                 const list = await r.json();
                 if (!Array.isArray(list)) throw new Error('Unerwartetes API-Format: Fahrzeugliste ist kein Array');
@@ -5179,7 +5236,7 @@
                 if (!Array.isArray(reqs)) {
                     // Seite direkt geöffnet (ohne Wartetab): Anforderung über Fahrzeugtyp ermitteln
                     try {
-                        const r = await fetch('/api/vehicles/' + vid, { credentials: 'same-origin' });
+                        const r = await ctx.http.request('/api/vehicles/' + vid);
                         if (!r.ok) throw new Error('HTTP ' + r.status + ' (Fahrzeug)');
                         const j = await r.json();
                         const veh = j.vehicle || j;
@@ -5398,9 +5455,16 @@
             };
             const setCfg = c => ctx.set('cfg', c);
 
-            async function getText(url) {
-                const res = await fetch(url, { credentials: 'same-origin' });
-                return { ok: res.ok, status: res.status, text: await res.text() };
+            // Abrufe in Folge, bei denen das Spiel überlastet war oder nicht geantwortet hat. Ab MAX_FAILS bricht der Durchlauf ab.
+            const MAX_FAILS = 3;
+            let failsInRow = 0;
+            async function getText(url, acts = false) {
+                try {
+                    const res = await ctx.http.request(url, {}, { tries: 3, acts });
+                    const text = await res.text();
+                    failsInRow = res.status >= 500 ? failsInRow + 1 : 0;
+                    return { ok: res.ok, status: res.status, text };
+                } catch (e) { failsInRow++; throw e; }
             }
 
   async function processBuilding(b, force, state, cfg) {
@@ -5432,7 +5496,7 @@
     const startUrl = '/buildings/' + b.id + '/hire_do/' + d;
     if (cfg.dryRun) return 'würde ' + startUrl + ' auslösen';
 
-    await getText(startUrl);
+    await getText(startUrl, true);
     await sleep(300);
 
     const check = await getText('/buildings/' + b.id + '/hire');
@@ -5462,6 +5526,7 @@
                     const buildings = (await ctx.api.buildings()).filter(b => !cfg.skipTypes.includes(b.building_type));
                     const state = ctx.get('state', {});
                     let started = 0, active = 0, other = 0;
+                    failsInRow = 0;
 
                     for (let i = 0; i < buildings.length && alive; i++) {
                         const b = buildings[i];
@@ -5476,6 +5541,11 @@
                             log(b.caption, '→', result);
                             ctx.set('state', state);
                             ctx.set('lock', Date.now());
+                            if (failsInRow >= MAX_FAILS) {                // gilt nicht als erledigt: der nächste Versuch kommt von selbst
+                                onStatus('Abgebrochen: Das Spiel antwortet gerade nicht. Neuer Versuch in höchstens 30 Minuten.');
+                                log('Abgebrochen nach ' + failsInRow + ' Fehlern in Folge', { started, active, other });
+                                return;
+                            }
                             await sleep(cfg.requestGapMs);
                         }
                     }
@@ -8333,14 +8403,12 @@
             const hasFinanceRights = () => !!(roleFlags.owner || roleFlags.admin || roleFlags.coadmin || roleFlags.finance);
 
             // ---------- Anfragen an das Spiel ----------
-            async function request(url, opts = {}, retries = 3) {
-                for (let attempt = 0; ; attempt++) {
-                    const res = await fetch(url, { credentials: 'same-origin', ...opts });
-                    if (res.status === 429 && attempt < retries) { await sleep(1500 * (attempt + 1)); continue; }
-                    if (!res.ok) throw new Error(`HTTP ${res.status} bei ${url}`);
-                    await sleep(350);
-                    return res;
-                }
+            // Über die Warteschlange des Kerns, mit Pause danach. acts = der Link löst etwas aus (siehe http)
+            async function request(url, opts = {}, acts = false) {
+                const res = await ctx.http.request(url, opts, { acts });
+                if (!res.ok) throw new Error(`HTTP ${res.status} bei ${url}`);
+                await sleep(350);
+                return res;
             }
 
             async function editVehicle(id, data) {
@@ -8577,8 +8645,8 @@
                             else wrong.push({
                                 nodes,
                                 apply: async () => {
-                                    if (shared !== share) await request(`/buildings/${b.id}/alliance`);
-                                    if (share) await request(`/buildings/${b.id}/alliance_costs/${tax / 10}`);
+                                    if (shared !== share) await request(`/buildings/${b.id}/alliance`, {}, true);
+                                    if (share) await request(`/buildings/${b.id}/alliance_costs/${tax / 10}`, {}, true);
                                 },
                             });
                         });
@@ -11151,7 +11219,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             let active = String(ctx.get('active', '') || '');      // von Hand gewählte Arten, z. B. 'fp'
             let auto = !!ctx.get('auto', false);
             let tasks = null, tasksError = false, tasksLoading = false, nextTasks = 0;
-            let box = null, body = null, timer = null, loading = false, stopped = false;
+            let box = null, body = null, loading = false, stopped = false;
 
             function orgsOf(el) {
                 const k = cats && ctx.game.missionKeys(el);
@@ -11226,14 +11294,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 if (box && box.isConnected && body && body.isConnected) return true;
                 const list = document.getElementById('missions-panel-body');
                 if (!list) return false;
-                if (list !== body) {
-                    body = list;
-                    observer.disconnect();
-                    observer.observe(body, {
-                        childList: true, subtree: true, attributes: true,
-                        attributeFilter: ['mission_type_id', 'data-overlay-index', 'data-additive-overlays'],
-                    });
-                }
+                body = list;
                 box?.remove();
                 box = document.createElement('div');
                 box.id = ID;
@@ -11294,9 +11355,6 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 a.className = 'btn btn-xs ' + (auto ? 'btn-success' : 'btn-default');
                 a.title = autoTitle();
             }
-            const later = () => { if (!timer) timer = setTimeout(() => { timer = null; render(); }, 250); };
-            const observer = new MutationObserver(later);
-
             async function load() {
                 if (loading) return;
                 loading = true;
@@ -11306,6 +11364,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             const refresh = () => { load().then(render); loadTasks().then(render); render(); };
 
             refresh();
+            ctx.onMissions(render);
             ctx.interval(() => { if (!box || !box.isConnected || !body.isConnected) render(); }, 3000);   // Liste kann neu aufgebaut werden
             ctx.interval(refresh, 60000);
             ctx.on(document, 'visibilitychange', () => { if (!document.hidden) refresh(); });
@@ -11319,8 +11378,6 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             }, 3000);
             ctx.onCleanup(() => {
                 stopped = true;
-                clearTimeout(timer);
-                observer.disconnect();
                 box?.remove();
                 document.querySelectorAll('[data-lsstb-org]').forEach(el => el.removeAttribute('data-lsstb-org'));
             });
@@ -13928,27 +13985,22 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 show(allEl, LABEL_OWN, 'eigene Einsätze insgesamt, freigegeben oder nicht', all);
             }
 
-            // Bei Änderungen der Liste neu rechnen, gebündelt und nur, solange der Tab sichtbar ist
-            let timer = null, watched = null, stopped = false;
-            const later = () => { if (!timer && !document.hidden) timer = setTimeout(() => { timer = null; draw(); }, 500); };
-            const observer = new MutationObserver(later);
+            // Gerechnet wird, wenn sich die Liste ändert, zur Sicherheit zusätzlich einmal pro Minute
+            let stopped = false, drawn = 0;
+            const update = () => { drawn = Date.now(); draw(); };
             async function tick() {
                 if (document.hidden) return;
-                const body = document.getElementById('missions-panel-body') || document.getElementById('missions');
-                if (body && body !== watched) {
-                    watched = body;
-                    observer.disconnect();
-                    observer.observe(body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'mission_type_id', 'data-overlay-index', 'data-additive-overlays'] });
-                }
+                const had = box.isConnected;
                 place();                         // das Dropdown kann später dazukommen
-                draw();
+                if (!had || Date.now() - drawn > 60000) update();
                 const fresh = await ctx.api.missions();
                 if (stopped || !fresh || fresh === list) return;
                 list = fresh;
-                draw();
+                update();
             }
-            ctx.onCleanup(() => { stopped = true; clearTimeout(timer); observer.disconnect(); box.remove(); });
+            ctx.onCleanup(() => { stopped = true; box.remove(); });
             tick();
+            ctx.onMissions(update, { classes: true });
             ctx.interval(tick, 5000);
             ctx.on(document, 'visibilitychange', tick);
         },
@@ -14220,7 +14272,6 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 return t;
             }
 
-            let body = null, timer = null;
             function mark() {
                 const next = nextCleanup();
                 const time = new Date(next).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
@@ -14235,22 +14286,11 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 });
                 born.forEach((_, id) => { if (!seen.has(id)) born.delete(id); });
             }
-            const observer = new MutationObserver(() => { if (!timer) timer = setTimeout(() => { timer = null; mark(); }, 300); });
-            function tick() {
-                const list = document.getElementById('missions-panel-body') || document.getElementById('missions');
-                if (list && list !== body) {
-                    body = list;
-                    observer.disconnect();
-                    observer.observe(body, { childList: true, subtree: true });
-                }
-                mark();
-            }
-            tick();
-            ctx.interval(tick, 60000);                       // nach dem Aufräumen gilt die nächste Nacht
-            ctx.on(document, 'visibilitychange', () => { if (!document.hidden) tick(); });
+            mark();
+            ctx.onMissions(mark);
+            ctx.interval(mark, 60000);                       // nach dem Aufräumen gilt die nächste Nacht
+            ctx.on(document, 'visibilitychange', () => { if (!document.hidden) mark(); });
             ctx.onCleanup(() => {
-                clearTimeout(timer);
-                observer.disconnect();
                 document.querySelectorAll(`[${ATTR}]`).forEach(el => el.removeAttribute(ATTR));
             });
         },
@@ -14298,7 +14338,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             const hideStyle = ctx.addStyle('');
 
             let list = null, hide = !!ctx.get('hide', false), mode = String(ctx.get('mode', 'knick'));
-            let body = null, timer = null, stopped = false;
+            let stopped = false;
 
             const button = h('button', { type: 'button' });
             const select = h('select', { title: 'Wie der Schnitt berechnet wird' },
@@ -14419,29 +14459,20 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             ctx.on(input, 'change', () => { input.value = own ? num(own) : ''; });
             ctx.on(input, 'keydown', e => { e.stopPropagation(); if (e.key === 'Enter') input.blur(); });
 
-            const later = () => { if (!timer) timer = setTimeout(() => { timer = null; draw(); }, 500); };
-            const observer = new MutationObserver(later);
             async function tick() {
                 if (document.hidden) return;
-                const now = document.getElementById('missions-panel-body');
-                if (now && now !== body) {
-                    body = now;
-                    observer.disconnect();
-                    observer.observe(body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'mission_type_id', 'data-overlay-index', 'data-additive-overlays'] });
-                    draw();
-                } else if (!box.isConnected) draw();
+                if (!box.isConnected) draw();
                 const fresh = await ctx.api.missions();
                 if (stopped || !fresh || fresh === list) return;
                 list = fresh;
                 draw();
             }
             tick();
+            ctx.onMissions(draw, { classes: true });
             ctx.interval(tick, 5000);
             ctx.on(document, 'visibilitychange', tick);
             ctx.onCleanup(() => {
                 stopped = true;
-                clearTimeout(timer);
-                observer.disconnect();
                 box.remove();
                 document.querySelectorAll(`[${ATTR}]`).forEach(el => el.removeAttribute(ATTR));
             });
@@ -15360,7 +15391,9 @@ h3 { font-size: 16px; margin: 0 0 4px; }
         let info = store.get('update', null);                  // { t, remote }
         if (!info || Date.now() - info.t > 3 * 36e5) {         // höchstens alle 3 h nachsehen
             try {
-                const r = await fetch(CONFIG.updateUrl, { cache: 'no-store' });
+                // Die Versionsnummer steht ganz oben: nur den Anfang der Datei holen. Klappt das nicht, die ganze Datei.
+                const r = await fetch(CONFIG.updateUrl, { cache: 'no-store', headers: { Range: 'bytes=0-3999' } })
+                    .catch(() => fetch(CONFIG.updateUrl, { cache: 'no-store' }));
                 if (!r.ok) throw new Error('HTTP ' + r.status);
                 const head = (await r.text()).slice(0, 4000);
                 const m = head.match(/@version\s+(\S+)/);
