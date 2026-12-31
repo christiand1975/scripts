@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.12.0.0
+// @version      2.13.0.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Wachen-Ausstatter, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick, Dashboard)
@@ -141,9 +141,9 @@
  *      Übernommen sind Idee, Aufbau und die meisten Kategoriefarben, der Code ist eigenständig geschrieben.
  *  - Modul 26 Dashboard: CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/deed.de), wie das Original.
  *      Nachbau des Moduls "Dashboard" aus dem LSS-Manager V4 vom LSS-Manager-Team. Übernommen: Aufbau, Aussehen, Texte,
- *      Kategorien, Formeln und Diagramm-Einstellungen. Geändert: neu geschrieben ohne Vue, ohne Leitstellenansicht,
+ *      Kategorien und Formeln. Geändert: neu geschrieben ohne Vue und ohne Highcharts, ohne Leitstellenansicht,
  *      Statusübersicht erweitert. Weitergabe nur mit Namensnennung, nicht kommerziell und unter gleicher Lizenz.
- *      Diagramme: Highcharts (Highsoft AS, eigene Lizenz: https://www.highcharts.com/license), Symbole: Font Awesome Free 6 (CC BY 4.0).
+ *      Diagramme: eigene SVG-Zeichnungen. Symbole: Font Awesome Free 6 (CC BY 4.0).
  *  - Abschnitt TYPDATEN: CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/deed.de), wie das Original.
  *      Fahrzeug- und Gebäudetypen aus dem LSS-Manager V4 vom LSS-Manager-Team (https://github.com/LSS-Manager/LSSM-V.4,
  *      abgerufen über api.lss-manager.de). Geändert: auf die benötigten Felder gekürzt. Weitergabe nur mit Namensnennung,
@@ -213,7 +213,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.12.0.0';      // muss zur @version im Header passen
+    const VERSION = '2.13.0.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -14449,7 +14449,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
     // KURZ ERKLÄRT
     //   Was es tut:   Zeigt Gebäude und Fahrzeuge in Diagrammen, eine Tabelle Fahrzeugtyp × Status mit Fahrzeuglisten (S2/S6 umschaltbar,
     //                 auch für mehrere auf einmal) und alle Gebäude mit ihren Ausbauten.
-    //   Wann es lädt: Erst beim Öffnen. Die Diagramme (Highcharts) kommen von cdn.jsdelivr.net.
+    //   Wann es lädt: Erst beim Öffnen. Die Diagramme zeichnet das Modul selbst (SVG).
     //   Braucht:      Gemeinsamer Fahrzeugbestand (Fleet), Gebäudeliste, Typdaten.
     //   Anpassbar:    nichts im Code
     register({
@@ -14600,73 +14600,220 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 if (!res.ok) throw new Error('HTTP ' + res.status);
             }
 
-            // Highcharts erst bei Bedarf laden. Die Prüfsummen stellen sicher, dass genau diese Dateien ausgeführt werden.
-            const HC_FILES = [
-                ['highcharts', 'sha384-jJK7kyTRzM0l/VxRiMUhTwDbneAW95K+ZtWiHu9/MBy5Ou/3zfllx8tKhDZrpgQl'],
-                ['highcharts-more', 'sha384-lFHKhpGfkNHzLQrV8PiFQz4W8YQwYRjzZeQXPsP479susnu4JttPMwxovggemCK3'],
-                ['modules/drilldown', 'sha384-nlw4vhx4JPhr4t6+aoY6L6DV88Ln0cLjSZUvDO4be8naRtr4r1QhBJziG3WlWx4S'],
-                ['modules/sunburst', 'sha384-wQvh4Gn2pVpJNmMkjmm+lz488BluJ4eT3SgfYPshJ3XE42Qdj2nQnOjKJBuMFFob'],
-                ['modules/exporting', 'sha384-SuM4KBKHP02OCl64OV7HllTDwHHf/D17pS6GN+WSmoo6TuIr6T6jcllg1xq6UsR3'],
-                ['modules/export-data', 'sha384-sgIbYDFQplzwU/yGb2tyg1PadlM46w+Ii8IY/E/+C4tqNPUeZigV7++0SWBG4jhB'],
-                ['modules/offline-exporting', 'sha384-TH6Z7oCfWAXBipKDt6Z6UatbIz3Znu3qWFK1rRm1uztloFU+mrUUwyVkP/26VqG3'],
-            ];
-            let hcLoading = null;
-            function loadHighcharts() {
-                return hcLoading ||= (async () => {
-                    const before = window.Highcharts;                    // ein Highcharts des Spiels oder anderer Scripte bleibt unberührt
-                    window.Highcharts = undefined;
-                    let own;
-                    try {
-                        for (const [file, integrity] of HC_FILES) {
-                            await new Promise((ok, fail) => {
-                                const s = Object.assign(document.createElement('script'), { src: `https://cdn.jsdelivr.net/npm/highcharts@11.4.9/${file}.js`, integrity, crossOrigin: 'anonymous' });
-                                s.onload = () => { s.remove(); ok(); };
-                                s.onerror = () => { s.remove(); fail(new Error('Highcharts nicht ladbar: ' + file)); };
-                                document.head.append(s);
-                            });
-                        }
-                        own = window.Highcharts;
-                        if (!own) throw new Error('Highcharts nicht verfügbar');
-                    } finally {
-                        if (before) window.Highcharts = before; else delete window.Highcharts;
-                    }
-                    own.setOptions({
-                        accessibility: { enabled: false },
-                        chart: { style: { fontSize: '14px' } },          // Das Spiel setzt die Grundschrift auf 10 px, damit wäre alles winzig
-                        lang: {
-                            contextButtonTitle: 'Vollbild, Export, …', decimalPoint: ',', thousandsSep: '.', downloadCSV: 'Als CSV herunterladen', downloadJPEG: 'Als JPEG Bild herunterladen',
-                            downloadPDF: 'Als PDF Dokument herunterladen', downloadPNG: 'Als PNG Bild herunterladen', downloadSVG: 'Als SVG Vektorgrafik herunterladen',
-                            downloadXLS: 'Als XLS Dokument herunterladen', drillUpText: 'Zurück', exitFullscreen: 'Vollbildmodus verlassen', exportData: { categoryHeader: 'Kategorie' },
-                            loading: 'Laden…', printChart: 'Drucken', viewData: 'Tabelle anzeigen', viewFullscreen: 'Im Vollbildmodus anzeigen',
-                        },
-                    });
-                    own.getOptions().colors?.unshift('transparent');
-                    return own;
-                })().catch(e => { hcLoading = null; throw e; });
-            }
-            const axisDark = { gridLineColor: '#707073', labels: { style: { color: '#E0E0E3' } }, lineColor: '#707073', minorGridLineColor: '#505053', tickColor: '#707073', title: { style: { color: '#A0A0A3' } } };
-            const DARK = {
-                chart: { backgroundColor: 'transparent', plotBorderColor: '#606063' },
-                title: { style: { color: '#ddd' } },
-                xAxis: axisDark, yAxis: { ...axisDark, tickWidth: 1 },
-                tooltip: { backgroundColor: 'rgba(0, 0, 0, 0.85)', style: { color: '#F0F0F0' } },
-                plotOptions: { series: { dataLabels: { color: '#B0B0B3' }, marker: { lineColor: '#333' } } },
-                credits: { style: { color: '#666' } },
-                drilldown: { activeAxisLabelStyle: { color: '#F0F0F3' }, activeDataLabelStyle: { color: '#F0F0F3' } },
-            };
-            // Zeichnet ein Diagramm. Der Dunkelmodus gilt je Diagramm, damit ein Wechsel im Spiel beim nächsten Öffnen greift.
-            function draw(HC, el, options) {
-                if (!el.isConnected) return null;
-                const chart = HC.chart(el, document.body.classList.contains('dark') ? HC.merge(DARK, options) : options);
-                charts.add(chart);
-                return chart;
-            }
+            // ---------- DIAGRAMME: eigene SVG-Zeichnungen, ohne fremde Bibliothek ----------
             const charts = new Set();
             // Diagramme in einem Bereich abbauen, bevor er neu gefüllt wird
             function dropCharts(root) {
-                charts.forEach(c => { if (!c.renderTo || root.contains(c.renderTo)) { charts.delete(c); try { c.destroy(); } catch (e) { /* schon weg */ } } });
+                charts.forEach(c => { if (root.contains(c.renderTo)) { charts.delete(c); c.destroy(); } });
             }
-            const breadcrumbs = { buttonTheme: { fill: '#f7f7f7', padding: 8, stroke: '#cccccc', 'stroke-width': 1 }, floating: true, position: { align: 'right' }, showFullPath: false };
+            const svg = (tag, attrs = {}, ...kids) => {
+                const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+                Object.entries(attrs).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== false) el.setAttribute(k, v); });
+                el.append(...kids.flat().filter(k => k !== undefined && k !== null && k !== false));
+                return el;
+            };
+            const FONT = '"Helvetica Neue", Helvetica, Arial, sans-serif';
+            const pen = document.createElement('canvas').getContext('2d');
+            const textWidth = (text, size) => { pen.font = `${size}px ${FONT}`; return pen.measureText(text).width; };
+            // Kürzt einen Text auf die Breite, '' = passt gar nicht
+            const fit = (text, width, size) => {
+                if (textWidth(text, size) <= width) return text;
+                let n = text.length;
+                while (n > 1 && textWidth(text.slice(0, n) + '…', size) > width) n--;
+                return n > 1 ? text.slice(0, n).trimEnd() + '…' : '';
+            };
+            // Schwarz oder Weiß, je nachdem, was auf der Farbe besser lesbar ist
+            const inkOn = color => {
+                const [r, g, b] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16) || 0);
+                return r * 0.299 + g * 0.587 + b * 0.114 > 140 ? '#000' : '#fff';
+            };
+            const percentOf = (n, all) => (all ? n / all * 100 : 0).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' %';
+
+            function save(name, blob) {
+                const a = h('a', { href: URL.createObjectURL(blob), download: name });
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+            }
+            function saveImage(name, node) {
+                const { width, height } = node.viewBox.baseVal, img = new Image();
+                const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(node)], { type: 'image/svg+xml' }));
+                img.onload = () => {
+                    const c = h('canvas', { width: width * 2, height: height * 2 }), g = c.getContext('2d');
+                    g.fillStyle = node.dataset.back;
+                    g.fillRect(0, 0, c.width, c.height);
+                    g.drawImage(img, 0, 0, c.width, c.height);
+                    URL.revokeObjectURL(url);
+                    c.toBlob(blob => blob && save(name + '.png', blob));
+                };
+                img.src = url;
+            }
+
+            // Rahmen für jedes Diagramm: Zurück, Speichern, Hinweis an der Maus, neu zeichnen bei geänderter Breite.
+            // paint(ink) liefert { node, rows: [[Name, Anzahl]], up }. up = eine Ebene zurück, fehlt auf der obersten Ebene.
+            // Elemente mit data-tip zeigen den Hinweis, act(Element, fn) macht sie anklickbar (auch mit der Tastatur).
+            function chartFrame(el, file, paint) {
+                const tip = h('div', { class: 'lssdb-tip', hidden: true });
+                const tools = h('div', { class: 'lssdb-tools' }), stage = h('div');
+                el.classList.add('lssdb-chart');
+                el.replaceChildren(tools, stage, tip);
+                let now = null, width = el.clientWidth;
+                const button = (text, title, onclick, cls = '') => h('button', { type: 'button', class: 'btn btn-default btn-xs ' + cls, title, onclick }, text);
+                function redraw() {
+                    const dark = document.body.classList.contains('dark');
+                    now = paint(dark ? { text: '#ddd', line: '#707073', gap: '#333' } : { text: '#333', line: '#d8d8d8', gap: '#fff' });
+                    now.node.dataset.back = dark ? '#323232' : '#fff';
+                    now.node.setAttribute('font-family', FONT);
+                    tip.hidden = true;
+                    tools.replaceChildren(...[
+                        now.up && button('← Zurück', 'Eine Ebene zurück', now.up, 'lssdb-back'),
+                        button('PNG', 'Als Bild speichern', () => saveImage(file, now.node)),
+                        button('CSV', 'Als Tabelle speichern', () => save(file + '.csv', new Blob(['\ufeff', [['Name', 'Anzahl'], ...now.rows]
+                            .map(r => r.map(x => `"${String(x).replaceAll('"', '""')}"`).join(';')).join('\r\n')], { type: 'text/csv' }))),
+                    ].filter(Boolean));
+                    stage.replaceChildren(now.node);
+                }
+                el.onmousemove = e => {
+                    const text = e.target.closest?.('[data-tip]')?.dataset.tip;
+                    tip.hidden = !text;
+                    if (!text) return;
+                    tip.textContent = text;
+                    const box = el.getBoundingClientRect(), x = e.clientX - box.left, y = e.clientY - box.top;
+                    tip.style.left = Math.max(0, Math.min(x + 14, box.width - tip.offsetWidth)) + 'px';
+                    tip.style.top = Math.max(0, y - tip.offsetHeight - 10) + 'px';
+                };
+                el.onmouseleave = () => { tip.hidden = true; };
+                const resize = new ResizeObserver(() => { if (el.clientWidth && Math.abs(el.clientWidth - width) > 4) { width = el.clientWidth; redraw(); } });
+                resize.observe(el);
+                redraw();
+                const chart = { renderTo: el, redraw, destroy: () => resize.disconnect() };
+                charts.add(chart);
+                return chart;
+            }
+            const act = (node, fn) => {
+                node.setAttribute('tabindex', '0');
+                node.setAttribute('role', 'button');
+                node.setAttribute('aria-label', node.dataset.tip);
+                node.style.cursor = 'pointer';
+                node.addEventListener('click', fn);
+                node.addEventListener('keydown', e => { if (e.key === 'Enter') fn(); });
+                return node;
+            };
+
+            // Balken. levels: { Kennung: { name, bars: [{ name, y, from, color, to }] } }, 'start' ist die oberste Ebene.
+            // from = Unterkante (schwebende Balken), to = Kennung der Ebene, die ein Klick öffnet.
+            function barChart(el, file, levels) {
+                const path = ['start'];
+                const chart = chartFrame(el, file, ink => {
+                    const { name, bars } = levels[path.at(-1)];
+                    const width = Math.max(el.clientWidth, 320), size = 13, left = 60, top = name ? 44 : 22;
+                    const slot = (width - left - 10) / Math.max(bars.length, 1);
+                    const longest = Math.max(0, ...bars.map(b => textWidth(b.name, size)));
+                    const slanted = longest > slot - 8, labelRoom = Math.min(longest, 210);
+                    const every = Math.ceil(size * 1.1 / slot);              // sehr viele Balken: nicht jeden beschriften
+                    const plot = 300, height = top + plot + (slanted ? labelRoom * 0.71 + 24 : 30), bottom = top + plot;
+                    const max = Math.max(1, ...bars.map(b => (b.from || 0) + b.y));
+                    const raw = max / 5, pow = 10 ** Math.floor(Math.log10(raw)), step = Math.max(1, [1, 2, 5, 10].find(f => f * pow >= raw) * pow);
+                    const end = Math.ceil(max / step) * step, y = v => bottom - v / end * plot;
+                    const node = svg('svg', { viewBox: `0 0 ${width} ${height}`, width, height, 'font-size': size, fill: ink.text });
+                    if (name) node.append(svg('text', { x: left, y: 18, 'font-size': 16 }, name));
+                    for (let v = 0; v <= end; v += step) {
+                        node.append(svg('line', { x1: left, x2: width - 10, y1: y(v), y2: y(v), stroke: ink.line }), svg('text', { x: left - 8, y: y(v) + 4, 'text-anchor': 'end' }, num(v)));
+                    }
+                    node.append(svg('text', { transform: `translate(14 ${top + plot / 2}) rotate(-90)`, 'text-anchor': 'middle' }, 'Anzahl'));
+                    bars.forEach((b, i) => {
+                        const x = left + i * slot, from = b.from || 0, gap = Math.min(slot * 0.1, 6), mid = x + slot / 2;
+                        const g = svg('g', { 'data-tip': `${b.name}: ${num(b.y)}` });
+                        // unsichtbare Fläche über die ganze Höhe: auch kleine Balken lassen sich treffen
+                        g.append(svg('rect', { x, y: top, width: slot, height: plot, fill: 'transparent' }),
+                            svg('rect', { x: x + gap, y: y(from + b.y), width: slot - 2 * gap, height: y(from) - y(from + b.y), fill: b.color, stroke: ink.line, 'stroke-width': 0.5 }));
+                        const value = num(b.y);
+                        if (b.y && textWidth(value, 11) < slot) g.append(svg('text', { x: mid, y: y(from + b.y) - 4, 'text-anchor': 'middle', 'font-size': 11 }, value));
+                        if (i % every === 0) {
+                            const bold = b.to && { 'font-weight': 'bold' };
+                            g.append(slanted ? svg('text', { transform: `translate(${mid + 4} ${bottom + 14}) rotate(-45)`, 'text-anchor': 'end', ...bold }, fit(b.name, Math.min(labelRoom, mid / 0.71), size))
+                                : svg('text', { x: mid, y: bottom + 18, 'text-anchor': 'middle', ...bold }, b.name));
+                        }
+                        node.append(b.to ? act(g, () => { path.push(b.to); chart.redraw(); }) : g);
+                    });
+                    return { node, rows: bars.map(b => [b.name, b.y]), up: path.length > 1 && (() => { path.pop(); chart.redraw(); }) };
+                });
+                return chart;
+            }
+
+            const point = (r, a) => `${(r * Math.sin(a)).toFixed(2)} ${(-r * Math.cos(a)).toFixed(2)}`;
+            // Ringstück zwischen zwei Radien und zwei Winkeln (0 = oben, im Uhrzeigersinn)
+            function slice(r0, r1, a0, a1) {
+                a1 = Math.min(a1, a0 + 2 * Math.PI - 1e-4);                  // ein voller Kreis lässt sich nicht als ein Bogen zeichnen
+                const big = a1 - a0 > Math.PI ? 1 : 0;
+                return `M${point(r1, a0)}A${r1} ${r1} 0 ${big} 1 ${point(r1, a1)}L${point(r0, a1)}${r0 ? `A${r0} ${r0} 0 ${big} 0 ${point(r0, a0)}` : ''}Z`;
+            }
+            // Ringe: root = { name, color, kids: [{ name, color, value | kids }] }. Klick auf eine Gruppe vergrößert sie, Klick in die Mitte geht zurück.
+            function ringChart(el, file, root) {
+                const sum = n => (n.kids ? n.kids.reduce((s, k) => s + sum(k), 0) : n.value);
+                const depth = n => (n.kids ? 1 + Math.max(...n.kids.map(depth)) : 0);
+                let top = root;
+                const go = n => { top = n; chart.redraw(); };
+                const chart = chartFrame(el, file, ink => {
+                    // Das Bild wird auf die Breite verkleinert, die Schrift soll dabei lesbar bleiben
+                    const zoom = Math.max(1, 500 / (el.clientWidth || 500)), size = 11 * zoom;
+                    const node = svg('svg', { viewBox: '-250 -280 500 535', width: '100%', 'font-size': size, fill: ink.text });
+                    const all = sum(root), inner = 70, wide = (245 - inner) / depth(top), rows = [];
+                    node.append(svg('text', { y: -258, 'text-anchor': 'middle', 'font-size': 15 * zoom, 'font-weight': 'bold' }, `${root.name}: ${num(all)}`));
+                    const ring = (n, level, a0, angle) => {
+                        let a = a0;
+                        n.kids.forEach(k => {
+                            const value = sum(k), part = angle * value / sum(n), r0 = inner + level * wide, r1 = r0 + wide, mid = a + part / 2;
+                            if (!value) return;
+                            const g = svg('g', { 'data-tip': `${k.name}: ${num(value)} (${percentOf(value, all)})` },
+                                svg('path', { d: slice(r0, r1, a, a + part), fill: k.color, stroke: ink.gap, 'stroke-width': 1 }));
+                            // Text quer zum Ring, wenn dort mehr Platz ist, sonst von innen nach außen. Er steht nie auf dem Kopf.
+                            const r = (r0 + r1) / 2, across = Math.min(part * r, 2 * r * Math.sin(Math.min(part, Math.PI) / 2)) > wide;
+                            const text = part * r > size + 1 && fit(k.name, across ? Math.min(part, 1.6) * r0 - 4 : wide - 8, size);
+                            const turn = mid * 180 / Math.PI, flip = across ? turn > 90 && turn < 270 : turn > 180;
+                            if (text) g.append(svg('text', { transform: `rotate(${turn}) translate(0 ${-r}) rotate(${(across ? 0 : -90) + (flip ? 180 : 0)})`, 'text-anchor': 'middle', dy: 4, fill: inkOn(k.color), 'pointer-events': 'none' }, text));
+                            node.append(k.kids ? act(g, () => go(k)) : g);
+                            if (k.kids) ring(k, level + 1, a, part); else rows.push([k.name, value]);
+                            a += part;
+                        });
+                    };
+                    ring(top, 0, 0, 2 * Math.PI);
+                    const up = top !== root && (() => go(root));
+                    const center = svg('g', { 'data-tip': up ? `Zurück zu ${root.name}` : `${top.name}: ${num(sum(top))}` },
+                        svg('circle', { r: inner - 2, fill: 'transparent' }),
+                        svg('text', { 'text-anchor': 'middle', dy: size * 0.35, 'pointer-events': 'none' }, fit(top.name, inner * 2 - 10, size)),
+                        up && svg('text', { 'text-anchor': 'middle', dy: size * 1.7, 'pointer-events': 'none' }, '←'));
+                    node.append(up ? act(center, up) : center);
+                    return { node, rows, up };
+                });
+                return chart;
+            }
+            // Kreis. points() liefert [{ name, y, color }], redraw() übernimmt neue Werte.
+            function pieChart(el, file, title, points) {
+                return chartFrame(el, file, ink => {
+                    const list = points().filter(p => p.y), all = list.reduce((s, p) => s + p.y, 0), R = 170;
+                    const node = svg('svg', { viewBox: '-400 -235 800 440', width: '100%', height: 500, 'font-size': 14, fill: ink.text });
+                    node.append(svg('text', { x: -390, y: -212, 'font-size': 17 }, title));
+                    let a = 0;
+                    const labels = list.map(p => {
+                        const part = 2 * Math.PI * p.y / all, mid = a + part / 2, text = `${p.name}: ${num(p.y)} (${percentOf(p.y, all)})`;
+                        node.append(svg('path', { 'data-tip': text, d: slice(0, R, a, a + part), fill: p.color, stroke: ink.gap, 'stroke-width': 1 }));
+                        a += part;
+                        return { text, mid, right: mid <= Math.PI, y: -(R + 22) * Math.cos(mid) };
+                    });
+                    // Beschriftung außen, je Seite von oben nach unten mit Mindestabstand; reicht der Platz unten nicht, rückt alles hoch
+                    for (const side of [true, false]) {
+                        const own = labels.filter(l => l.right === side).sort((x, y) => x.y - y.y);
+                        own.forEach((l, i) => { if (i) l.y = Math.max(l.y, own[i - 1].y + 18); });
+                        for (let i = own.length - 1, limit = 195; i >= 0; i--, limit -= 18) own[i].y = Math.min(own[i].y, limit);
+                        own.forEach(l => {
+                            const x = Math.max(Math.abs((R + 22) * Math.sin(l.mid)), 60) * (side ? 1 : -1);
+                            node.append(svg('path', { d: `M${point(R, l.mid)}L${x} ${l.y}`, stroke: ink.text, fill: 'none', 'stroke-opacity': 0.6 }),
+                                svg('text', { x: x + (side ? 5 : -5), y: l.y + 5, 'text-anchor': side ? 'start' : 'end' }, l.text));
+                        });
+                    }
+                    return { node, rows: points().map(p => [p.name, p.y]) };
+                });
+            }
 
             // ---------- BAUSTEINE ----------
             // h('button', { class: 'btn', onclick: … }, 'Text'): Texte werden immer als reiner Text eingesetzt, nie als HTML
@@ -14814,7 +14961,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 const withBonus = (amount, key) => amount * (100 + sum(key)) / 100;
                 const tip = text => [h('span', { class: 'glyphicon glyphicon-info-sign tip-btn' }), h('div', { class: 'alert alert-info' }, text)];
                 const facts = list => list.filter(([, v]) => v !== undefined && v !== null).flatMap(([label, v]) => [' | ', h('b', null, `${label}: ${v}`)]);
-                const buildingChart = h('div', { class: 'lssdb-bchart' }, 'Laden…');
+                const buildingChart = h('div', { class: 'lssdb-bchart' });
                 const asColumn = h('input', { type: 'checkbox', checked: ctx.get('columnChart', false), onchange: () => { ctx.set('columnChart', asColumn.checked); drawBuildings(); } });
                 const n = Object.keys(vCats).length;
                 const rings = Object.keys(vCats).map(cat => [cat, h('div', { class: 'sunburst-chart', style: `flex:1 0 min(100%, max(250px, calc(100% / ${n})))` })]);
@@ -14833,75 +14980,39 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                                 ['Schaummenge', `${num(foam)} Liter (inkl. Bonus: ${num(withBonus(foam, 'foamBonus'))} Liter)`]])),
                         h('div', { class: 'panel-body sunburst-grid' }, rings.map(r => r[1]))));
 
-                let HC = null;
-                loadHighcharts().then(lib => {
-                    if (!body.contains(buildingChart)) return;            // inzwischen anderer Reiter
-                    HC = lib;
-                    drawBuildings();
-                    rings.forEach(([cat, el]) => drawRing(cat, el));
-                }).catch(e => {
-                    ctx.error(e);
-                    buildingChart.replaceChildren(h('div', { class: 'alert alert-danger' }, 'Die Diagramme ließen sich nicht laden (Highcharts von cdn.jsdelivr.net). Die übrigen Reiter funktionieren trotzdem.'));
-                });
-
                 function drawBuildings() {
-                    if (!HC) return;
-                    const column = asColumn.checked, drills = [], at = {};      // at: Gebäudetyp -> { Fahrzeugtyp: Anzahl }
+                    const column = asColumn.checked, at = {};      // at: Gebäudetyp -> { Fahrzeugtyp: Anzahl }
                     D.vehicles.forEach(v => { const k = at[D.byId.get(v.building_id)?.building_type] ??= {}; k[v.vehicle_type] = (k[v.vehicle_type] || 0) + 1; });
                     dropCharts(buildingChart);
-                    buildingChart.replaceChildren();
-                    // Heißt ein Gebäude wie seine Kategorie (THW), würde das Diagramm beide Balken übereinanderlegen
+                    // Heißt ein Gebäude wie seine Kategorie (THW), ist sonst nicht klar, welcher Balken die Summe ist
                     const label = t => (bName(t) in bCats ? `${bName(t)} (Wache)` : bName(t));
-                    const total = types => types.reduce((s, t) => s + ofType(t).length, 0);
-                    const categories = Object.entries(bCats).map(([cat, { buildings: types }]) => ({
-                        name: cat, id: cat, type: 'column',
-                        data: types.map(type => {
-                            const kinds = at[type] || {};
-                            const id = `${cat}_${type}`, any = Object.keys(kinds).length > 0;
-                            if (any) drills.push({ id, name: bName(type), type: 'column', data: Object.entries(kinds).map(([t, y]) => ({ id: `${id}_${t}`, name: vName(t), y, color: vColor(t) })) });
-                            return { name: label(type), y: ofType(type).length, color: bColor(type), drilldown: any ? id : undefined };
-                        }),
-                    }));
-                    draw(HC, buildingChart, {
-                        chart: { type: column ? 'column' : 'waterfall' },
-                        title: { text: null },
-                        legend: { enabled: false },
-                        xAxis: { type: 'category' },
-                        yAxis: { title: { text: 'Anzahl' } },
-                        tooltip: { headerFormat: '<span style="font-size:11px">{series.name}</span><br>', pointFormat: '<span style="color:{point.color}">{point.name}</span>: <b>{point.y}</b>' },
-                        exporting: { fallbackToExportServer: false, filename: 'lss_gebaeude' },
-                        plotOptions: { waterfall: { pointPadding: 0, groupPadding: 0 } },
-                        series: Object.entries(bCats).map(([cat, { buildings: types, color }]) => ({
-                            name: cat,
-                            data: [...types.map(t => ({ name: label(t), y: ofType(t).length, color: bColor(t) })), { name: cat, isSum: !column, color, drilldown: cat, y: total(types) }],
-                        })),
-                        drilldown: { breadcrumbs, series: [...categories, ...drills] },
+                    const levels = { start: { bars: [] } };
+                    Object.entries(bCats).forEach(([cat, { buildings: types, color }]) => {
+                        let sum = 0;
+                        levels[cat] = { name: cat, bars: [] };
+                        types.forEach(t => {
+                            const y = ofType(t).length, id = `${cat}_${t}`, kinds = Object.entries(at[t] || {});
+                            levels.start.bars.push({ name: label(t), y, from: column ? 0 : sum, color: bColor(t) });
+                            sum += y;
+                            if (kinds.length) levels[id] = { name: bName(t), bars: kinds.map(([v, n]) => ({ name: vName(v), y: n, color: vColor(v) })) };
+                            levels[cat].bars.push({ name: label(t), y, color: bColor(t), to: kinds.length ? id : undefined });
+                        });
+                        levels.start.bars.push({ name: cat, y: sum, color, to: cat });
                     });
+                    barChart(buildingChart, 'lss_gebaeude', levels);
                 }
                 function drawRing(cat, el) {
-                    const groups = Object.entries(vCats[cat].vehicles), data = [{ id: cat }];
-                    let all = 0;
-                    groups.forEach(([group, types]) => {
-                        const parent = groups.length > 1 ? `${cat}_${group}` : cat;
-                        let mix = 0;
-                        const points = types.map(t => {
-                            const value = count[t] || 0;
-                            all += value;
-                            mix += parseInt(vColor(t).slice(1), 16) || 0;
-                            return { id: `${parent}_${t}`, name: vName(t), parent, value, color: vColor(t) };
-                        }).filter(p => p.value);
+                    const groups = Object.entries(vCats[cat].vehicles).map(([name, types]) => ({
+                        name,
                         // Die Gruppenfarbe ist wie im Original der Durchschnitt der Farbnummern
-                        if (groups.length > 1) data.push({ id: parent, name: group, parent: cat, color: '#' + Math.floor(mix / types.length).toString(16).padStart(6, '0') });
-                        data.push(...points);
-                    });
-                    if (!all) { el.append(h('div', { class: 'alert alert-danger' }, `Du hast in der Kategorie ${cat} noch keine Fahrzeuge!`)); return; }
-                    draw(HC, el, {
-                        chart: { height: '100%', type: 'sunburst' },
-                        exporting: { fallbackToExportServer: false, filename: `lss_fahrzeuge_${cat}` },
-                        title: { text: `${cat}: ${num(all)}` },
-                        series: [{ type: 'sunburst', name: cat, data, allowDrillToNode: true, cursor: 'pointer', levelIsConstant: false, breadcrumbs }],
-                    });
+                        color: '#' + Math.floor(types.reduce((s, t) => s + (parseInt(vColor(t).slice(1), 16) || 0), 0) / types.length).toString(16).padStart(6, '0'),
+                        kids: types.filter(t => count[t]).map(t => ({ name: vName(t), color: vColor(t), value: count[t] })),
+                    })).filter(g => g.kids.length);
+                    if (!groups.length) { el.append(h('div', { class: 'alert alert-danger' }, `Du hast in der Kategorie ${cat} noch keine Fahrzeuge!`)); return; }
+                    ringChart(el, `lss_fahrzeuge_${cat}`, { name: cat, color: vCats[cat].color, kids: Object.keys(vCats[cat].vehicles).length > 1 ? groups : groups[0].kids });
                 }
+                drawBuildings();
+                rings.forEach(([cat, el]) => drawRing(cat, el));
             }
 
             // ---------- STATUSÜBERSICHT (mit Fahrzeugliste, früher Modul 15) ----------
@@ -14957,11 +15068,11 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                         const types = search ? new Set(rows.map(g => g.type)) : null;
                         dist.replaceChildren(...used.map(s => h('i', { style: `width:${share(s)}%;background:${STATUS_COLORS[s]}`, title: `Status ${s}: ${num(sums[s])} (${percent(s)})`, onclick: () => openList(types, s) })));
                         legend.replaceChildren(...used.map(s => h('button', { type: 'button', class: 'lssdb-n', title: STATUS_TEXT[s], onclick: () => openList(types, s) }, h('b', { style: `background:${STATUS_COLORS[s]}` }), ` S${s} ${percent(s)}`)));
-                        chart?.series?.[0]?.setData(points());
+                        chart?.redraw();
                         return h('tr', null, h('th', null, search ? 'Summe (gefiltert)' : 'Summe'), STATUSES.map(s => h('th', null, count(sums[s], types, s))), h('th', null, count(total, types, 0)));
                     },
                 });
-                function points() { return STATUSES.map(s => ({ name: 'S' + s, y: sums[s], value: num(sums[s]), color: STATUS_COLORS[s] })); }
+                function points() { return STATUSES.map(s => ({ name: 'S' + s, y: sums[s], color: STATUS_COLORS[s] })); }
                 const chartBox = h('div');
                 overview.append(dist, legend, t.el, h('span', { class: 'lssdb-pie', title: 'Status-Zusammenfassung', onclick: () => {
                     showChart = !showChart;
@@ -14969,17 +15080,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     chart = null;
                     chartBox.replaceChildren();
                     if (!showChart) return;
-                    loadHighcharts().then(HC => {
-                        if (!showChart || chart) return;
-                        chart = draw(HC, chartBox, {
-                            chart: { type: 'pie', backgroundColor: 'rgba(0, 0, 0, 0.05)', margin: 0, spacing: [5, 10, 0, 10], height: '500px', borderRadius: '4px' },
-                            tooltip: { pointFormat: '<b>{point.value}</b> ({point.percentage:.1f}%)' },
-                            plotOptions: { pie: { cursor: 'pointer', dataLabels: { enabled: true, format: '<b>{point.name}</b>: {point.value} ({point.percentage:.1f}%)' } } },
-                            title: { text: 'Status-Zusammenfassung', align: 'left' },
-                            exporting: { fallbackToExportServer: false, filename: 'lss_status' },
-                            series: [{ name: '', data: points() }],
-                        });
-                    }).catch(e => { ctx.error(e); chartBox.append(h('div', { class: 'alert alert-danger' }, 'Das Diagramm ließ sich nicht laden.')); });
+                    chart = pieChart(chartBox, 'lss_status', 'Status-Zusammenfassung', points);
                 } }, icon('chart-pie')), chartBox);
 
                 // ---------- Wechsel zwischen Tabelle und Fahrzeugliste ----------
@@ -15206,8 +15307,13 @@ h3 { font-size: 16px; margin: 0 0 4px; }
         .lssdb .sunburst-grid::before, .lssdb .sunburst-grid::after { display:none; }
         .lssdb .sunburst-chart { max-width:500px; }
         .lssdb .sunburst-chart .alert { margin:4rem; }
-        body.dark .lssdb .highcharts-axis-labels text, body.dark .lssdb .highcharts-axis-title { color:#fff !important; fill:#fff !important; }
-        .lssdb .highcharts-data-table { max-height:300px; overflow:auto; }
+        .lssdb-chart { position:relative; }
+        .lssdb-chart svg { display:block; max-width:100%; }
+        .lssdb-chart [role=button]:hover > :not(text), .lssdb-chart path[data-tip]:hover { opacity:.8; }
+        .lssdb-tools { display:flex; justify-content:flex-end; gap:4px; padding:3px; opacity:.5; }
+        .lssdb-back { margin-right:auto; }
+        .lssdb-chart:hover .lssdb-tools, .lssdb-tools:focus-within { opacity:1; }
+        .lssdb-tip { position:absolute; z-index:2; padding:4px 8px; border-radius:4px; background:rgba(0,0,0,.85); color:#fff; font-size:13px; white-space:nowrap; pointer-events:none; }
 
         .lssdb-status td:first-child, .lssdb-status td:last-child { font-weight:bold; }
         .lssdb-status tbody tr { transition:opacity .5s; }
