@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.13.0.0
+// @version      2.13.1.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Wachen-Ausstatter, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick, Dashboard)
@@ -213,7 +213,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.13.0.0';      // muss zur @version im Header passen
+    const VERSION = '2.13.1.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -5625,10 +5625,11 @@
 
               const CUSTOM_VEHICLE_TRAINING = {
                 150: { 'no_training': true },
-                // 122 LKW 7 Lbw (FGr E): bisheriges Verhalten. Laut Typliste bräuchte er für den Anhänger NEA200 die Fachgruppe
-                // Elektroversorgung. Zeile löschen, dann wird ausgebildetes Personal zugewiesen.
-                122: { 'no_training': true },
               };
+
+              // ★ ANPASSBAR: Bei diesen Fahrzeugtypen tauscht "Zuweisen" schon zugewiesene Leute ohne passende Ausbildung gegen
+              // freie Ausgebildete aus. 79/80 SEK, 81/82 MEK, 122 LKW 7 Lbw (FGr E).
+              const REPLACE_UNTRAINED_TYPES = [79, 80, 81, 82, 122];
 
               let running = false;
 
@@ -5717,6 +5718,10 @@
                 let numberOfPersonnelToAssign = vehicleCapacity - numberOfAssignedPersonnel;
                 const vehicleTypeId = await getVehicleTypeId();
 
+                if (REPLACE_UNTRAINED_TYPES.includes(vehicleTypeId)) {
+                  numberOfPersonnelToAssign += await releaseUntrained(vehicleTypeId, numberOfPersonnelToAssign);
+                }
+
                 if (numberOfPersonnelToAssign > 0 && vehicleTypeId !== null) {
                   vehicleTypes = await ctx.api.vehicleTypes();
                   const vehicleTraining = await getIdentifierByVehicleTypeId(vehicleTypeId);
@@ -5795,6 +5800,28 @@
                 }
 
                 await personnelAssigned();
+              }
+
+              // Nimmt Leute ohne passende Ausbildung aus dem Fahrzeug, aber nur so viele, wie freie Ausgebildete nachrücken können.
+              // Frei = nicht im Lehrgang und an kein anderes Fahrzeug gebunden. Gibt die Zahl der frei gewordenen Plätze zurück.
+              async function releaseUntrained(vehicleTypeId, emptySeats) {
+                vehicleTypes = await ctx.api.vehicleTypes();
+                const training = await getIdentifierByVehicleTypeId(vehicleTypeId) || {};
+                const keys = Object.keys(training).filter(key => training[key] === true && key !== 'no_training');
+                if (!keys.length) return 0;
+
+                const isTrained = row => keys.every(key => (row.dataset.filterableBy || '').includes('"' + key + '"'));
+                const rows = [...document.querySelectorAll('#personal_table tbody tr')];
+                const free = rows.filter(row => isTrained(row) && row.querySelector('a.btn-success')
+                  && !row.querySelector('span[data-education-key]') && !row.querySelector('a[href*="/vehicles/"]:not([personal_id])')).length;
+                const untrained = rows.filter(row => row.querySelector('.btn-assigned') && !isTrained(row));
+
+                let released = 0;
+                for (const row of untrained.slice(0, Math.max(0, free - emptySeats))) {
+                  if (await changeAssignment(row.querySelector('.btn-assigned'))) released++;
+                  await new Promise(r => setTimeout(r, 5));
+                }
+                return released;
               }
 
               async function personnelAssigned() {
