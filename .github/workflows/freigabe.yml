@@ -1,0 +1,45 @@
+# Bringt dev nach main, nur von Hand: GitHub > Actions > Freigabe > Run workflow.
+# Ab dann bekommen alle Nutzer das Update, denn die Scripts aktualisieren sich aus main.
+# Getestet wird der zusammengeführte Stand. Schlägt etwas fehl, bleibt main unverändert.
+#
+# Grenze: Ändert dev eine Datei in .github/workflows, lehnt GitHub den Push von hier ab.
+# Solche Änderungen selbst nach main pushen.
+name: Freigabe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: freigabe
+
+jobs:
+  freigabe:
+    name: dev nach main
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: dev und main zusammenführen
+        run: |
+          if git merge-base --is-ancestor origin/dev HEAD; then
+            echo "::error::dev enthält nichts Neues"
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git merge -m "Freigabe: dev nach main" origin/dev
+      - name: Scripts prüfen
+        run: node werkzeuge/pruefe.mjs --basis origin/main
+      - name: Eingebaute Typdaten prüfen
+        if: hashFiles('werkzeuge/typdaten.mjs') != ''
+        run: node werkzeuge/typdaten.mjs --pruefen
+      - name: Toolbox im Browser testen
+        run: node tests/browser.mjs
+      - name: Veröffentlichen
+        run: git push origin HEAD:main

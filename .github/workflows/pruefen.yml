@@ -1,0 +1,43 @@
+# Läuft bei jedem Push auf dev und main und bei Pull Requests.
+name: Prüfen
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pruefen-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  scripts:
+    name: Syntax und Versionen
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scripts prüfen
+        env:
+          # main: gegen den Stand vor dem Push. dev und Pull Requests: gegen main.
+          BASIS: ${{ github.ref == 'refs/heads/main' && github.event.before || 'origin/main' }}
+        run: node werkzeuge/pruefe.mjs --basis "$BASIS"
+      - name: Eingebaute Typdaten prüfen
+        if: hashFiles('werkzeuge/typdaten.mjs') != ''
+        run: node werkzeuge/typdaten.mjs --pruefen
+
+  browser:
+    name: Toolbox im Browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: node tests/browser.mjs
