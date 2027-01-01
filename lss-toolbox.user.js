@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.13.3.0
+// @version      2.13.4.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Wachen-Ausstatter, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick, Dashboard)
@@ -178,7 +178,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.13.3.0';      // muss zur @version im Header passen
+    const VERSION = '2.13.4.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -13386,7 +13386,8 @@ h3 { font-size: 16px; margin: 0 0 4px; }
  *  - Es alarmiert nie von allein. Jeder Alarm braucht deinen echten Tastendruck oder Klick.
  *    Auch das automatische Alarmieren von FirstResponderReloaded ist gesperrt, solange der Helfer läuft.
  *  - Es geht nicht von allein zum nächsten Einsatz. Einzige Ausnahme: der Haken aus Punkt 5, ab Werk ist er aus.
- *  - Eine gedrückt gehaltene Taste zählt nur einmal.
+ *  - Eine gedrückt gehaltene Taste zählt nur einmal. Schnelles Drücken auch: Zwischen zwei Alarmen liegt eine Pause (einstellbar,
+ *    ab Werk 2 Sekunden), ein S in dieser Zeit wird einmal vorgemerkt.
  *  - Es fragt beim Spiel nur eines ab: deine Gebäude (/api/buildings, gemeinsam mit anderen Modulen), um Entfernungen zu berechnen.
  *    Alles andere liest es von der Seite.
  */
@@ -13417,8 +13418,11 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             const NONE_MINUTES = 30;
             // Pause vor dem automatischen Überspringen in Millisekunden. Bitte nicht verkürzen.
             const AUTO_PAUSE = 2000;
-            // Mindestabstand zwischen zwei Alarmen in Millisekunden. Bitte nicht verkürzen.
-            const MIN_PAUSE = 1000;
+            // Pause zwischen zwei Alarmen in Sekunden. Einstellbar im Fenster des Helfers, hier stehen Startwert und Grenzen.
+            // Zu kurz heißt: Das Spiel kommt bei schnellem Drücken nicht mehr hinterher. Bitte das Minimum nicht verkürzen.
+            const PAUSE = { start: 2, min: 1, max: 10 };
+            // Spiel überlastet (Fehlerseite statt Einsatz): so lange warten, dann neu laden, höchstens so oft hintereinander.
+            const RETRY = { seconds: 10, tries: 3 };
 
             // ======================================================================
             // TEIL 2: HILFSFUNKTIONEN
@@ -13440,12 +13444,13 @@ h3 { font-size: 16px; margin: 0 0 4px; }
 
             // Filter aus der Liste im Hauptfenster. Bleibt gespeichert.
             //   credits = Mindest-Credits (0 = alle), km = höchstens so weit von deiner nächsten Wache (0 = egal), only = nur mit diesen Wörtern, skip = ohne diese Wörter,
-            //   auto = Einsätze ohne First Responder automatisch überspringen
+            //   auto = Einsätze ohne First Responder automatisch überspringen, pause = Sekunden zwischen zwei Alarmen
             const FILTER = 'lss-fr-helfer.filter';
             function getFilter() {
                 let f = null;
                 try { f = JSON.parse(localStorage.getItem(FILTER)); } catch (e) { /* Speicher gesperrt oder defekt */ }
-                return { credits: Math.max(0, Number(f?.credits) || 0), km: Math.max(0, Number(f?.km) || 0), only: String(f?.only || ''), skip: String(f?.skip || ''), auto: f?.auto === true };
+                return { credits: Math.max(0, Number(f?.credits) || 0), km: Math.max(0, Number(f?.km) || 0), only: String(f?.only || ''), skip: String(f?.skip || ''), auto: f?.auto === true,
+                    pause: Math.min(PAUSE.max, Math.max(PAUSE.min, Number(f?.pause) || PAUSE.start)) };
             }
             function setFilter(f) { try { localStorage.setItem(FILTER, JSON.stringify(f)); } catch (e) { /* Speicher gesperrt */ } }
             const words = text => text.toLowerCase().split(',').map(w => w.trim()).filter(Boolean);
@@ -13570,6 +13575,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     field('km', 'Höchstens km entfernt', { type: 'number', min: '0', step: '5', title: 'Luftlinie zu deiner nächsten Wache, 0 = egal' }),
                     field('only', 'Nur mit im Namen', { type: 'text', placeholder: 'z. B. Brand, Unfall (leer = alle)' }),
                     field('skip', 'Auslassen', { type: 'text', placeholder: 'z. B. Mülleimer, Ölspur' }),
+                    field('pause', 'Pause je Alarm (Sek.)', { type: 'number', min: PAUSE.min, max: PAUSE.max, step: '0.5', title: 'So viel Zeit liegt mindestens zwischen zwei Alarmen. Höher stellen, wenn das Spiel bei schnellem Drücken hängt.' }),
                 ];
                 const auto = h('input', { type: 'checkbox', checked: getFilter().auto });
                 auto.addEventListener('change', () => setFilter({ ...getFilter(), auto: auto.checked }));
@@ -13649,12 +13655,15 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 }
                 if (!session.get()) return;                      // Helfer läuft nicht: normale Einsatzseite
                 const alarmBtn = document.getElementById('mission_alarm_btn');
+                // Fehlerseite des Spiels (429 oder 5xx) statt des Einsatzes
+                const overloaded = !alarmBtn && (performance.getEntriesByType('navigation')[0]?.responseStatus || 0) >= 429;
                 const canAlarm = !!alarmBtn && !$('.mission-success');
 
                 let note = '';
                 let busy = false;                                // Seitenwechsel läuft
                 let choosing = false;                            // First Responder wird gerade gesucht
-                let wanted = false;                              // S wurde schon gedrückt, der First Responder fehlt noch
+                let wanted = false;                              // S ist vorgemerkt: First Responder fehlt noch oder die Pause läuft
+                let timer = 0;                                   // läuft, solange ein vorgemerktes S auf das Ende der Pause wartet
                 let own = false;                                 // unser eigener Klick auf den Alarm-Knopf
                 let active = true;
 
@@ -13732,8 +13741,8 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     const s = session.get();
                     if (!s) { stop(); return; }
                     const done = finished(), n = openCount();
-                    main.textContent = (busy ? 'Einen Moment …' : done ? (canAlarm ? 'Hier bist du schon dabei' : 'Hier gibt es nichts zu alarmieren')
-                        : choosing ? (wanted ? 'S vorgemerkt, First Responder wird gesucht …' : 'First Responder wird gesucht …') : vehicleText()) + ' · noch ' + n + ' offen · ' + s.done.length + ' alarmiert';
+                    main.textContent = (busy ? 'Einen Moment …' : overloaded ? 'Das Spiel ist gerade überlastet' : done ? (canAlarm ? 'Hier bist du schon dabei' : 'Hier gibt es nichts zu alarmieren')
+                        : choosing ? (wanted ? 'S vorgemerkt, First Responder wird gesucht …' : 'First Responder wird gesucht …') : (wanted ? 'S vorgemerkt, alarmiert gleich · ' : '') + vehicleText()) + ' · noch ' + n + ' offen · ' + s.done.length + ' alarmiert';
                     noteEl.textContent = note || (!home() ? NO_HOME : done && !n ? 'Das war der letzte Einsatz.' : '');
                     go.disabled = busy || done || wanted || (!choosing && !checked().length);
                     again.disabled = busy || choosing || done;
@@ -13742,6 +13751,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 }
                 function stop() {
                     active = false;
+                    clearTimeout(timer);
                     bar.remove();
                     document.body.classList.remove('frh-on');
                 }
@@ -13767,9 +13777,9 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     choosing = false;
                     // Du hast S schon gedrückt: jetzt genau einmal alarmieren, aber nur, wenn wirklich ein Fahrzeug gewählt ist
                     if (wanted && active && !busy && checked().length) {
-                        const rest = MIN_PAUSE - (Date.now() - (session.get()?.last || 0));
-                        if (rest > 0) await sleep(rest);
-                        if (wanted && active && !busy) { wanted = false; alarm(); return; }
+                        wanted = false;
+                        alarm();                                                                   // hält die Pause selbst ein
+                        return;
                     }
                     wanted = false;
                     draw();
@@ -13787,6 +13797,19 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     else { note = ''; draw(); }
                 }
 
+                // ---------- Spiel überlastet: kurz warten und denselben Einsatz neu laden. Alarmiert dabei nichts. ----------
+                async function retry() {
+                    const s = session.get();
+                    if (!s) return;
+                    if ((s.tries || 0) >= RETRY.tries) { note = 'Das Spiel antwortet nicht. Bitte kurz warten und die Seite dann selbst neu laden.'; draw(); return; }
+                    s.tries = (s.tries || 0) + 1;
+                    session.set(s);
+                    note = `Neuer Versuch in ${RETRY.seconds} Sekunden (${s.tries} von ${RETRY.tries}) …`;
+                    draw();
+                    await sleep(RETRY.seconds * 1000);
+                    if (active && !busy) location.replace(location.pathname);                      // neuer Abruf, schickt kein Formular erneut ab
+                }
+
                 // ---------- Alarmieren und weiter ----------
                 function leaving(problem) {
                     busy = true; note = ''; draw();
@@ -13797,7 +13820,14 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     if (!s || busy || finished()) return;
                     if (choosing) { wanted = true; draw(); return; }                               // vormerken, choose() alarmiert dann
                     if (!checked().length) { note = 'Es ist noch kein Fahrzeug gewählt.'; draw(); return; }
-                    if (Date.now() - s.last < MIN_PAUSE) { note = 'Kurz warten, dann noch einmal drücken.'; draw(); return; }
+                    // Zu schnell: genau einen Alarm vormerken, egal wie oft S noch kommt
+                    const rest = getFilter().pause * 1000 - (Date.now() - s.last);
+                    if (rest > 0) {
+                        if (wanted) return;
+                        wanted = true; note = ''; draw();
+                        timer = setTimeout(() => { if (wanted && active) { wanted = false; alarm(); draw(); } }, rest);
+                        return;
+                    }
                     const following = next()[0];
                     const field = document.getElementById('next_mission_id');
                     if (following && field) field.value = following.id;                            // sagt dem Spiel, welcher Einsatz danach kommt
@@ -13813,7 +13843,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     const following = next()[0];
                     if (!following) { note = home() ? 'Kein weiterer Einsatz offen.' : ''; draw(); return; }
                     if (!s.done.includes(id)) { s.skipped.push(id); session.set(s); }
-                    wanted = false;                                                                // Überspringen hebt ein vorgemerktes S auf
+                    wanted = false; clearTimeout(timer);                                           // Überspringen hebt ein vorgemerktes S auf
                     leaving('Der nächste Einsatz ließ sich nicht öffnen.');
                     location.href = '/missions/' + following.id;
                 }
@@ -13855,7 +13885,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
 
                 ctx.interval(draw, 1000);                        // Auswahl und Zähler auffrischen
                 draw();
-                choose();
+                if (overloaded) retry(); else { const s = session.get(); if (s?.tries) { s.tries = 0; session.set(s); } choose(); }
                 window.focus();                                  // damit die Tasten sofort hier ankommen
             }
 

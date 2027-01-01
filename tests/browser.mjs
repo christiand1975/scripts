@@ -4,7 +4,7 @@
 //   node tests/browser.mjs            testet lss-toolbox.user.js
 //   CHROME=/pfad/chrome node ...      anderer Browser
 //
-// Die Erwartungen stehen je Seite in einer eigenen Datei: startseite.js, einsatz.js, werbung.js.
+// Die Erwartungen stehen je Seite in einer eigenen Datei: startseite.js, einsatz.js, werbung.js, frhelfer.js, ueberlastet.js.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import http from 'node:http';
@@ -22,10 +22,16 @@ if (!CHROME) { console.error('Kein Chrome oder Chromium gefunden'); process.exit
 const ERLAUBT = [/missionshare\] jQuery nicht gefunden/];
 
 const eintrag = (i, typ, credits) => `<div id="mission_${i}" class="missionSideBarEntry" mission_type_id="${typ}" data-sortable-by='{"average_credits":${credits},"created_at":${Math.floor(Date.now() / 1000) - (i % 2 ? 200000 : 60)}}'><div id="mission_panel_${i}" class="panel ${i % 3 ? '' : 'panel-success'}"><div class="panel-heading">E${i}</div></div><span id="mission_participant_${i}" class="hidden"></span></div>`;
+// Einsatz mit laufendem FR-Helfer. Der Knopf von FirstResponderReloaded und der Alarm-Knopf sind nachgebaut, gezählt wird in window.alarme.
+const EINSATZ_MIT_FR = `<script>window.alarme = []; if (!sessionStorage['lss-fr-helfer']) sessionStorage['lss-fr-helfer'] = JSON.stringify({ done: [], skipped: [], last: 0 }); localStorage['lss-fr-helfer.filter'] = JSON.stringify({ pause: 3 });</script>
+<h1 id="missionH1">E</h1><input type="checkbox" class="vehicle_checkbox" value="11"><span id="vehicle_element_content_11" vehicle_type="KdoW"></span>
+<button id="frrAlertButton" onclick="document.querySelector('.vehicle_checkbox').checked = true">FR</button><button id="mission_alarm_btn" onclick="alarme.push(Date.now())">Alarm</button>`;
 const SEITEN = {
     startseite: { pfad: '/', html: () => `<ul><li><a href="/note">Notizen</a></li></ul><div id="missions_outer"><div class="mission-participation-filters"></div><div class="missions-panel-main"><a class="mission_selection">x</a></div><div id="missions-panel-body"><div id="mission_list">${Array.from({ length: 30 }, (_, i) => eintrag(i + 1, i % 3 + 1, (i + 1) * 500)).join('')}</div></div></div><div id="radio_panel_heading"></div>` },
     einsatz: { pfad: '/missions/1', html: () => `<h1 id="missionH1">E</h1><div id="missing_text" class="alert"><div data-requirement-type="vehicles">Fehlende Fahrzeuge: 2 Löschfahrzeuge (LF), 1 Drehleiter (DLK 23)</div></div><table><tr><td><input type="checkbox" class="vehicle_checkbox" value="11" vehicle_type_id="0" vehicle_type="LF 20"></td></tr><tr><td><input type="checkbox" class="vehicle_checkbox" value="12" vehicle_type_id="2" vehicle_type="DLK 23"></td></tr></table><p id="leer">leer</p>` },
     werbung: { pfad: '/', html: () => '' },
+    frhelfer: { pfad: '/missions/1', html: () => EINSATZ_MIT_FR },
+    ueberlastet: { pfad: '/missions/2', html: () => EINSATZ_MIT_FR },
 };
 // Für werbung.js: Gebäude je Typ. Krankenhaus (4) und Leitstelle (7) haben keine Werbung.
 const WACHEN = [0, 2, 4, 5, 6, 7, 13, 28].map((typ, i) => ({ id: 2000 + i, caption: 'Typ ' + typ, building_type: typ, latitude: 1, longitude: 1 }));
@@ -50,6 +56,8 @@ window.T = {
         }
         this.gleich(name, ist, soll);
     },
+    // Echter Tastendruck über die Fernsteuerung des Browsers, Scripte können das sonst nicht
+    taste: key => fetch('/taste', { method: 'POST', body: key }),
     async lauf(test) {
         try { await test(); } catch (e) { this.ergebnisse.push({ name: 'Test abgebrochen', ok: false, ist: String(e.stack ?? e), soll: '' }); }
         await fetch('/bericht', { method: 'POST', body: JSON.stringify({ ergebnisse: this.ergebnisse, err: __err }) });
@@ -57,7 +65,10 @@ window.T = {
 };`;
 
 const geworben = new Map();      // Gebäude -> Tage, nur im Nachbau
+let ueberlastet = 1;             // so viele Aufrufe beantwortet die Seite "ueberlastet" mit 503
 function antwort(seite, url) {
+    if (seite === 'ueberlastet' && url === SEITEN[seite].pfad && ueberlastet-- > 0)
+        return [503, 'text/html; charset=utf-8', `<!DOCTYPE html><meta charset="utf-8"><body><script>${VORSPANN}</script>Fehler<script>sessionStorage['lss-fr-helfer'] = JSON.stringify({ done: ['7'], skipped: [], last: 0 })</script><script src="/toolbox.js"></script><script src="/test.js"></script>`];
     if (seite === 'werbung') {
         if (url === '/api/buildings') return [200, 'application/json', JSON.stringify(WACHEN)];
         if (url === '/geworben') return [200, 'application/json', JSON.stringify(WACHEN.filter(w => geworben.has(w.id)).map(w => w.building_type))];
@@ -80,12 +91,27 @@ function antwort(seite, url) {
 }
 
 async function teste(seite) {
-    let melde;
+    let melde, chrome, nr = 0, rest = '', sitzung = null;
+    // Chrome DevTools Protocol über eine Leitung: JSON-Nachrichten, getrennt durch ein Nullzeichen
+    const antworten = new Map();
+    const befehl = (method, params = {}, sessionId) => new Promise(r => { antworten.set(++nr, r); chrome.stdio[3].write(JSON.stringify({ id: nr, method, params, sessionId }) + '\0'); });
+    async function druecke(key) {
+        if (!sitzung) {
+            const ziel = (await befehl('Target.getTargets')).targetInfos.find(t => t.type === 'page');
+            sitzung = (await befehl('Target.attachToTarget', { targetId: ziel.targetId, flatten: true })).sessionId;
+        }
+        for (const type of ['keyDown', 'keyUp']) await befehl('Input.dispatchKeyEvent', { type, key, text: type === 'keyDown' ? key : undefined, code: 'Key' + key.toUpperCase(), windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0) }, sitzung);
+    }
     const bericht = new Promise(r => { melde = r; });
     const server = http.createServer((req, res) => {
         if (req.url === '/bericht') {
             let body = '';
             req.on('data', d => { body += d; }).on('end', () => { res.end(); melde(JSON.parse(body)); });
+            return;
+        }
+        if (req.url === '/taste') {
+            let key = '';
+            req.on('data', d => { key += d; }).on('end', async () => { await druecke(key); res.end(); });
             return;
         }
         const [status, typ, inhalt] = antwort(seite, req.url);
@@ -95,8 +121,14 @@ async function teste(seite) {
 
     const profil = mkdtempSync(path.join(os.tmpdir(), 'toolbox-test-'));
     // Alles außer dem Nachbau ist gesperrt: gleiche Ergebnisse auch ohne Internet, und kein Abruf kann nach außen gehen.
-    const chrome = spawn(CHROME, ['--headless', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--no-first-run', `--user-data-dir=${profil}`,
-        '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1', `http://127.0.0.1:${server.address().port}${SEITEN[seite].pfad}`], { stdio: 'ignore', detached: true });
+    chrome = spawn(CHROME, ['--headless', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--no-first-run', '--remote-debugging-pipe', `--user-data-dir=${profil}`,
+        '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1', `http://127.0.0.1:${server.address().port}${SEITEN[seite].pfad}`], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], detached: true });
+    chrome.stdio[3].on('error', () => { /* Browser schon beendet */ });
+    chrome.stdio[4].on('error', () => { /* Browser schon beendet */ }).on('data', d => {
+        const teile = (rest + d).split('\0');
+        rest = teile.pop();
+        for (const m of teile.map(t => JSON.parse(t))) if (m.id) { antworten.get(m.id)?.(m.result ?? {}); antworten.delete(m.id); }
+    });
     const ende = new Promise(r => chrome.once('exit', r));
     chrome.once('error', e => melde({ abbruch: `Browser startet nicht: ${e.message}` }));
     chrome.once('exit', code => melde({ abbruch: `Browser vorzeitig beendet (${code})` }));
