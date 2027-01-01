@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.14.0.0
+// @version      2.15.0.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
-// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Wachen-Ausstatter, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick, Dashboard, Einsatzplan)
+// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Wachen-Ausstatter, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick, Dashboard, Einsatzplan, Verbandsübersicht)
 // @match        https://www.leitstellenspiel.de/*
 // @match        https://leitstellenspiel.de/*
 // @match        https://polizei.leitstellenspiel.de/*
@@ -82,6 +82,8 @@
  *            Diagramme zu Gebäuden und Fahrzeugen, Statusübersicht mit Fahrzeuglisten, alle Gebäude mit Ausbauten.
  *  MODUL 27:  Einsatzplan (Versuch)
  *            Zeigt, welche eigenen Einsätze mit den gerade freien Fahrzeugen zusammen am meisten bringen, und sortiert danach.
+ *  MODUL 28:  Verbandsübersicht
+ *            Zeigt Verdienst, Kasse, Platz und Mitglieder deines Verbands mit Veränderungen und Verlauf.
  *  NEUES MODUL        Vorlage für ein weiteres Modul
  *  TYPDATEN           Alle Fahrzeug- und Gebäudetypen, erzeugt mit werkzeuge/typdaten.mjs
  *  START              Update-Hinweis und Start der Module
@@ -180,7 +182,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.14.0.0';      // muss zur @version im Header passen
+    const VERSION = '2.15.0.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -855,7 +857,7 @@
     // ★ ANPASSBAR: Spalten im Toolbox-Fenster, mit den Modulen (id) in der Reihenfolge der Anzeige.
     // Module, die hier fehlen, erscheinen unter "Weitere".
     const GROUPS = [
-        ['Einsatzliste & Karte', ['einsatzfilter', 'einsatzplan', 'credits-knick', 'freigabenwert', 'verfallswarnung', 'missionshare', 'tageszusammenfassung', 'mitglieder-karte']],
+        ['Einsatzliste & Karte', ['einsatzfilter', 'einsatzplan', 'credits-knick', 'freigabenwert', 'verfallswarnung', 'missionshare', 'tageszusammenfassung', 'mitglieder-karte', 'verbandsuebersicht']],
         ['Alarmieren & Status', ['schnellanfahrt', 'fahrzeug-abgleich', 'fr-helfer', 'status-zaehler', 'zusammenfassung']],
         ['Personal & Ausbildung', ['personal-uebersicht', 'personalzuweiser', 'personalbeschaffer', 'hire', 'lehrgangszuweiser', 'ausbildungs-mausschoner']],
         ['Wachen & Fahrzeuge', ['wachen-ausstatter', 'ausbildungscheck', 'kaufcheck', 'fahrzeuge-umbenennen', 'massenausbau', 'zentrale-einstellungen']],
@@ -11675,7 +11677,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
         police_horse: ['Polizeipferd', [135, 134, 136]],
         mek: ['MEK', [81, 82]],
         sek: ['SEK', [79, 80]],
-        ambulances: ['RTW', [28], [58, 74, 97]],   // 58 = KTW Typ B als Ersatz;   // bei Notarzt-Einheiten zählen NAW und ITW mit
+        ambulances: ['RTW', [28], [58, 74, 97]],   // 58 = KTW Typ B als Ersatz, in der Schnellanfahrt erst ab KTWB_FROM Patienten; bei Notarzt-Einheiten zählen NAW und ITW mit
         gw_san: ['GW-San', [60]],
         seg_elw: ['ELW 1 (SEG)', [59]],
         rescue_dog_units: ['Rettungshunde', [91, 92], [153]],
@@ -11783,6 +11785,8 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             //   Mit mehr Patienten wächst der Satz, aber nie über diese Zahlen je Einsatz (Kollegen und schon Alarmiertes zählen mit).
             const RD_MAX = { rtw: 20, arzt: 20, rth: 4 };
             const PATIENTS_PER_RTH = 20;     // ein RTH je so viele Patienten
+            // ★ ANPASSBAR: Erst ab so vielen Patienten darf ein KTW Typ B einen fehlenden RTW ersetzen. Darunter fahren nur RTW. 1 = immer, 9999 = nie.
+            const KTWB_FROM = 20;
             // ★ ANPASSBAR: RTH bei kleineren Einsätzen (unter RD_SET_FROM Patienten). Er fährt mit, wenn mindestens mit dieser
             //   Wahrscheinlichkeit (in Prozent) einer gebraucht wird. 1 = sobald überhaupt möglich, 101 = nie auf Verdacht.
             //   Fordert ein Patient im Einsatz ausdrücklich einen RTH, kommt er immer. Der RTH ersetzt ein NEF, der RTW fährt trotzdem mit.
@@ -12106,7 +12110,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 }
                 // Eigene Zusatzregeln (SEG-ELW, LNA, RTH ...) nur, wenn es solche Fahrzeuge gibt. Was der Einsatz verlangt, bleibt immer stehen.
                 Object.keys(need).forEach(k => { if (!m.r[k] && !owns(k)) delete need[k]; });
-                return { need, unknown, water: m.r.water_needed || 0, foam: m.r.foam_needed || 0,
+                return { need, unknown, patients, water: m.r.water_needed || 0, foam: m.r.foam_needed || 0,
                     speed: m.r.min_pump_speed || 0, extra: extraPumps(m) };
             }
 
@@ -12131,7 +12135,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             // Fahrzeuge auswählen. free = freie Fahrzeuge, nächstes zuerst. there = schon gewählt, unterwegs oder vor Ort.
             // Ein Fahrzeug zählt wie im Spiel für alles, was es erfüllt (HLF = Löschfahrzeug und Rüstwagen).
             function plan(m, patientsNow, free, there, joinAnyway = true) {
-                const { need, unknown, water, foam, speed, extra } = needList(m, patientsNow);
+                const { need, unknown, patients, water, foam, speed, extra } = needList(m, patientsNow);
                 // Was der Einsatz selbst braucht. Fehlt nur etwas für die Ausbreitung, hält das nicht auf.
                 const core = m.base ? needList(m.base, patientsNow) : { need, water, foam };
                 const allow = {                                          // Ausnahmen, die der Einsatz erlaubt
@@ -12205,6 +12209,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                             if (got >= need[k]) break;
                             if (fits(v, k) !== level) continue;
                             // NAW und ITW nur als Notarzt-Einheit losschicken, nicht als Ersatz-RTW über das Limit hinaus
+                            if (k === 'ambulances' && v.type === 58 && patients < KTWB_FROM) continue;
                             if (k === 'ambulances' && need.rd_arzt && (v.type === 74 || v.type === 97)) continue;
                             const forNef = k === 'rd_nef' && isRth(v);
                             if (forNef && rthCount() >= rthLimit) continue;
@@ -15474,7 +15479,8 @@ h3 { font-size: 16px; margin: 0 0 4px; }
     // KURZ ERKLÄRT
     //   Was es tut:   Sagt dir, in welcher Reihenfolge deine eigenen Einsätze mit den gerade freien Fahrzeugen am meisten bringen.
     //                 Grün mit Nummer = jetzt fahren. Gelb = ginge, nimmt aber einem besseren Einsatz Fahrzeuge weg. Rot = es fehlt etwas.
-    //                 Der Knopf über der Liste sortiert sie nach diesem Plan. Alarmiert wird nie, das machst du.
+    //                 Sortiert wird über den Eintrag "Einsatzplan" im Sortiermenü des Spiels oder den Knopf daneben. Alarmiert wird nie, das machst du.
+    //                 "Nächster Einsatz" im Einsatzfenster richtet sich weiter nach der Sortierung, die vorher im Spiel eingestellt war.
     //   Rechnung:     Wert = Grundverdienst + geschätzte Patienten und Gefangene. Knappe Fahrzeuge zählen teuer, reichlich vorhandene fast nichts.
     //                 Oben steht, was je knappem Fahrzeug am meisten bringt. Dessen Fahrzeuge sind dann vergeben, und es wird neu gerechnet.
     //                 Bringt die einfache Reihenfolge nach Wert mehr, gilt diese.
@@ -15496,6 +15502,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             const PATIENT = 390, PRISONER = 225;
             // ★ ANPASSBAR: So viele RTW und Notärzte werden je Einsatz höchstens eingeplant. Den Rest holen die RTW mit weiteren Fahrten.
             const RTW_MAX = 20, NEF_MAX = 10;
+            const KTWB_FROM = 20;            // wie in der Schnellanfahrt: KTW Typ B erst ab so vielen Patienten als Ersatz für RTW
             const ID = 'lsstb-einsatzplan', ATTR = 'data-lsstb-plan', TEXT = 'data-lsstb-plan-text';
             const PAUSE_MS = 3000;           // höchstens so oft neu rechnen, der Funk meldet sich ständig. Auf langsamen Geräten seltener
             const HOVER_MS = 20000;          // so lange bleibt die sortierte Liste stehen, während die Maus darauf ist
@@ -15510,7 +15517,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     const [name, main, spare = []] = VEHICLE_NEED[k];
                     const extra = k === 'firetrucks' ? [...(m.f.includes('rw') ? [4, 47, 39] : []), ...(m.f.includes('arff') ? [75] : [])]
                         : k === 'ambulances' && m.f.includes('ktw') ? [58, 38] : [];
-                    needs.push({ k, n, soft, name, main, spare: [...new Set([...spare, ...extra])].filter(t => !main.includes(t)) });
+                    needs.push({ k, n, soft, name, main, spare: [...new Set([...spare, ...extra])].filter(t => !main.includes(t) && !(t === 58 && (m.p || 0) < KTWB_FROM)) });
                 };
                 Object.entries(m.r).forEach(([k, n]) => {
                     if (!VEHICLE_NEED[k] || k === 'ambulances') return;
@@ -15649,9 +15656,9 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 [${TEXT}][${ATTR}="knapp"]::before { color:#222; background:#f0c030; }
             `);
             const sortStyle = ctx.addStyle('');
-            const SORT_CSS = `[id^="mission_list"]:has(> [${ATTR}]) { display:flex; flex-direction:column; } [id^="mission_list"]:has(> [${ATTR}]) > * { flex-shrink:0; }`;
+            const SORT_CSS = `[id^="mission_list"]:not([style*="display: none"]):has(> [${ATTR}]) { display:flex !important; flex-direction:column; } [id^="mission_list"]:has(> [${ATTR}]) > * { flex-shrink:0; }`;
 
-            let list = null, sorted = !!ctx.get('sort', false), stopped = false, last = 0, timer = null, waitFrom = 0, pause = PAUSE_MS;
+            let list = null, sorted = !!ctx.get('sort', false), stopped = false, last = 0, timer = null, waitFrom = 0, pause = PAUSE_MS, moved = false;
             let known = {};                  // letzte Rechnung, gilt bis sich freie Fahrzeuge oder Einsätze ändern
             const button = h('button', { type: 'button' });
             const box = h('span', { id: ID }, button);
@@ -15680,18 +15687,62 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 set(el, ATTR, p ? p.state : null);
                 if (head) { set(head, ATTR, p ? p.state : null); set(head, TEXT, text); }
                 const order = sorted && p ? String(p.state === 'fahren' ? p.rank : p.state === 'knapp' ? 1e5 : 2e5) : sorted ? '300000' : '';
-                if (el.style.order !== order) el.style.order = order;
+                if (el.style.order !== order) { el.style.order = order; moved = true; }
             }
 
-            function draw() {
+            // ---------- Eintrag im Sortiermenü des Spiels ----------
+            // Das Spiel speichert jede Auswahl auf dem Server und liest Schlüssel und Richtung aus dem gewählten Eintrag. Unser Eintrag trägt
+            // deshalb die Werte der letzten echten Sortierung, und das Spiel erfährt von seiner Auswahl nichts.
+            const MENU = '.missions-sortable-select, #missions-sortable-select', MINE = 'lsstb-plan';
+            // Testversion der Einsatzliste: Es stehen nur die sichtbaren Einsätze in der Seite, sortieren kann dort nur das Spiel selbst
+            const virtual = () => { try { return !!betaOptions.missions_vl; } catch (e) { return false; } };
+            let native = null;                   // letzte echte Sortierung des Spiels
+            function syncMenu() {
+                document.querySelectorAll(MENU).forEach(menu => {
+                    let mine = menu.querySelector(`option[value="${MINE}"]`);
+                    const now = menu.selectedOptions[0];
+                    if (now && now !== mine) native = now;
+                    if (virtual()) { mine?.remove(); return; }
+                    if (sorted && (!mine || now !== mine)) {
+                        // Immer ein neues Element: jQuery merkt sich die Werte des alten
+                        mine?.remove();
+                        mine = h('option', { value: MINE }, 'Einsatzplan');
+                        if (native?.dataset.sortKey) { mine.dataset.sortKey = native.dataset.sortKey; mine.dataset.sortDirection = native.dataset.sortDirection; }
+                        menu.append(mine);
+                        mine.selected = true;
+                    } else if (!mine) {
+                        menu.append(h('option', { value: MINE }, 'Einsatzplan'));
+                    } else if (!sorted && now === mine) {
+                        (native?.isConnected && menu.contains(native) ? native : menu.options[0]).selected = true;
+                    }
+                });
+            }
+            function setSorted(on) {
+                sorted = on;
+                ctx.set('sort', sorted);
+                clearTimeout(timer);
+                syncMenu();
+                draw(true);
+            }
+            // Vor dem Spiel zugreifen: Das hört erst am Menü selbst zu
+            ctx.on(window, 'change', e => {
+                if (!e.target.matches?.(MENU)) return;
+                const mine = e.target.value === MINE;
+                if (mine) e.stopImmediatePropagation();
+                if (mine !== sorted) setSorted(mine);
+            }, true);
+
+            function draw(now) {
                 timer = null;
                 if (stopped || document.hidden || !place()) return;
                 // Nicht unter der Maus umsortieren, sonst klickst du den falschen Einsatz an
-                if (sorted && document.querySelector(`[id^="mission_list"]:hover`)) {
+                if (now !== true && sorted && document.querySelector(`[id^="mission_list"]:hover`)) {
                     waitFrom ||= Date.now();
                     if (Date.now() - waitFrom < HOVER_MS) { timer = setTimeout(draw, 1000); return; }
                 }
                 waitFrom = 0;
+                moved = false;
+                syncMenu();
                 const start = Date.now();
                 last = start;
                 button.className = 'btn btn-xs ' + (sorted ? 'btn-success' : 'btn-default');
@@ -15715,8 +15766,8 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 pause = Math.max(PAUSE_MS, (Date.now() - start) * 20);
                 const plan = known.plan;
                 els.forEach((l, id) => l.forEach(el => mark(el, plan.result.get(id) || null)));
-                const css = sorted ? SORT_CSS : '';
-                if (css !== sortStyle.textContent) {
+                const css = sorted && !virtual() ? SORT_CSS : '';
+                if (css !== sortStyle.textContent || (sorted && moved)) {
                     sortStyle.textContent = css;
                     // Das Spiel zeichnet Einträge erst, wenn sie in Sicht kommen
                     try { window.missionScrollUpdate?.(); } catch (e) { /* dann beim nächsten Scrollen */ }
@@ -15729,21 +15780,18 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     `Knapp: ${num(count('knapp'))}, Warten: ${num(count('warten'))}`,
                     unknown && `${num(unknown)} ohne Angaben in der Einsatzliste: nicht bewertet`,
                     'Ohne Entfernung, Löschwasser, Personal und Ausbildungen gerechnet',
-                    '', sorted ? 'Klick: wieder die Reihenfolge des Spiels' : 'Klick: Liste nach diesem Plan sortieren',
-                ].filter(x => x !== 0).join('\n');
+                    virtual() && 'Du nutzt die Testversion der Einsatzliste: Bewertet werden nur die gerade geladenen Einsätze, Sortieren geht dort nicht',
+                    '', virtual() ? '' : sorted ? 'Klick: wieder die Reihenfolge des Spiels' : 'Klick: Liste nach diesem Plan sortieren',
+                ].filter(x => x !== 0 && x !== false).join('\n');
             }
             const later = () => { if (!timer && !stopped) timer = setTimeout(draw, Math.max(0, last + pause - Date.now())); };
 
-            ctx.on(button, 'click', () => {
-                sorted = !sorted;
-                ctx.set('sort', sorted);
-                clearTimeout(timer);
-                draw();
-            });
+            ctx.on(button, 'click', () => { if (!virtual()) setSorted(!sorted); });
             async function tick() {
                 if (document.hidden) return;
                 const fresh = await ctx.api.missions();
                 if (stopped) return;
+                syncMenu();                      // das Spiel kann das Menü später aufbauen
                 if (!box.isConnected || (fresh && fresh !== list)) { list = fresh || list; later(); }
             }
             tick();
@@ -15755,10 +15803,310 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             ctx.onCleanup(() => {
                 stopped = true;
                 clearTimeout(timer);
+                sorted = false;
+                syncMenu();
+                document.querySelectorAll(`option[value="${MINE}"]`).forEach(o => o.remove());
                 box.remove();
                 document.querySelectorAll(`[${ATTR}]`).forEach(el => { el.removeAttribute(ATTR); el.removeAttribute(TEXT); });
                 document.querySelectorAll(ctx.game.OWN).forEach(el => { el.style.order = ''; });
             });
+        },
+    });
+
+    // ======================================================================
+    // MODUL 28: Verbandsübersicht
+    // Idee: "Verwaltung" aus dem LSS-Manager V3, neu geschrieben, kein Code übernommen.
+    // ======================================================================
+    // KURZ ERKLÄRT
+    //   Was es tut:   Sammelt die Zahlen deines Verbands (Verdienst, Kasse, Platz, Mitglieder, online) und zeigt Veränderungen und Verläufe.
+    //                 Aufruf über das Verbandsmenü.
+    //   Wann es lädt: Solange die Startseite offen ist, eine Abfrage alle 30 Minuten (/api/allianceinfo), auch bei mehreren Tabs nur eine.
+    //   Gespeichert:  Nur Summen des Verbands, in deinem Browser. Keine Namen, keine Werte einzelner Mitglieder.
+    //                 48 Stunden genau, danach erster und letzter Wert je Tag, gut ein Jahr lang.
+    //   Braucht:      nichts
+    //   Anpassbar:    SAMPLE_MIN (Suche nach "★ ANPASSBAR")
+    register({
+        id: 'verbandsuebersicht',
+        name: 'Verbandsübersicht',
+        description: 'Zeigt im Verbandsmenü Verdienst, Kasse, Platz und Mitglieder deines Verbands mit Veränderungen, Verlauf und den besten Online-Zeiten.',
+        where: 'Hauptseite (Verbandsmenü)',
+        match: loc => IS_TOP && loc.pathname === '/',
+
+        init(ctx) {
+            // ★ ANPASSBAR: Minuten zwischen zwei Abfragen. Darf größer werden, nicht kleiner.
+            const SAMPLE_MIN = 30;
+            const ID = 'lsstb-verband', MENU = ID + '-menu';
+            const h = ctx.dom.h, num = n => Math.round(n).toLocaleString('de-DE');
+
+            // <verband>
+            // Ein Messwert: [Zeit, verdient gesamt, Kasse (null = aus), Platz, Mitglieder, online]
+            const T = 0, TOTAL = 1, FUNDS = 2, RANK = 3, USERS = 4, ONLINE = 5;
+            const HOUR = 36e5, DAY_MS = 864e5, FINE_MS = 48 * HOUR, MAX_DAYS = 400;
+            const dayKey = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+            const midnight = (t, add = 0) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + add).getTime(); };
+            const empty = () => ({ fine: [], days: {}, hours: Array.from({ length: 24 }, () => [0, 0]) });
+            function addSample(s, now, info) {
+                const v = [now, info.credits_total, info.finance_active ? info.credits_current : null, info.rank, info.user_count, info.user_online_count]
+                    .map(x => (x === null || x === undefined || !Number.isFinite(Number(x)) ? null : Number(x)));
+                if (v[TOTAL] === null) throw new Error('Verbandsdaten haben ein unerwartetes Format');
+                s.fine = [...s.fine.filter(x => x[T] > now - FINE_MS && x[T] < now), v];
+                const key = dayKey(now);
+                s.days[key] = [s.days[key]?.[0] || v, v];
+                Object.keys(s.days).sort().slice(0, -MAX_DAYS).forEach(k => { delete s.days[k]; });
+                if (v[USERS] && v[ONLINE] !== null) {
+                    const hour = s.hours[new Date(now).getHours()];
+                    hour[0] += v[ONLINE] / v[USERS];
+                    hour[1]++;
+                    if (hour[1] >= 120) { hour[0] /= 2; hour[1] /= 2; }          // Älteres zählt nach und nach weniger
+                }
+                return s;
+            }
+            // Alle Messwerte der Zeit nach, ohne Doppelte
+            const samples = s => [...new Map([...Object.values(s.days).flat(), ...s.fine].map(v => [v[T], v])).values()].sort((a, b) => a[T] - b[T]);
+            // Veränderung seit cut: verglichen wird mit dem Messwert, der cut am nächsten liegt. null = noch kein Vergleich möglich
+            function change(all, cut, field) {
+                const last = all.at(-1), old = all.slice(0, -1).filter(v => v[field] !== null);
+                if (!last || last[field] === null || !old.length) return null;
+                const from = old.reduce((a, b) => (Math.abs(b[T] - cut) < Math.abs(a[T] - cut) ? b : a));
+                return { diff: last[field] - from[field], from: from[T], days: (last[T] - from[T]) / DAY_MS };
+            }
+            // Verdienst je Kalendertag. Der Stand um Mitternacht wird zwischen den Messwerten davor und danach geschätzt.
+            function perDay(all, now) {
+                if (all.length < 2) return [];
+                const at = t => {
+                    const i = all.findIndex(v => v[T] >= t);
+                    if (i < 0) return { v: all.at(-1)[TOTAL], gap: 0 };
+                    if (!i) return all[0][T] === t ? { v: all[0][TOTAL], gap: 0 } : null;
+                    const a = all[i - 1], b = all[i];
+                    return { v: a[TOTAL] + (b[TOTAL] - a[TOTAL]) * (t - a[T]) / (b[T] - a[T]), gap: b[T] - a[T] };
+                };
+                const out = [];
+                for (let t = midnight(all[0][T]); t <= now; t = midnight(t, 1)) {
+                    const a = at(t) || { v: all[0][TOTAL], gap: 0, late: true }, b = at(midnight(t, 1));
+                    out.push({ t, v: b.v - a.v, rough: Math.max(a.gap, b.gap) > 6 * HOUR, part: !!a.late || midnight(t, 1) > now });
+                }
+                return out;
+            }
+            // Drei Stunden am Stück mit dem höchsten Anteil. Erst, wenn für alle 24 Stunden mindestens drei Werte da sind
+            function bestHours(hours) {
+                if (hours.some(x => x[1] < 3)) return null;
+                const avg = hours.map(x => x[0] / x[1]), sum = i => avg[i] + avg[(i + 1) % 24] + avg[(i + 2) % 24];
+                const best = avg.map((_, i) => i).reduce((a, b) => (sum(b) > sum(a) ? b : a));
+                return { from: best, to: (best + 3) % 24, share: sum(best) / 3 };
+            }
+            // </verband>
+
+            const alliance = () => Number(window.alliance_id) > 0 ? Number(window.alliance_id) : 0;
+            const read = () => { const s = ctx.get('verlauf.' + alliance(), null); return s?.fine && s.days && s.hours?.length === 24 ? s : empty(); };
+            let failed = 0, stopped = false, dialog = null, redraw = null;
+
+            async function sample() {
+                const id = alliance();
+                if (!id || stopped || Date.now() - failed < 10 * 60000) return;
+                const due = () => Date.now() - (read().fine.at(-1)?.[T] || 0) >= SAMPLE_MIN * 60000;
+                const work = async () => {
+                    if (!due()) return;                          // ein anderer Tab war schneller
+                    try {
+                        const info = await ctx.api.cached('allianceinfo', 60000, () => ctx.http.json('/api/allianceinfo'));
+                        if (stopped || id !== alliance()) return;
+                        ctx.set('verlauf.' + id, addSample(read(), Date.now(), info));
+                        redraw?.();
+                    } catch (e) {
+                        failed = Date.now();
+                        ctx.warn('Verbandsdaten nicht ladbar, neuer Versuch in 10 Minuten:', e);
+                    }
+                };
+                if (due()) await (navigator.locks ? navigator.locks.request('lsstb-verband', work) : work());
+            }
+
+            ctx.addStyle(`
+                #${ID} { --bg:#fff; --ink:#191919; --soft:#666; --line:#e7e7e7; --mark:#257de0; width:min(860px, 96vw); max-height:92vh; padding:0; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--ink); font-size:14px; }
+                body.dark #${ID} { --bg:#191919; --ink:#efefef; --soft:#9c9c9c; --line:#303030; --mark:#338ced; }
+                #${ID}::backdrop { background:rgba(0,0,0,.5); }
+                #${ID} header { display:flex; justify-content:space-between; align-items:center; padding:10px 16px; border-bottom:1px solid var(--line); }
+                #${ID} h3 { margin:0; font-size:18px; }
+                #${ID} main { padding:14px 16px; }
+                #${ID} .vb-tiles { display:grid; grid-template-columns:repeat(auto-fit, minmax(175px, 1fr)); gap:10px; }
+                #${ID} .vb-tile { padding:8px 12px; border:1px solid var(--line); border-radius:6px; }
+                #${ID} .vb-tile b { display:block; font-size:20px; line-height:1.4; }
+                #${ID} .vb-soft { color:var(--soft); font-size:12px; }
+                #${ID} .vb-pick { display:flex; flex-wrap:wrap; gap:8px; margin:16px 0 8px; }
+                #${ID} select { height:28px; padding:2px 6px; color:var(--ink); background:var(--bg); border:1px solid var(--soft); border-radius:4px; }
+                #${ID} .vb-chart { position:relative; }
+                #${ID} svg { display:block; width:100%; height:auto; }
+                #${ID} svg text { fill:var(--soft); font-size:12px; }
+                #${ID} .vb-tip { position:absolute; top:0; padding:4px 8px; border:1px solid var(--line); border-radius:4px; background:var(--bg); color:var(--ink); font-size:12px; white-space:nowrap; pointer-events:none; box-shadow:0 1px 5px rgba(0,0,0,.25); }
+                #${ID} .vb-tip b { display:block; font-size:14px; }
+                #${ID} details { margin-top:10px; } #${ID} .vb-scroll { max-height:240px; overflow:auto; }
+                #${ID} td, #${ID} th { padding:3px 14px 3px 0; text-align:left; font-variant-numeric:tabular-nums; }
+            `);
+
+            const date = t => new Date(t).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
+            const time = t => new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+            const since = t => `seit ${dayKey(t) === dayKey(Date.now()) ? 'heute' : date(t)}, ${time(t)} Uhr`;
+            const signed = n => (n > 0 ? '+' : n < 0 ? '−' : '±') + num(Math.abs(n));
+            const short = n => Math.abs(n) >= 1e9 ? (n / 1e9).toLocaleString('de-DE', { maximumFractionDigits: 2 }) + ' Mrd.'
+                : Math.abs(n) >= 1e6 ? (n / 1e6).toLocaleString('de-DE', { maximumFractionDigits: 2 }) + ' Mio.' : num(n);
+
+            // ---------- Diagramm: Balken oder Linie, eine Reihe ----------
+            // points: [{ v, name (Achse), tip (Text beim Zeigen), x (Zeit, nur Linie) }]
+            function chart(points, { bars = false, flip = false, fmt = num, title }) {
+                const wrap = h('div', { className: 'vb-chart' });
+                if (points.length < (bars ? 1 : 2)) { wrap.append(h('p', { className: 'vb-soft' }, 'Noch zu wenige Messwerte. Lass die Startseite offen, alle 30 Minuten kommt einer dazu.')); return wrap; }
+                const W = 800, H = 260, L = 76, R = 16, TOP = 14, B = 28, NS = 'http://www.w3.org/2000/svg';
+                const s = (tag, attrs, text) => { const e = document.createElementNS(NS, tag); Object.entries(attrs).forEach(([k, v]) => e.setAttribute(k, v)); if (text !== undefined) e.textContent = text; return e; };
+                let lo = Math.min(...points.map(p => p.v)), hi = Math.max(...points.map(p => p.v));
+                if (bars) { lo = Math.min(0, lo); hi = Math.max(0, hi); }
+                if (lo === hi) { hi += 1; if (!bars) lo -= 1; }
+                // Runde Achsenwerte
+                const raw = (hi - lo) / 4, mag = 10 ** Math.floor(Math.log10(raw)), step = Math.max(fmt === num || fmt === short ? 1 : 0, [1, 2, 2.5, 5, 10].map(x => x * mag).find(x => x >= raw));
+                const stepN = fmt === num ? Math.ceil(step) : step;
+                lo = Math.floor(lo / stepN) * stepN; hi = Math.ceil(hi / stepN) * stepN;
+                const y = v => TOP + (flip ? v - lo : hi - v) / (hi - lo) * (H - TOP - B);
+                const slot = (W - L - R) / points.length, x0 = points[0].x, x1 = points.at(-1).x;
+                const x = i => (bars ? L + slot * (i + .5) : L + (points[i].x - x0) / (x1 - x0 || 1) * (W - L - R));
+                const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', tabindex: 0, 'aria-label': `${title}. Werte in der Tabelle darunter, Pfeiltasten zeigen einzelne Werte.` });
+                for (let v = lo; v <= hi + stepN / 2; v += stepN) svg.append(s('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: 'var(--line)' }), s('text', { x: L - 8, y: y(v) + 4, 'text-anchor': 'end' }, fmt(v)));
+                const marks = [];
+                if (bars) {
+                    const w = Math.max(1, Math.min(24, slot - 2)), base = y(0);
+                    points.forEach((p, i) => {
+                        const top = y(p.v), r = Math.min(4, w / 2, Math.abs(base - top)), dir = top <= base ? 1 : -1, a = x(i) - w / 2;
+                        marks.push(s('path', { fill: 'var(--mark)', d: `M${a} ${base}V${top + r * dir}Q${a} ${top} ${a + r} ${top}H${a + w - r}Q${a + w} ${top} ${a + w} ${top + r * dir}V${base}Z` }));
+                    });
+                    svg.append(...marks);
+                } else {
+                    svg.append(s('path', { fill: 'none', stroke: 'var(--mark)', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', d: 'M' + points.map((p, i) => `${x(i).toFixed(1)} ${y(p.v).toFixed(1)}`).join('L') }));
+                }
+                // Achsentexte mit genug Abstand
+                let free = -Infinity;
+                points.forEach((p, i) => { if (x(i) - free < 74 || x(i) > W - R - 18) return; free = x(i); svg.append(s('text', { x: x(i), y: H - 8, 'text-anchor': 'middle' }, p.name)); });
+                const hair = s('line', { y1: TOP, y2: H - B, stroke: 'var(--soft)', visibility: 'hidden' });
+                const dot = s('circle', { r: 5, fill: 'var(--mark)', stroke: 'var(--bg)', 'stroke-width': 2, visibility: 'hidden' });
+                if (!bars) svg.append(hair, dot);
+                const tip = h('div', { className: 'vb-tip', hidden: true });
+                let at = -1;
+                const show = i => {
+                    at = i;
+                    marks.forEach((m, n) => m.setAttribute('opacity', i < 0 || n === i ? 1 : .55));
+                    [hair, dot].forEach(e => e.setAttribute('visibility', i < 0 ? 'hidden' : 'visible'));
+                    tip.hidden = i < 0;
+                    if (i < 0) return;
+                    hair.setAttribute('x1', x(i)); hair.setAttribute('x2', x(i));
+                    dot.setAttribute('cx', x(i)); dot.setAttribute('cy', y(points[i].v));
+                    tip.replaceChildren(h('b', {}, num(points[i].v) + (fmt === num || fmt === short ? '' : ' %')), points[i].tip);
+                    const right = x(i) > W / 2;
+                    tip.style.left = right ? '' : `calc(${x(i) / W * 100}% + 10px)`;
+                    tip.style.right = right ? `calc(${100 - x(i) / W * 100}% + 10px)` : '';
+                };
+                svg.addEventListener('pointermove', e => {
+                    const box = svg.getBoundingClientRect(), px = (e.clientX - box.left) / box.width * W;
+                    show(points.map((_, i) => i).reduce((a, b) => (Math.abs(x(b) - px) < Math.abs(x(a) - px) ? b : a)));
+                });
+                svg.addEventListener('pointerleave', () => show(-1));
+                svg.addEventListener('blur', () => show(-1));
+                svg.addEventListener('keydown', e => {
+                    const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+                    if (!d) return;
+                    e.preventDefault(); e.stopPropagation();
+                    show(Math.min(points.length - 1, Math.max(0, at < 0 ? points.length - 1 : at + d)));
+                });
+                const table = h('table', {}, h('tbody', {}, ...[...points].reverse().map(p => h('tr', {}, h('td', {}, p.tip), h('td', {}, num(p.v) + (fmt === num || fmt === short ? '' : ' %'))))));
+                wrap.append(svg, tip, h('details', {}, h('summary', {}, 'Als Tabelle'), h('div', { className: 'vb-scroll' }, table)));
+                return wrap;
+            }
+
+            const RANGES = { tage2: ['48 Stunden', 2], monat: ['30 Tage', 30], jahr: ['1 Jahr', 366] };
+            const VIEWS = {
+                verdienst: ['Verdienst je Tag', ['monat', 'jahr']],
+                kasse: ['Verbandskasse', ['tage2', 'monat', 'jahr'], FUNDS],
+                platz: ['Platz in der Verbandsliste', ['tage2', 'monat', 'jahr'], RANK],
+                mitglieder: ['Mitglieder', ['tage2', 'monat', 'jahr'], USERS],
+                online: ['Mitglieder online', ['tage2'], ONLINE],
+                uhrzeit: ['Online nach Uhrzeit (Anteil)', []],
+            };
+            function draw(body, pick) {
+                const s = read(), all = samples(s), last = all.at(-1), now = Date.now();
+                if (!last) { body.replaceChildren(h('p', {}, alliance() ? 'Die ersten Zahlen werden gerade geladen. Klappt das nicht, kommt der nächste Versuch in 10 Minuten.' : 'Du bist gerade in keinem Verband.')); return; }
+                const tile = (name, value, ...notes) => h('div', { className: 'vb-tile' }, h('span', { className: 'vb-soft' }, name), h('b', {}, value), ...notes.filter(Boolean).map(t => h('div', { className: 'vb-soft' }, t)));
+                const note = (c, unit = '') => c && `${signed(c.diff)}${unit} ${since(c.from)}`;
+                const today = midnight(now), week = now - 7 * DAY_MS;
+                const earned = change(all, today, TOTAL), earnedWeek = change(all, week, TOTAL), best = bestHours(s.hours);
+                // Kleinere Platznummer = besser
+                const rank = c => c && (c.diff ? `${num(Math.abs(c.diff))} ${Math.abs(c.diff) === 1 ? 'Platz' : 'Plätze'} ${c.diff < 0 ? 'gewonnen' : 'verloren'}` : 'unverändert') + ' ' + since(c.from);
+                const weekly = c => c && c.days > 1.5 && c;
+                body.replaceChildren(h('div', { className: 'vb-tiles' },
+                    tile('Verdienst heute', earned ? short(earned.diff) : '–', earned ? since(earned.from) : 'ab dem zweiten Messwert'),
+                    tile('Verdienst 7 Tage', weekly(earnedWeek) ? short(earnedWeek.diff) : '–', weekly(earnedWeek) ? since(earnedWeek.from) : 'nach zwei Tagen', weekly(earnedWeek) && `Ø ${short(earnedWeek.diff / earnedWeek.days)} pro Tag`),
+                    tile('Platz in der Verbandsliste', last[RANK] === null ? '–' : num(last[RANK]), rank(change(all, today, RANK)), rank(weekly(change(all, week, RANK)))),
+                    last[FUNDS] !== null && tile('Verbandskasse', short(last[FUNDS]), note(change(all, today, FUNDS)), note(weekly(change(all, week, FUNDS)))),
+                    tile('Mitglieder online', `${num(last[ONLINE])} von ${num(last[USERS])}`, last[USERS] && `${Math.round(last[ONLINE] / last[USERS] * 100)} %, Stand ${time(last[T])} Uhr`),
+                    tile('Beste Online-Zeit', best ? `${best.from} bis ${best.to} Uhr` : '–', best ? `Ø ${Math.round(best.share * 100)} % online` : 'braucht mindestens 3 Werte für jede Stunde'),
+                ), pick.row);
+                body.querySelectorAll('.vb-tiles').forEach(t => [...t.childNodes].forEach(n => { if (n.nodeType === 3) n.remove(); }));
+                const [title, ranges, field] = VIEWS[pick.view()];
+                const days = RANGES[pick.range(ranges)]?.[1] || 0, from = now - days * DAY_MS;
+                let el;
+                if (pick.view() === 'uhrzeit') {
+                    el = chart(s.hours.map(([sum, n], i) => ({ v: n ? Math.round(sum / n * 100) : 0, name: i + ' Uhr', tip: n ? `${i} bis ${i + 1} Uhr` : `${i} bis ${i + 1} Uhr, noch kein Wert` })), { bars: true, fmt: v => v.toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' %', title });
+                } else if (field === undefined) {
+                    el = chart(perDay(all, now).filter(p => p.t > from).map(p => ({ v: Math.round(p.v), name: date(p.t), tip: date(p.t) + (p.part ? ', nicht der ganze Tag' : p.rough ? ', geschätzt (Messlücke)' : '') })), { bars: true, fmt: short, title });
+                } else {
+                    const list = (days === 2 ? s.fine : Object.values(s.days).map(d => d[1]).sort((a, b) => a[T] - b[T])).filter(v => v[T] > from && v[field] !== null);
+                    el = chart(list.map(v => ({ v: v[field], x: v[T], name: days === 2 ? time(v[T]) : date(v[T]), tip: `${date(v[T])}, ${time(v[T])} Uhr` })), { flip: field === RANK, fmt: field === FUNDS ? short : num, title });
+                }
+                body.append(el);
+            }
+
+            function open() {
+                if (dialog) return;
+                const view = h('select', { ariaLabel: 'Was anzeigen' }, ...Object.entries(VIEWS).map(([value, [text]]) => h('option', { value }, text)));
+                const range = h('select', { ariaLabel: 'Zeitraum' });
+                view.value = ctx.get('ansicht', 'verdienst');
+                if (!view.value) view.value = 'verdienst';
+                const pick = {
+                    row: h('div', { className: 'vb-pick' }, view, range),
+                    view: () => view.value,
+                    range(list) {
+                        const old = range.value || ctx.get('zeitraum', 'monat');
+                        range.replaceChildren(...list.map(k => h('option', { value: k }, RANGES[k][0])));
+                        range.value = list.includes(old) ? old : list[0] || '';
+                        range.hidden = list.length < 2;
+                        return range.value;
+                    },
+                };
+                const body = h('main'), close = h('button', { type: 'button', className: 'btn btn-default btn-sm' }, 'Schließen');
+                dialog = h('dialog', { id: ID }, h('header', {}, h('h3', {}, 'Verbandsübersicht'), close), body);
+                const mine = dialog;
+                redraw = () => draw(body, pick);
+                view.addEventListener('change', () => { ctx.set('ansicht', view.value); redraw(); view.focus(); });
+                range.addEventListener('change', () => { ctx.set('zeitraum', range.value); redraw(); range.focus(); });
+                close.addEventListener('click', () => mine.close());
+                mine.addEventListener('click', e => { if (e.target === mine) mine.close(); });
+                mine.addEventListener('keydown', e => e.stopPropagation());      // Tastenkürzel des Spiels nicht auslösen
+                mine.addEventListener('close', () => { mine.remove(); if (dialog === mine) dialog = redraw = null; });
+                document.body.append(mine);
+                redraw();
+                mine.showModal();
+                sample();
+            }
+
+            // Eintrag im Verbandsmenü, sonst unter dem Toolbox-Eintrag
+            function ensureMenu() {
+                if (!alliance()) { document.getElementById(MENU)?.remove(); return; }
+                if (document.getElementById(MENU)) return;
+                const list = document.querySelector('#menu_alliance ~ ul'), after = document.getElementById('lsstb-menu-item');
+                if (!list && !after) return;
+                const link = h('a', { href: '#' }, '📈 Verbandsübersicht');
+                link.addEventListener('click', e => { e.preventDefault(); open(); });
+                const li = h('li', { id: MENU }, link);
+                li.setAttribute('role', 'presentation');
+                if (list) list.prepend(li); else after.after(li);
+            }
+            ensureMenu();
+            sample();
+            ctx.interval(() => { ensureMenu(); sample(); }, 5000);
+            ctx.onCleanup(() => { stopped = true; dialog?.close(); dialog?.remove(); document.getElementById(MENU)?.remove(); });
         },
     });
 

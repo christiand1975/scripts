@@ -21,6 +21,23 @@ T.lauf(async () => {
     knopf().click();
     await T.bis('zweiter Klick stellt die Reihenfolge zurück', oben, '1,2,3,4,5,6,7,8,9,10');
 
+    // Eintrag im Sortiermenü des Spiels
+    const menu = document.getElementById('missions-sortable-select');
+    const waehle = text => { [...menu.options].find(o => o.text === text).selected = true; menu.dispatchEvent(new Event('change', { bubbles: true })); };
+    const gewaehlt = () => menu.selectedOptions[0].text;
+    T.gleich('Einsatzplan steht einmal im Sortiermenü', [...menu.options].map(o => o.text).join(), 'Neueste,Max. Credits,Einsatzplan');
+    waehle('Einsatzplan');
+    await T.bis('Auswahl im Menü sortiert nach Plan', oben, '2,3,4,5,6,8,10,1,7,9');
+    T.gleich('das Spiel speichert unseren Eintrag nicht', gespeichert.join(), '');
+    T.gleich('der Eintrag trägt die letzte Sortierung des Spiels', gewaehlt() + ' ' + menu.selectedOptions[0].dataset.sortKey, 'Einsatzplan average_credits');
+    waehle('Neueste');
+    await T.bis('andere Auswahl beendet den Plan', oben, '1,2,3,4,5,6,7,8,9,10');
+    T.gleich('und geht normal ans Spiel', gespeichert.join(), 'age');
+    knopf().click();
+    await T.bis('der Knopf stellt das Menü mit um', gewaehlt, 'Einsatzplan');
+    knopf().click();
+    await T.bis('und wieder zurück', gewaehlt, 'Neueste');
+
     funk(1, 3);
     await T.bis('Alarm über Funk: ein GruKw weniger, ein Einsatz weniger', () => stufen().split('fahren').length - 1, 6);
     T.gleich('der große geht jetzt auch allein nicht mehr', plan(1), 'Warten: es fehlt 1 GruKw');
@@ -35,5 +52,5 @@ T.lauf(async () => {
     T.gleich('in Ruhe ändert sich die Liste nicht', gezaehlt, 0);
 
     LSSToolbox.stopModule(LSSToolbox.modules.find(m => m.id === 'einsatzplan'));
-    await T.bis('abgeschaltet ist alles weg', () => document.querySelectorAll('#lsstb-einsatzplan, [data-lsstb-plan], [data-lsstb-plan-text]').length, 0);
+    await T.bis('abgeschaltet ist alles weg', () => document.querySelectorAll('#lsstb-einsatzplan, option[value="lsstb-plan"], [data-lsstb-plan], [data-lsstb-plan-text]').length, 0);
 });
