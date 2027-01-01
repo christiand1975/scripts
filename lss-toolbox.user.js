@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.13.4.0
+// @version      2.13.5.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Wachen-Ausstatter, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick, Dashboard)
@@ -178,7 +178,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.13.4.0';      // muss zur @version im Header passen
+    const VERSION = '2.13.5.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -11671,6 +11671,8 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             //   Mit mehr Patienten wächst der Satz, aber nie über diese Zahlen je Einsatz (Kollegen und schon Alarmiertes zählen mit).
             const RD_MAX = { rtw: 20, arzt: 20, rth: 4 };
             const PATIENTS_PER_RTH = 20;     // ein RTH je so viele Patienten
+            // ★ ANPASSBAR: Erst ab so vielen Patienten darf ein KTW Typ B einen fehlenden RTW ersetzen. Darunter fahren nur RTW. 1 = immer, 9999 = nie.
+            const KTWB_FROM = 20;
             // ★ ANPASSBAR: RTH bei kleineren Einsätzen (unter RD_SET_FROM Patienten). Er fährt mit, wenn mindestens mit dieser
             //   Wahrscheinlichkeit (in Prozent) einer gebraucht wird. 1 = sobald überhaupt möglich, 101 = nie auf Verdacht.
             //   Fordert ein Patient im Einsatz ausdrücklich einen RTH, kommt er immer. Der RTH ersetzt ein NEF, der RTW fährt trotzdem mit.
@@ -11909,7 +11911,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 police_horse: ['Polizeipferd', [135, 134, 136]],
                 mek: ['MEK', [81, 82]],
                 sek: ['SEK', [79, 80]],
-                ambulances: ['RTW', [28], [58, 74, 97]],   // 58 = KTW Typ B als Ersatz;   // bei Notarzt-Einheiten zählen NAW und ITW mit
+                ambulances: ['RTW', [28], [58, 74, 97]],   // 58 = KTW Typ B als Ersatz, erst ab KTWB_FROM Patienten; bei Notarzt-Einheiten zählen NAW und ITW mit
                 gw_san: ['GW-San', [60]],
                 seg_elw: ['ELW 1 (SEG)', [59]],
                 rescue_dog_units: ['Rettungshunde', [91, 92], [153]],
@@ -12094,7 +12096,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 }
                 // Eigene Zusatzregeln (SEG-ELW, LNA, RTH ...) nur, wenn es solche Fahrzeuge gibt. Was der Einsatz verlangt, bleibt immer stehen.
                 Object.keys(need).forEach(k => { if (!m.r[k] && !owns(k)) delete need[k]; });
-                return { need, unknown, water: m.r.water_needed || 0, foam: m.r.foam_needed || 0,
+                return { need, unknown, patients, water: m.r.water_needed || 0, foam: m.r.foam_needed || 0,
                     speed: m.r.min_pump_speed || 0, extra: extraPumps(m) };
             }
 
@@ -12119,7 +12121,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             // Fahrzeuge auswählen. free = freie Fahrzeuge, nächstes zuerst. there = schon gewählt, unterwegs oder vor Ort.
             // Ein Fahrzeug zählt wie im Spiel für alles, was es erfüllt (HLF = Löschfahrzeug und Rüstwagen).
             function plan(m, patientsNow, free, there, joinAnyway = true) {
-                const { need, unknown, water, foam, speed, extra } = needList(m, patientsNow);
+                const { need, unknown, patients, water, foam, speed, extra } = needList(m, patientsNow);
                 // Was der Einsatz selbst braucht. Fehlt nur etwas für die Ausbreitung, hält das nicht auf.
                 const core = m.base ? needList(m.base, patientsNow) : { need, water, foam };
                 const allow = {                                          // Ausnahmen, die der Einsatz erlaubt
@@ -12193,6 +12195,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                             if (got >= need[k]) break;
                             if (fits(v, k) !== level) continue;
                             // NAW und ITW nur als Notarzt-Einheit losschicken, nicht als Ersatz-RTW über das Limit hinaus
+                            if (k === 'ambulances' && v.type === 58 && patients < KTWB_FROM) continue;
                             if (k === 'ambulances' && need.rd_arzt && (v.type === 74 || v.type === 97)) continue;
                             const forNef = k === 'rd_nef' && isRth(v);
                             if (forNef && rthCount() >= rthLimit) continue;
