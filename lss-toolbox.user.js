@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.13.4.0
+// @version      2.14.0.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
-// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Wachen-Ausstatter, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick, Dashboard)
+// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Wachen-Ausstatter, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick, Dashboard, Einsatzplan)
 // @match        https://www.leitstellenspiel.de/*
 // @match        https://leitstellenspiel.de/*
 // @match        https://polizei.leitstellenspiel.de/*
@@ -80,6 +80,8 @@
  *            Berechnet, ab welchem Verdienst sich Einsätze lohnen, markiert sie und blendet auf Klick den Kleinkram aus.
  *  MODUL 26:  Dashboard
  *            Diagramme zu Gebäuden und Fahrzeugen, Statusübersicht mit Fahrzeuglisten, alle Gebäude mit Ausbauten.
+ *  MODUL 27:  Einsatzplan (Versuch)
+ *            Zeigt, welche eigenen Einsätze mit den gerade freien Fahrzeugen zusammen am meisten bringen, und sortiert danach.
  *  NEUES MODUL        Vorlage für ein weiteres Modul
  *  TYPDATEN           Alle Fahrzeug- und Gebäudetypen, erzeugt mit werkzeuge/typdaten.mjs
  *  START              Update-Hinweis und Start der Module
@@ -178,7 +180,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.13.4.0';      // muss zur @version im Header passen
+    const VERSION = '2.14.0.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -383,7 +385,7 @@
         // Alle möglichen Einsätze (/einsaetze.json), höchstens einmal in 24 Stunden geladen. Benutzt von Fahrzeug-Abgleich, Schnellanfahrt,
         // Einsatzfilter, Freigabenwert und Tageszusammenfassung. Sie liegt im großen Zwischenspeicher des Browsers (Cache), weil der
         // normale Speicher (localStorage) dafür zu klein ist. Ändert sich compactMission(), muss die Nummer in LIST_URL hoch.
-        const LIST_CACHE = 'lsstb-schnellanfahrt', LIST_URL = '/lsstb-einsatzliste-v9';
+        const LIST_CACHE = 'lsstb-schnellanfahrt', LIST_URL = '/lsstb-einsatzliste-v10';
         const LIST_ERROR = PREFIX + '.einsatzliste.fehler';
         function compactMission(m) {
             const r = {};
@@ -395,6 +397,7 @@
                 edu: a.personnel_educations || {}, pump: Number(a.pump_water_amount) || 0,
                 care: Number(a.care_affected_people_max || a.care_affected_people_min) || 0, careStaff: !!a.care_includes_staff_members,
                 p: Number(a.possible_patient) || 0, nef: Number(m.chances?.nef) || 0, g: Number(a.max_possible_prisoners) || 0,
+                pMin: Number(a.possible_patient_min) || 0, gMin: Number(a.min_possible_prisoners) || 0,
                 ch: m.chances && !Array.isArray(m.chances) ? m.chances : {},
                 f: [a.allow_rw_instead_of_lf && 'rw', a.allow_arff_instead_of_lf && 'arff', a.allow_ktw_instead_of_rtw && 'ktw'].filter(Boolean),
                 credits: m.average_credits ?? null, cats: m.mission_categories || [],
@@ -434,7 +437,7 @@
                 try {
                     const c = await caches.open(LIST_CACHE);
                     await c.put(LIST_URL, new Response(JSON.stringify(mem.missions)));
-                    await Promise.all(['v7', 'v8'].map(v => c.delete('/lsstb-einsatzliste-' + v)));
+                    await Promise.all(['v7', 'v8', 'v9'].map(v => c.delete('/lsstb-einsatzliste-' + v)));
                 } catch (e) { console.warn('[LSS-Toolbox] Einsatzliste ließ sich nicht speichern:', e); }
                 return list;
             } catch (e) {
@@ -488,6 +491,8 @@
     const game = (() => {
         const real = v => (v && v !== 'null' && v !== 'undefined' ? v : '');
         return {
+            // Nur die Liste der eigenen Notfälle, wie der rote Zähler des Spiels: ohne Verband, geplante ("sicherheitswache") und Krankentransporte
+            OWN: '[id^="mission_list"]:not([id*="alliance"]):not([id*="sicherheitswache"]):not([id*="krankentransport"]) .missionSideBarEntry[id^="mission_"]',
             // Nummer des Einsatzes, '' = kein Einsatz-Eintrag
             missionId: el => (el.id.match(/^mission_(\d+)$/) || [])[1] || '',
             // Bist du mit einem Fahrzeug dabei? (Personen-Symbol in der Liste)
@@ -850,7 +855,7 @@
     // ★ ANPASSBAR: Spalten im Toolbox-Fenster, mit den Modulen (id) in der Reihenfolge der Anzeige.
     // Module, die hier fehlen, erscheinen unter "Weitere".
     const GROUPS = [
-        ['Einsatzliste & Karte', ['einsatzfilter', 'credits-knick', 'freigabenwert', 'verfallswarnung', 'missionshare', 'tageszusammenfassung', 'mitglieder-karte']],
+        ['Einsatzliste & Karte', ['einsatzfilter', 'einsatzplan', 'credits-knick', 'freigabenwert', 'verfallswarnung', 'missionshare', 'tageszusammenfassung', 'mitglieder-karte']],
         ['Alarmieren & Status', ['schnellanfahrt', 'fahrzeug-abgleich', 'fr-helfer', 'status-zaehler', 'zusammenfassung']],
         ['Personal & Ausbildung', ['personal-uebersicht', 'personalzuweiser', 'personalbeschaffer', 'hire', 'lehrgangszuweiser', 'ausbildungs-mausschoner']],
         ['Wachen & Fahrzeuge', ['wachen-ausstatter', 'ausbildungscheck', 'kaufcheck', 'fahrzeuge-umbenennen', 'massenausbau', 'zentrale-einstellungen']],
@@ -11588,6 +11593,113 @@ h3 { font-size: 16px; margin: 0 0 4px; }
     });
 
     // ======================================================================
+    // GEMEINSAM: Welche Fahrzeuge erfüllen welche Anforderung? (für Schnellanfahrt und Einsatzplan)
+    // ======================================================================
+    // Fahrzeuggruppen (Zahlen = Fahrzeugtyp-Nummern des Spiels)
+    const LF = [0, 1, 6, 7, 8, 9, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 30, 37, 87, 88, 89, 90, 107];
+    const LF_ALL = [...LF, 119, 121, 163, 166, 167, 187, 188, 189];
+    const RW = [4, 47, 162, 163, 30, 90];
+    const VEHICLE_GROUPS = { LF, LF_ALL };
+    // Anforderung im Spiel: [Name, passende Fahrzeugtypen, Ersatz nur im Notfall, Ausrüstung im Rollcontainer]
+    // ★ ANPASSBAR: Reihenfolge und Ersatz, z. B. wenn du ELW 2 nie als ELW 1 schicken willst.
+    const VEHICLE_NEED = {
+        firetrucks: ['Löschfahrzeug', LF, [119, 121, 163, 166, 167, 187, 188, 189]],
+        battalion_chief_vehicles: ['ELW 1', [3], [128, 34, 78, 129]],
+        mobile_command_vehicles: ['ELW 2', [34, 78], [129]],
+        platform_trucks: ['DLK', [2], [85]],
+        heavy_rescue_vehicles: ['Rüstwagen', [4, 47], [30, 90, 162, 163, 39], ['heavy_rescue']],
+        mobile_air_vehicles: ['GW-Atemschutz', [5, 48], [], ['breathing_protection']],
+        gwoil: ['GW-Öl', [10, 49], [], ['oil']],
+        gwmess: ['GW-Messtechnik', [12]],
+        hazmat_vehicles: ['GW-Gefahrgut', [27, 77], [], ['hazmat']],
+        hazmat_dekon: ['Dekon-P', [53, 54], [], ['decon']],
+        height_rescue_units: ['GW-Höhenrettung', [33], [155, 158], ['hight_rescue']],
+        water_tankers: ['Schlauchwagen', [11, 13, 14, 15, 16, 62, 143], [190, 191, 192], ['hose_water', 'hose_water_2', 'wildfire']],
+        water_carrier: ['Großtankfahrzeug', [117, 118, 120, 121], [189]],
+        fwk: ['Feuerwehrkran', [57], [182]],
+        ventilation: ['Lüfter', [114, 115, 116]],
+        drone: ['Drohneneinheit', [126, 125, 127], [128, 129], ['drone', 'mountain_drone']],
+        ulf: ['ULF mit Löscharm', [84]],
+        turboloescher: ['Turbolöscher', [86]],
+        teleskopmast: ['TM 50', [85]],
+        gw_werkfeuerwehr: ['GW-Werkfeuerwehr', [83]],
+        rettungstreppe: ['Rettungstreppe', [76]],
+        arff: ['FLF', [75]],
+        helicopter_bucket: ['Außenlastbehälter', [96]],
+        bucket_only_if_needed: ['Außenlastbehälter', [96]],
+        brush_truck: ['TLF-W', [187, 188, 189]],
+        wildfire_equipment: ['GW-Waldbrand', [190, 191, 192], [], ['wildfire']],
+        railway_fire: ['Bahnrettungsfahrzeug', [162, 163, 164], [], ['railway_fire']],
+        animal_rescue: ['GW-Tierrettung', [185, 186], [], ['animal_rescue']],
+        oneof_fire_engine_or_rescue: ['LF oder RW', [...LF, 4, 47], [...LF_ALL, ...RW], ['heavy_rescue']],
+        oneof_fire_engine_or_rescue_or_oil_equipment: ['LF, RW oder GW-Öl', [...LF, 4, 47, 10, 49], [...LF_ALL, ...RW], ['heavy_rescue', 'oil']],
+        pump: ['Schmutzwasserpumpe', [101, 102]],
+        water_damage_pump: ['Feuerlöschpumpe', [...LF], [101, 102, 119, 121, 163, 187, 188, 189]],
+        thw_gkw: ['GKW', [39]],
+        thw_mtwtz: ['MTW-TZ', [40]],
+        thw_mzkw: ['MzGW (FGr N)', [41]],
+        thw_brmg_r: ['BRmG R', [43]],
+        thw_lkw: ['LKW K 9', [42]],
+        thw_dle: ['Anh DLE', [44]],
+        thw_command: ['FüKW (THW)', [144]],
+        thw_command_2: ['FüKomKW', [145]],
+        thw_command_3: ['FmKW', [147]],
+        thw_command_4: ['MTW-FGr K', [148]],
+        thw_command_trailer: ['Anh FüLa', [146]],
+        heavy_rescue: ['MzGW SB', [109]],
+        energy_supply: ['NEA50', [110, 111, 175, 179], [112, 113]],
+        energy_supply_2: ['NEA200', [112, 113, 180]],
+        disaster_response_technology_equipment: ['GW-TeSi', [171]],
+        disaster_response_technology_crew: ['MTW-TeSi', [173]],
+        disaster_response_technology_trailer: ['Anh TeSi', [174]],
+        thw_bridge_construction_equipment: ['MzGW (FGr BrB)', [181]],
+        thw_bridge_construction_crane: ['Mobilkran', [182], [57]],
+        thw_bridge_construction_trailer: ['Anh Plattform', [183]],
+        police_cars: ['FuStW', [32], [103]],
+        oneof_police_patrol_or_motorcycle: ['FuStW oder Motorrad', [32, 95], [103]],
+        oneof_police_patrol_or_civil_patrol: ['FuStW oder Zivil', [32, 98], [103]],
+        oneof_police_patrol_or_civil_patrol_or_motorcycle: ['FuStW, Zivil oder Motorrad', [32, 98, 95], [103]],
+        civil_patrolcar: ['Zivilstreife', [98]],
+        police_motorcycle: ['Polizeimotorrad', [95]],
+        police_service_group_leader: ['FuStW (DGL)', [103]],
+        highway_police: ['FuStW (AP)', [184]],
+        grukw: ['GruKw', [50]],
+        lebefkw: ['leBefKw', [35]],
+        fukw: ['FüKW (Polizei)', [51]],
+        gefkw: ['GefKw', [52]],
+        wasserwerfer: ['WaWe 10', [72]],
+        police_speaker: ['LauKw', [165]],
+        k9: ['DHuFüKW', [94]],
+        k9_only_if_needed: ['DHuFüKW', [94]],
+        police_helicopters: ['Polizeihubschrauber', [61], [156]],
+        police_horse: ['Polizeipferd', [135, 134, 136]],
+        mek: ['MEK', [81, 82]],
+        sek: ['SEK', [79, 80]],
+        ambulances: ['RTW', [28], [58, 74, 97]],   // 58 = KTW Typ B als Ersatz;   // bei Notarzt-Einheiten zählen NAW und ITW mit
+        gw_san: ['GW-San', [60]],
+        seg_elw: ['ELW 1 (SEG)', [59]],
+        rescue_dog_units: ['Rettungshunde', [91, 92], [153]],
+        boats: ['Boot', [70, 71, 66, 67, 68]],
+        diver_units: ['Taucher', [63, 69], [], ['diver']],
+        lift: ['Hubschrauber mit Winde', [157, 156], [], ['rescue_lift', 'police_lift']],
+        coastal_boat_large: ['Seenotrettungskreuzer', [159]],
+        oneof_coastal_rescue_boat_or_boat_large: ['Seenotrettungsboot', [160], [159]],
+        coastal_helicopter: ['Seenot-Hubschrauber', [161]],
+        mountain: ['Bergrettungsfahrzeug', [150, 149], [151, 152, 158]],
+        mountain_equipment: ['GW-Bergrettung', [150, 149]],
+        mountain_command: ['ELW Bergrettung', [151]],
+        mountain_atv: ['ATV', [152]],
+        mountain_snow: ['Schneefahrzeug', [154]],
+        mountain_height_rescue: ['Höhenrettung (Berg)', [158, 155]],
+        // Kommt nicht aus der Einsatzliste, sondern aus der Zahl der Patienten
+        rd_nef: ['NEF', [29], [74, 97, 31, 157, 193]],          // ein RTH ersetzt das NEF
+        rd_arzt: ['Notarzt (NEF, NAW oder ITW)', [29, 74, 97]],
+        rd_rth: ['RTH', [31, 157], [193]],
+        rd_lna: ['LNA', [55]],
+        rd_orgl: ['OrgL', [56]],
+    };
+
+    // ======================================================================
     // MODUL 20: Schnellanfahrt
     // ======================================================================
     // KURZ ERKLÄRT
@@ -11830,108 +11942,8 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             // TEIL 2b: BEDARF
             // ==============================================================
             // <bedarf>
-            // Fahrzeuggruppen (Zahlen = Fahrzeugtyp-Nummern des Spiels)
-            const LF = [0, 1, 6, 7, 8, 9, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 30, 37, 87, 88, 89, 90, 107];
-            const LF_ALL = [...LF, 119, 121, 163, 166, 167, 187, 188, 189];
-            const RW = [4, 47, 162, 163, 30, 90];
-            // Anforderung im Spiel: [Name, passende Fahrzeugtypen, Ersatz nur im Notfall, Ausrüstung im Rollcontainer]
-            // ★ ANPASSBAR: Reihenfolge und Ersatz, z. B. wenn du ELW 2 nie als ELW 1 schicken willst.
-            const NEED = {
-                firetrucks: ['Löschfahrzeug', LF, [119, 121, 163, 166, 167, 187, 188, 189]],
-                battalion_chief_vehicles: ['ELW 1', [3], [128, 34, 78, 129]],
-                mobile_command_vehicles: ['ELW 2', [34, 78], [129]],
-                platform_trucks: ['DLK', [2], [85]],
-                heavy_rescue_vehicles: ['Rüstwagen', [4, 47], [30, 90, 162, 163, 39], ['heavy_rescue']],
-                mobile_air_vehicles: ['GW-Atemschutz', [5, 48], [], ['breathing_protection']],
-                gwoil: ['GW-Öl', [10, 49], [], ['oil']],
-                gwmess: ['GW-Messtechnik', [12]],
-                hazmat_vehicles: ['GW-Gefahrgut', [27, 77], [], ['hazmat']],
-                hazmat_dekon: ['Dekon-P', [53, 54], [], ['decon']],
-                height_rescue_units: ['GW-Höhenrettung', [33], [155, 158], ['hight_rescue']],
-                water_tankers: ['Schlauchwagen', [11, 13, 14, 15, 16, 62, 143], [190, 191, 192], ['hose_water', 'hose_water_2', 'wildfire']],
-                water_carrier: ['Großtankfahrzeug', [117, 118, 120, 121], [189]],
-                fwk: ['Feuerwehrkran', [57], [182]],
-                ventilation: ['Lüfter', [114, 115, 116]],
-                drone: ['Drohneneinheit', [126, 125, 127], [128, 129], ['drone', 'mountain_drone']],
-                ulf: ['ULF mit Löscharm', [84]],
-                turboloescher: ['Turbolöscher', [86]],
-                teleskopmast: ['TM 50', [85]],
-                gw_werkfeuerwehr: ['GW-Werkfeuerwehr', [83]],
-                rettungstreppe: ['Rettungstreppe', [76]],
-                arff: ['FLF', [75]],
-                helicopter_bucket: ['Außenlastbehälter', [96]],
-                bucket_only_if_needed: ['Außenlastbehälter', [96]],
-                brush_truck: ['TLF-W', [187, 188, 189]],
-                wildfire_equipment: ['GW-Waldbrand', [190, 191, 192], [], ['wildfire']],
-                railway_fire: ['Bahnrettungsfahrzeug', [162, 163, 164], [], ['railway_fire']],
-                animal_rescue: ['GW-Tierrettung', [185, 186], [], ['animal_rescue']],
-                oneof_fire_engine_or_rescue: ['LF oder RW', [...LF, 4, 47], [...LF_ALL, ...RW], ['heavy_rescue']],
-                oneof_fire_engine_or_rescue_or_oil_equipment: ['LF, RW oder GW-Öl', [...LF, 4, 47, 10, 49], [...LF_ALL, ...RW], ['heavy_rescue', 'oil']],
-                pump: ['Schmutzwasserpumpe', [101, 102]],
-                water_damage_pump: ['Feuerlöschpumpe', [...LF], [101, 102, 119, 121, 163, 187, 188, 189]],
-                thw_gkw: ['GKW', [39]],
-                thw_mtwtz: ['MTW-TZ', [40]],
-                thw_mzkw: ['MzGW (FGr N)', [41]],
-                thw_brmg_r: ['BRmG R', [43]],
-                thw_lkw: ['LKW K 9', [42]],
-                thw_dle: ['Anh DLE', [44]],
-                thw_command: ['FüKW (THW)', [144]],
-                thw_command_2: ['FüKomKW', [145]],
-                thw_command_3: ['FmKW', [147]],
-                thw_command_4: ['MTW-FGr K', [148]],
-                thw_command_trailer: ['Anh FüLa', [146]],
-                heavy_rescue: ['MzGW SB', [109]],
-                energy_supply: ['NEA50', [110, 111, 175, 179], [112, 113]],
-                energy_supply_2: ['NEA200', [112, 113, 180]],
-                disaster_response_technology_equipment: ['GW-TeSi', [171]],
-                disaster_response_technology_crew: ['MTW-TeSi', [173]],
-                disaster_response_technology_trailer: ['Anh TeSi', [174]],
-                thw_bridge_construction_equipment: ['MzGW (FGr BrB)', [181]],
-                thw_bridge_construction_crane: ['Mobilkran', [182], [57]],
-                thw_bridge_construction_trailer: ['Anh Plattform', [183]],
-                police_cars: ['FuStW', [32], [103]],
-                oneof_police_patrol_or_motorcycle: ['FuStW oder Motorrad', [32, 95], [103]],
-                oneof_police_patrol_or_civil_patrol: ['FuStW oder Zivil', [32, 98], [103]],
-                oneof_police_patrol_or_civil_patrol_or_motorcycle: ['FuStW, Zivil oder Motorrad', [32, 98, 95], [103]],
-                civil_patrolcar: ['Zivilstreife', [98]],
-                police_motorcycle: ['Polizeimotorrad', [95]],
-                police_service_group_leader: ['FuStW (DGL)', [103]],
-                highway_police: ['FuStW (AP)', [184]],
-                grukw: ['GruKw', [50]],
-                lebefkw: ['leBefKw', [35]],
-                fukw: ['FüKW (Polizei)', [51]],
-                gefkw: ['GefKw', [52]],
-                wasserwerfer: ['WaWe 10', [72]],
-                police_speaker: ['LauKw', [165]],
-                k9: ['DHuFüKW', [94]],
-                k9_only_if_needed: ['DHuFüKW', [94]],
-                police_helicopters: ['Polizeihubschrauber', [61], [156]],
-                police_horse: ['Polizeipferd', [135, 134, 136]],
-                mek: ['MEK', [81, 82]],
-                sek: ['SEK', [79, 80]],
-                ambulances: ['RTW', [28], [58, 74, 97]],   // 58 = KTW Typ B als Ersatz;   // bei Notarzt-Einheiten zählen NAW und ITW mit
-                gw_san: ['GW-San', [60]],
-                seg_elw: ['ELW 1 (SEG)', [59]],
-                rescue_dog_units: ['Rettungshunde', [91, 92], [153]],
-                boats: ['Boot', [70, 71, 66, 67, 68]],
-                diver_units: ['Taucher', [63, 69], [], ['diver']],
-                lift: ['Hubschrauber mit Winde', [157, 156], [], ['rescue_lift', 'police_lift']],
-                coastal_boat_large: ['Seenotrettungskreuzer', [159]],
-                oneof_coastal_rescue_boat_or_boat_large: ['Seenotrettungsboot', [160], [159]],
-                coastal_helicopter: ['Seenot-Hubschrauber', [161]],
-                mountain: ['Bergrettungsfahrzeug', [150, 149], [151, 152, 158]],
-                mountain_equipment: ['GW-Bergrettung', [150, 149]],
-                mountain_command: ['ELW Bergrettung', [151]],
-                mountain_atv: ['ATV', [152]],
-                mountain_snow: ['Schneefahrzeug', [154]],
-                mountain_height_rescue: ['Höhenrettung (Berg)', [158, 155]],
-                // Kommt nicht aus der Einsatzliste, sondern aus der Zahl der Patienten
-                rd_nef: ['NEF', [29], [74, 97, 31, 157, 193]],          // ein RTH ersetzt das NEF
-                rd_arzt: ['Notarzt (NEF, NAW oder ITW)', [29, 74, 97]],
-                rd_rth: ['RTH', [31, 157], [193]],
-                rd_lna: ['LNA', [55]],
-                rd_orgl: ['OrgL', [56]],
-            };
+            // Fahrzeuggruppen und Anforderungen stehen im gemeinsamen Teil (VEHICLE_NEED), der Einsatzplan nutzt sie auch
+            const { LF, LF_ALL } = VEHICLE_GROUPS, NEED = VEHICLE_NEED;
             // Nur schicken, wenn vorhanden. Fehlt es, gilt der Einsatz trotzdem als vollständig.
             const OPTIONAL = new Set(['bucket_only_if_needed', 'k9_only_if_needed', 'rd_nef', 'rd_rth']);
             // Angaben, die keine Fahrzeuge sind
@@ -14339,8 +14351,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             // ★ ANPASSBAR: Farbe der Markierung.
             const COLOR = '#3c9a3c';
             const ID = 'lsstb-credits-knick', ATTR = 'data-lsstb-knick';
-            // Nur die Liste der eigenen Notfälle, wie der rote Zähler des Spiels: ohne Verband, geplante ("sicherheitswache") und Krankentransporte
-            const OWN = '[id^="mission_list"]:not([id*="alliance"]):not([id*="sicherheitswache"]):not([id*="krankentransport"]) .missionSideBarEntry[id^="mission_"]';
+            const OWN = ctx.game.OWN;
             const h = ctx.dom.h, num = n => Math.round(n).toLocaleString('de-DE');
             const short = n => (n >= 1e6 ? (n / 1e6).toLocaleString('de-DE', { maximumFractionDigits: 2 }) + ' Mio.' : num(n));
 
@@ -15453,6 +15464,300 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             ctx.onCleanup(() => {
                 while (modals.length) modals.at(-1).close();
                 document.getElementById(MENU)?.remove();
+            });
+        },
+    });
+
+    // ======================================================================
+    // MODUL 27: Einsatzplan (Versuch)
+    // ======================================================================
+    // KURZ ERKLÄRT
+    //   Was es tut:   Sagt dir, in welcher Reihenfolge deine eigenen Einsätze mit den gerade freien Fahrzeugen am meisten bringen.
+    //                 Grün mit Nummer = jetzt fahren. Gelb = ginge, nimmt aber einem besseren Einsatz Fahrzeuge weg. Rot = es fehlt etwas.
+    //                 Der Knopf über der Liste sortiert sie nach diesem Plan. Alarmiert wird nie, das machst du.
+    //   Rechnung:     Wert = Grundverdienst + geschätzte Patienten und Gefangene. Knappe Fahrzeuge zählen teuer, reichlich vorhandene fast nichts.
+    //                 Oben steht, was je knappem Fahrzeug am meisten bringt. Dessen Fahrzeuge sind dann vergeben, und es wird neu gerechnet.
+    //                 Bringt die einfache Reihenfolge nach Wert mehr, gilt diese.
+    //   Nicht dabei:  Entfernung, Einsatzdauer, Löschwasser, Sonderlöschmittel, Pumpenleistung, Personal, Ausbildungen, Betreuung, Rollcontainer
+    //                 und Ausbreitungen. Einsätze, bei denen du schon dabei bist, und Verbandseinsätze bekommen keine Markierung.
+    //   Wann es lädt: Die gemeinsame Einsatzliste und den gemeinsamen Fahrzeugbestand (Fleet), sonst nichts.
+    //   Braucht:      Fleet, VEHICLE_NEED
+    //   Anpassbar:    PATIENT, PRISONER, RTW_MAX und NEF_MAX (Suche nach "★ ANPASSBAR")
+    register({
+        id: 'einsatzplan',
+        name: 'Einsatzplan (Versuch)',
+        description: 'Zeigt, welche eigenen Einsätze mit den gerade freien Fahrzeugen zusammen am meisten bringen: grün mit Nummer = jetzt fahren, gelb = blockiert Besseres, rot = es fehlt etwas. Sortiert die Liste auf Klick danach.',
+        where: 'Hauptseite (Einsatzliste)',
+        match: loc => IS_TOP && loc.pathname === '/',
+
+        init(ctx) {
+            // ★ ANPASSBAR: Credits je erwartetem Patienten und Gefangenen (Mitte zwischen kleinster und größter Anzahl laut Einsatzliste).
+            //   Aus einer Tageszusammenfassung geschätzt: gebuchte Summe geteilt durch die erwartete Anzahl.
+            const PATIENT = 390, PRISONER = 225;
+            // ★ ANPASSBAR: So viele RTW und Notärzte werden je Einsatz höchstens eingeplant. Den Rest holen die RTW mit weiteren Fahrten.
+            const RTW_MAX = 20, NEF_MAX = 10;
+            const ID = 'lsstb-einsatzplan', ATTR = 'data-lsstb-plan', TEXT = 'data-lsstb-plan-text';
+            const PAUSE_MS = 3000;           // höchstens so oft neu rechnen, der Funk meldet sich ständig. Auf langsamen Geräten seltener
+            const HOVER_MS = 20000;          // so lange bleibt die sortierte Liste stehen, während die Maus darauf ist
+            const h = ctx.dom.h, num = n => Math.round(n).toLocaleString('de-DE');
+
+            // <einsatzplan>
+            // Was ein Einsatz bringt und braucht. needs: [{ k, n, soft, main, spare }], soft = hält nicht auf, wenn es fehlt
+            function demand(m, credits) {
+                const mid = (min, max) => ((min || 0) + (max || 0)) / 2;
+                const patients = mid(m.pMin, m.p), needs = [];
+                const add = (k, n, soft) => {
+                    const [name, main, spare = []] = VEHICLE_NEED[k];
+                    const extra = k === 'firetrucks' ? [...(m.f.includes('rw') ? [4, 47, 39] : []), ...(m.f.includes('arff') ? [75] : [])]
+                        : k === 'ambulances' && m.f.includes('ktw') ? [58, 38] : [];
+                    needs.push({ k, n, soft, name, main, spare: [...new Set([...spare, ...extra])].filter(t => !main.includes(t)) });
+                };
+                Object.entries(m.r).forEach(([k, n]) => {
+                    if (!VEHICLE_NEED[k] || k === 'ambulances') return;
+                    const chance = Number(m.ch?.[k]);        // nur mit dieser Wahrscheinlichkeit verlangt
+                    add(k, n, k.endsWith('_only_if_needed') || (chance > 0 && chance < 100));
+                });
+                const must = Math.max(m.r.ambulances || 0, m.pMin ? 1 : 0), rtw = Math.max(must, Math.min(RTW_MAX, Math.round(patients)));
+                if (must) add('ambulances', must, false);
+                if (rtw > must) add('ambulances', rtw - must, true);
+                const nef = Math.min(NEF_MAX, Math.round(patients * (m.nef || 0) / 100));
+                if (nef) add('rd_nef', nef, true);
+                // Was nur auf ein bestimmtes Fahrzeug passt, wird zuerst vergeben, Ungewisses zuletzt
+                needs.sort((a, b) => Number(a.soft) - Number(b.soft) || a.main.length - b.main.length);
+                return { value: (credits || 0) + patients * PATIENT + mid(m.gMin, m.g) * PRISONER, needs };
+            }
+            const HORSES = { 134: 2, 135: 4, 136: 2 };       // Pferde je Transporter
+            const perVehicle = (k, t) => (k === 'police_horse' ? HORSES[t] || 1 : 1);
+            // Fahrzeuge für einen Einsatz aus free (Anzahl je Typnummer) nehmen. Ein Fahrzeug zählt für alles, was es erfüllt (DGL = auch FuStW).
+            // Ergebnis: { used: Map, open: [fehlt sicher], maybe: [fehlt vielleicht] }
+            function assign(d, free) {
+                const used = new Map(), open = [], maybe = [], want = {};
+                d.needs.forEach(x => {
+                    const per = t => perVehicle(x.k, t);
+                    const goal = want[x.k] = (want[x.k] || 0) + x.n;
+                    let got = 0;
+                    used.forEach((n, t) => { if (x.main.includes(t) || x.spare.includes(t)) got += n * per(t); });
+                    for (const types of [x.main, x.spare]) {
+                        const left = t => free[t] - (used.get(t) || 0);
+                        // Vom häufigsten Typ zuerst, damit Seltenes frei bleibt
+                        for (const t of types.filter(y => left(y) > 0).sort((a, b) => left(b) - left(a))) {
+                            if (got >= goal) break;
+                            const n = Math.min(left(t), Math.ceil((goal - got) / per(t)));
+                            used.set(t, (used.get(t) || 0) + n);
+                            got += n * per(t);
+                        }
+                    }
+                    if (got < goal) (x.soft ? maybe : open).push({ n: Math.min(x.n, goal - got), name: x.name });
+                });
+                return { used, open, maybe };
+            }
+            // Reichen die freien Fahrzeuge? Gleiche Antwort wie !assign(d, free).open.length, aber viel schneller
+            function fits(d, free) {
+                for (const x of d.needs) {
+                    if (x.soft) continue;
+                    let got = 0;
+                    for (const t of x.main) got += free[t] * perVehicle(x.k, t);
+                    for (const t of x.spare) got += free[t] * perVehicle(x.k, t);
+                    if (got < x.n) return false;
+                }
+                return true;
+            }
+            const without = (free, used) => { const rest = free.slice(); used.forEach((n, t) => { rest[t] -= n; }); return rest; };
+            // items: [{ id, key, d }], key = gleiche Einsatzart und Variante. Ergebnis: Map id -> { state, rank, open, maybe }
+            function makePlan(items, freeAll) {
+                const groups = new Map();
+                items.forEach(x => {
+                    if (!groups.has(x.key)) groups.set(x.key, { d: x.d, ids: [], alone: assign(x.d, freeAll) });
+                    groups.get(x.key).ids.push(x.id);
+                });
+                const possible = [...groups.values()].filter(g => !g.alone.open.length);
+                // Fahrzeugarten durchnummerieren, das Nachschlagen per Zahl ist bei über tausend Einsätzen deutlich schneller
+                const kinds = new Map();
+                const nr = k => { if (!kinds.has(k)) kinds.set(k, kinds.size); return kinds.get(k); };
+                possible.forEach(g => { g.list = g.d.needs.map(x => ({ x, i: nr(x.k), n: x.n })); });
+                const supply = (x, free) => { let n = 0; for (const t of x.main) n += free[t]; for (const t of x.spare) n += free[t]; return n; };
+                function run(byValue) {
+                    let free = freeAll, sum = 0;
+                    const order = [], live = new Map(possible.map(g => [g, g.ids.length]));
+                    const pick = (g, hit) => {
+                        free = without(free, hit.used);
+                        const left = live.get(g);
+                        order.push({ id: g.ids[g.ids.length - left], maybe: hit.maybe, value: g.d.value });
+                        sum += g.d.value;
+                        if (left > 1) live.set(g, left - 1); else live.delete(g);
+                    };
+                    if (byValue) {
+                        [...possible].sort((x, y) => y.d.value - x.d.value).forEach(g => {
+                            while (live.has(g) && fits(g.d, free)) pick(g, assign(g.d, free));
+                            live.delete(g);
+                        });
+                    }
+                    while (true) {
+                        // Der Bestand wird nur kleiner: Was jetzt nicht passt, passt auch später nicht mehr
+                        live.forEach((n, g) => { if (!fits(g.d, free)) live.delete(g); });
+                        if (!live.size) break;
+                        // Preis je Fahrzeugart: Anteil am freien Bestand, mal wie oft sie insgesamt gebraucht wird
+                        const asked = new Float64Array(kinds.size), stock = new Float64Array(kinds.size).fill(-1), open = [...live.keys()];
+                        for (const g of open) {
+                            const times = live.get(g);
+                            for (const { x, i, n } of g.list) {
+                                if (stock[i] < 0) stock[i] = supply(x, free);
+                                asked[i] += times * Math.min(n, stock[i]);
+                            }
+                        }
+                        let best = null, top = -1;
+                        for (const g of open) {
+                            let cost = 1e-6;
+                            for (const { i, n } of g.list) {
+                                const have = stock[i];
+                                if (have) cost += Math.min(n, have) / have * Math.max(0.01, asked[i] > have ? asked[i] / have : 0);
+                            }
+                            if (g.d.value / cost > top) { top = g.d.value / cost; best = g; }
+                        }
+                        pick(best, assign(best.d, free));
+                    }
+                    return { order, sum, free };
+                }
+                const smart = run(false), simple = run(true), won = simple.sum > smart.sum ? simple : smart;
+                const result = new Map();
+                groups.forEach(g => {
+                    const rest = g.alone.open.length ? null : assign(g.d, won.free);
+                    g.ids.forEach(id => result.set(id, rest ? { state: 'knapp', open: rest.open, maybe: [] } : { state: 'warten', open: g.alone.open, maybe: [] }));
+                });
+                // Alle im Plan passen gleichzeitig, deshalb darf das Wertvollste zuerst kommen
+                won.order.sort((x, y) => y.value - x.value).forEach((x, i) => result.set(x.id, { state: 'fahren', rank: i + 1, open: [], maybe: x.maybe }));
+                return { result, sum: won.sum, count: won.order.length, simple: simple.sum };
+            }
+            // Freie Fahrzeuge je Typ: Status 1 und 2. Ein Anhänger zählt nur, wenn sein festes Zugfahrzeug auch frei ist.
+            function freeTypes(vehicles) {
+                const ready = v => v.fms_real === 1 || v.fms_real === 2, free = new Int32Array(1000);
+                vehicles.forEach(v => {
+                    if (!ready(v)) return;
+                    const tow = v.tractive_vehicle_id && !v.tractive_random && vehicles.get(v.tractive_vehicle_id);
+                    if (tow && !ready(tow)) return;
+                    free[v.vehicle_type]++;
+                });
+                return free;
+            }
+            // </einsatzplan>
+
+            // Die Markierung ist nur CSS an einem Merkmal. Neue Elemente in der Liste würden alle Module neu rechnen lassen.
+            ctx.addStyle(`
+                #${ID} { display:inline-block; margin:2px 0 2px 4px; white-space:nowrap; }
+                [${TEXT}]::before { content:attr(${TEXT}); display:inline-block; margin:0 6px 2px 0; padding:1px 6px; border-radius:3px; font-size:11px; font-weight:bold; line-height:16px; color:#fff; background:#a52a2a; }
+                [${TEXT}][${ATTR}="fahren"]::before { background:#2b7a2b; }
+                [${TEXT}][${ATTR}="knapp"]::before { color:#222; background:#f0c030; }
+            `);
+            const sortStyle = ctx.addStyle('');
+            const SORT_CSS = `[id^="mission_list"]:has(> [${ATTR}]) { display:flex; flex-direction:column; } [id^="mission_list"]:has(> [${ATTR}]) > * { flex-shrink:0; }`;
+
+            let list = null, sorted = !!ctx.get('sort', false), stopped = false, last = 0, timer = null, waitFrom = 0, pause = PAUSE_MS;
+            let known = {};                  // letzte Rechnung, gilt bis sich freie Fahrzeuge oder Einsätze ändern
+            const button = h('button', { type: 'button' });
+            const box = h('span', { id: ID }, button);
+
+            function place() {
+                if (box.isConnected) return true;
+                const area = document.getElementById('missions-panel-body');
+                if (!area) return false;
+                const prev = document.getElementById('lsstb-credits-knick') || document.getElementById('lsstb-einsatzfilter')
+                    || [...document.querySelectorAll('.missions-panel-main .mission_selection')].pop();
+                if (prev) prev.after(box); else area.before(box);
+                return true;
+            }
+            const set = (el, name, value) => {
+                if (value === null) el.removeAttribute(name);
+                else if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+            };
+            const names = l => l.slice(0, 2).map(x => `${x.n} ${x.name}`).join(', ') + (l.length > 2 ? ` +${l.length - 2} weitere` : '');
+            function label(p) {
+                if (p.state === 'fahren') return `Nr. ${p.rank}` + (p.maybe.length ? `, evtl. fehlt: ${names(p.maybe)}` : '');
+                if (p.state === 'knapp') return `Knapp: danach fehlt ${names(p.open)}`;
+                return `Warten: es fehlt ${names(p.open)}`;
+            }
+            function mark(el, p) {
+                const head = el.querySelector('.panel-heading'), text = p ? label(p) : null;
+                set(el, ATTR, p ? p.state : null);
+                if (head) { set(head, ATTR, p ? p.state : null); set(head, TEXT, text); }
+                const order = sorted && p ? String(p.state === 'fahren' ? p.rank : p.state === 'knapp' ? 1e5 : 2e5) : sorted ? '300000' : '';
+                if (el.style.order !== order) el.style.order = order;
+            }
+
+            function draw() {
+                timer = null;
+                if (stopped || document.hidden || !place()) return;
+                // Nicht unter der Maus umsortieren, sonst klickst du den falschen Einsatz an
+                if (sorted && document.querySelector(`[id^="mission_list"]:hover`)) {
+                    waitFrom ||= Date.now();
+                    if (Date.now() - waitFrom < HOVER_MS) { timer = setTimeout(draw, 1000); return; }
+                }
+                waitFrom = 0;
+                const start = Date.now();
+                last = start;
+                button.className = 'btn btn-xs ' + (sorted ? 'btn-success' : 'btn-default');
+                if (!list || !Fleet.loaded) { button.textContent = 'Einsatzplan: lädt …'; return; }
+                const els = new Map(), items = [], cache = new Map();
+                let unknown = 0;
+                document.querySelectorAll(ctx.game.OWN).forEach(el => {
+                    const id = ctx.game.missionId(el);
+                    if (!id || el.classList.contains('mission_deleted')) { mark(el, null); return; }
+                    if (els.has(id)) { els.get(id).push(el); return; }
+                    els.set(id, [el]);
+                    if (ctx.game.joined(id)) return;
+                    const key = ctx.game.missionKeys(el)?.full, m = key && list[key];
+                    if (!m) { unknown++; return; }
+                    if (!cache.has(key)) cache.set(key, demand(m, ctx.game.value(el, list)));
+                    items.push({ id, key, d: cache.get(key) });
+                });
+                const free = freeTypes(Fleet.vehicles);
+                const state = JSON.stringify([free.join(), items.map(x => [x.id, x.key])]);
+                if (state !== known.state || list !== known.list) known = { state, list, plan: makePlan(items, free) };
+                pause = Math.max(PAUSE_MS, (Date.now() - start) * 20);
+                const plan = known.plan;
+                els.forEach((l, id) => l.forEach(el => mark(el, plan.result.get(id) || null)));
+                const css = sorted ? SORT_CSS : '';
+                if (css !== sortStyle.textContent) {
+                    sortStyle.textContent = css;
+                    // Das Spiel zeichnet Einträge erst, wenn sie in Sicht kommen
+                    try { window.missionScrollUpdate?.(); } catch (e) { /* dann beim nächsten Scrollen */ }
+                }
+                const states = [...plan.result.values()], count = s => states.filter(x => x.state === s).length;
+                button.textContent = `Einsatzplan: ${num(plan.count)} von ${num(items.length)} jetzt ≈ ${num(plan.sum)} Credits`;
+                button.title = [
+                    `Jetzt fahren: ${num(plan.count)}, zusammen ≈ ${num(plan.sum)} Credits mit Patienten und Gefangenen (geschätzt)`,
+                    `Nur nach Credits sortiert wären es ≈ ${num(plan.simple)}`,
+                    `Knapp: ${num(count('knapp'))}, Warten: ${num(count('warten'))}`,
+                    unknown && `${num(unknown)} ohne Angaben in der Einsatzliste: nicht bewertet`,
+                    'Ohne Entfernung, Löschwasser, Personal und Ausbildungen gerechnet',
+                    '', sorted ? 'Klick: wieder die Reihenfolge des Spiels' : 'Klick: Liste nach diesem Plan sortieren',
+                ].filter(x => x !== 0).join('\n');
+            }
+            const later = () => { if (!timer && !stopped) timer = setTimeout(draw, Math.max(0, last + pause - Date.now())); };
+
+            ctx.on(button, 'click', () => {
+                sorted = !sorted;
+                ctx.set('sort', sorted);
+                clearTimeout(timer);
+                draw();
+            });
+            async function tick() {
+                if (document.hidden) return;
+                const fresh = await ctx.api.missions();
+                if (stopped) return;
+                if (!box.isConnected || (fresh && fresh !== list)) { list = fresh || list; later(); }
+            }
+            tick();
+            later();
+            ctx.onCleanup(Fleet.subscribe(later));
+            ctx.onMissions(later, { classes: true });
+            ctx.interval(tick, 5000);
+            ctx.on(document, 'visibilitychange', () => { tick(); later(); });
+            ctx.onCleanup(() => {
+                stopped = true;
+                clearTimeout(timer);
+                box.remove();
+                document.querySelectorAll(`[${ATTR}]`).forEach(el => { el.removeAttribute(ATTR); el.removeAttribute(TEXT); });
+                document.querySelectorAll(ctx.game.OWN).forEach(el => { el.style.order = ''; });
             });
         },
     });

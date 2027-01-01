@@ -4,7 +4,7 @@
 //   node tests/browser.mjs            testet lss-toolbox.user.js
 //   CHROME=/pfad/chrome node ...      anderer Browser
 //
-// Die Erwartungen stehen je Seite in einer eigenen Datei: startseite.js, einsatz.js, werbung.js, frhelfer.js, ueberlastet.js.
+// Die Erwartungen stehen je Seite in einer eigenen Datei: startseite.js, einsatzplan.js, einsatz.js, werbung.js, frhelfer.js, ueberlastet.js.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import http from 'node:http';
@@ -26,8 +26,18 @@ const eintrag = (i, typ, credits) => `<div id="mission_${i}" class="missionSideB
 const EINSATZ_MIT_FR = `<script>window.alarme = []; if (!sessionStorage['lss-fr-helfer']) sessionStorage['lss-fr-helfer'] = JSON.stringify({ done: [], skipped: [], last: 0 }); localStorage['lss-fr-helfer.filter'] = JSON.stringify({ pause: 3 });</script>
 <h1 id="missionH1">E</h1><input type="checkbox" class="vehicle_checkbox" value="11"><span id="vehicle_element_content_11" vehicle_type="KdoW"></span>
 <button id="frrAlertButton" onclick="document.querySelector('.vehicle_checkbox').checked = true">FR</button><button id="mission_alarm_btn" onclick="alarme.push(Date.now())">Alarm</button>`;
+// Für einsatzplan.js: Einsatzarten nach Nummer, und welche Art jeder der zehn Einsätze hat
+const PLAN_LISTE = {
+    1: { average_credits: 30000, requirements: { grukw: 10 } },
+    2: { average_credits: 10000, requirements: { grukw: 2 } },
+    3: { average_credits: 90000, requirements: { sek: 1 } },
+    4: { average_credits: 2000, requirements: {} },
+    5: { average_credits: 1000, requirements: { sek: 1 }, chances: { sek: 30 } },
+};
+const PLAN_ARTEN = [1, 2, 2, 2, 2, 2, 3, 4, 2, 5];
 const SEITEN = {
     startseite: { pfad: '/', html: () => `<ul><li><a href="/note">Notizen</a></li></ul><div id="missions_outer"><div class="mission-participation-filters"></div><div class="missions-panel-main"><a class="mission_selection">x</a></div><div id="missions-panel-body"><div id="mission_list">${Array.from({ length: 30 }, (_, i) => eintrag(i + 1, i % 3 + 1, (i + 1) * 500)).join('')}</div></div></div><div id="radio_panel_heading"></div>` },
+    einsatzplan: { pfad: '/', html: () => `<script>window.radioMessage = () => {}</script><div id="missions_outer"><div id="missions-panel-body"><div id="mission_list">${PLAN_ARTEN.map((typ, i) => eintrag(i + 1, typ, PLAN_LISTE[typ].average_credits)).join('').replace('id="mission_participant_9" class="hidden"', 'id="mission_participant_9"')}</div></div></div>` },
     einsatz: { pfad: '/missions/1', html: () => `<h1 id="missionH1">E</h1><div id="missing_text" class="alert"><div data-requirement-type="vehicles">Fehlende Fahrzeuge: 2 Löschfahrzeuge (LF), 1 Drehleiter (DLK 23)</div></div><table><tr><td><input type="checkbox" class="vehicle_checkbox" value="11" vehicle_type_id="0" vehicle_type="LF 20"></td></tr><tr><td><input type="checkbox" class="vehicle_checkbox" value="12" vehicle_type_id="2" vehicle_type="DLK 23"></td></tr></table><p id="leer">leer</p>` },
     werbung: { pfad: '/', html: () => '' },
     frhelfer: { pfad: '/missions/1', html: () => EINSATZ_MIT_FR },
@@ -78,6 +88,11 @@ function antwort(seite, url) {
             : [1, 2, 3].map(t => `<a href="/buildings/${id}/hire_do/${t}">${t} Tage werben</a>`).join('')];
     }
     const js = 'text/javascript; charset=utf-8', json = 'application/json';
+    if (seite === 'einsatzplan') {
+        if (url === '/einsaetze.json') return [200, json, JSON.stringify(Object.entries(PLAN_LISTE).map(([id, m]) => ({ id, name: 'P' + id, mission_categories: [], ...m })))];
+        // 10 GruKw (50) frei, einer dazu in Status 6
+        if (url.startsWith('/api/v2/vehicles')) return [200, json, JSON.stringify({ result: Array.from({ length: 11 }, (_, i) => ({ id: i + 1, vehicle_type: 50, fms_real: i < 10 ? 2 : 6, building_id: 1000 })), paging: {} })];
+    }
     if (url === '/toolbox.js') return [200, js, readFileSync(TOOLBOX, 'utf8').replaceAll('https://api.lss-manager.de', '/lssm')];
     if (url === '/test.js') return [200, js, readFileSync(path.join(DIR, `${seite}.js`), 'utf8')];
     if (url === SEITEN[seite].pfad) return [200, 'text/html; charset=utf-8', `<!DOCTYPE html><meta charset="utf-8"><body>${SEITEN[seite].html()}<script>${VORSPANN}</script><script src="/toolbox.js"></script><script src="/test.js"></script>`];
