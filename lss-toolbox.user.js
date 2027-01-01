@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.13.2.0
+// @version      2.13.3.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Wachen-Ausstatter, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick, Dashboard)
@@ -178,7 +178,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.13.2.0';      // muss zur @version im Header passen
+    const VERSION = '2.13.3.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -5411,7 +5411,8 @@
                 c.runEveryH = clamp(c.runEveryH, 1, 48, DEFAULTS.runEveryH);
                 c.requestGapMs = clamp(c.requestGapMs, 300, 10000, DEFAULTS.requestGapMs);
                 c.dryRun = !!c.dryRun;
-                if (!Array.isArray(c.skipTypes)) c.skipTypes = DEFAULTS.skipTypes;
+                // Immer die Liste von oben: Bis 2.3.10.0 wurde eine ältere mitgespeichert, die Rettungs- und Polizeihubschrauber ausließ
+                c.skipTypes = DEFAULTS.skipTypes;
                 return c;
             };
             const setCfg = c => ctx.set('cfg', c);

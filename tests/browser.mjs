@@ -4,7 +4,7 @@
 //   node tests/browser.mjs            testet lss-toolbox.user.js
 //   CHROME=/pfad/chrome node ...      anderer Browser
 //
-// Die Erwartungen stehen in tests/startseite.js und tests/einsatz.js.
+// Die Erwartungen stehen je Seite in einer eigenen Datei: startseite.js, einsatz.js, werbung.js.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import http from 'node:http';
@@ -25,7 +25,10 @@ const eintrag = (i, typ, credits) => `<div id="mission_${i}" class="missionSideB
 const SEITEN = {
     startseite: { pfad: '/', html: () => `<ul><li><a href="/note">Notizen</a></li></ul><div id="missions_outer"><div class="mission-participation-filters"></div><div class="missions-panel-main"><a class="mission_selection">x</a></div><div id="missions-panel-body"><div id="mission_list">${Array.from({ length: 30 }, (_, i) => eintrag(i + 1, i % 3 + 1, (i + 1) * 500)).join('')}</div></div></div><div id="radio_panel_heading"></div>` },
     einsatz: { pfad: '/missions/1', html: () => `<h1 id="missionH1">E</h1><div id="missing_text" class="alert"><div data-requirement-type="vehicles">Fehlende Fahrzeuge: 2 Löschfahrzeuge (LF), 1 Drehleiter (DLK 23)</div></div><table><tr><td><input type="checkbox" class="vehicle_checkbox" value="11" vehicle_type_id="0" vehicle_type="LF 20"></td></tr><tr><td><input type="checkbox" class="vehicle_checkbox" value="12" vehicle_type_id="2" vehicle_type="DLK 23"></td></tr></table><p id="leer">leer</p>` },
+    werbung: { pfad: '/', html: () => '' },
 };
+// Für werbung.js: Gebäude je Typ. Krankenhaus (4) und Leitstelle (7) haben keine Werbung.
+const WACHEN = [0, 2, 4, 5, 6, 7, 13, 28].map((typ, i) => ({ id: 2000 + i, caption: 'Typ ' + typ, building_type: typ, latitude: 1, longitude: 1 }));
 
 // Läuft in der Seite, vor der Toolbox: Fehler sammeln und kleine Testhelfer.
 const VORSPANN = `
@@ -53,7 +56,16 @@ window.T = {
     },
 };`;
 
+const geworben = new Map();      // Gebäude -> Tage, nur im Nachbau
 function antwort(seite, url) {
+    if (seite === 'werbung') {
+        if (url === '/api/buildings') return [200, 'application/json', JSON.stringify(WACHEN)];
+        if (url === '/geworben') return [200, 'application/json', JSON.stringify(WACHEN.filter(w => geworben.has(w.id)).map(w => w.building_type))];
+        const [, id, aktion, tage] = /^\/buildings\/(\d+)\/(hire|hire_do)(?:\/(\d+))?$/.exec(url) ?? [];
+        if (aktion === 'hire_do') geworben.set(Number(id), tage);
+        if (aktion) return [200, 'text/html; charset=utf-8', geworben.has(Number(id)) ? `<p>Die Werbeaktion läuft noch ${geworben.get(Number(id))} Tage</p>`
+            : [1, 2, 3].map(t => `<a href="/buildings/${id}/hire_do/${t}">${t} Tage werben</a>`).join('')];
+    }
     const js = 'text/javascript; charset=utf-8', json = 'application/json';
     if (url === '/toolbox.js') return [200, js, readFileSync(TOOLBOX, 'utf8').replaceAll('https://api.lss-manager.de', '/lssm')];
     if (url === '/test.js') return [200, js, readFileSync(path.join(DIR, `${seite}.js`), 'utf8')];
@@ -105,6 +117,9 @@ async function teste(seite) {
     return b.ergebnisse.filter(e => !e.ok).length;
 }
 
-const fehler = (await Promise.all(Object.keys(SEITEN).map(teste))).reduce((a, b) => a + b, 0);
+// Höchstens zwei Browser gleichzeitig, damit es auch auf dem Raspberry Pi läuft.
+const offen = Object.keys(SEITEN);
+let fehler = 0;
+await Promise.all([1, 2].map(async () => { while (offen.length) { const n = await teste(offen.shift()); fehler += n; } }));
 console.log(`\n${fehler ? `${fehler} Fehler` : 'Alle Browsertests bestanden'}`);
 process.exit(fehler ? 1 : 0);
