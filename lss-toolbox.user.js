@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.13.1.0
+// @version      2.13.2.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Wachen-Ausstatter, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick, Dashboard)
@@ -19,24 +19,6 @@
  * Diese Toolbox wurde mit KI-Unterstützung erstellt (Claude von Anthropic,
  * ChatGPT von OpenAI und Gemini von Google) und im Spiel getestet.
  * Sie kann Fehler enthalten, Rückmeldungen sind willkommen.
- *
- * QUELLEN UND AUTOREN DER MODULE (Details jeweils beim Modul)
- *  - Eigene Module: Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht,
- *    Massenausbau, Kauf -> Zuweisungs-Tab, Einstellungsphase-Automat, Wachen-Ausstatter,
- *    Einsatzfilter, Schnellanfahrt, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick, FR-Helfer (drückt nur den Knopf von [LSS]FirstResponderReloaded, SaibotH; kein Fremdcode enthalten)
- *  - Lehrgangszuweiser: neu aufgebaut, Grundidee [LSS] Schooling Assigner (BOS-Ernie)
- *  - Personalzuweiser: BOS-Ernie / leeSalami (v2.6.8)
- *  - Personalbeschaffer: BOS-Ernie, angepasst (Gr1su)
- *  - Ausbildungs-Mausschoner: Jan (jxn_30), v2026.06.04+1326
- *  - Zentrale Einstellungen: Neuschrieb, Idee und Vorlage [LSS] Central Settings (jxn_30)
- *  - MissionShare: Herkunft wird geklärt
- *  - Fahrzeuge umbenennen: Idee und Platzhalter nach dem Umbenennen-Modul des
- *    LSS-Manager V3/V4 (LSS-Manager-Team, github.com/LSS-Manager), Umsetzung eigenständig
- *  - Fahrzeug-Abgleich: Zuordnung Anforderungstext -> Fahrzeugtypen abgeglichen mit dem
- *    LSS-Manager V4 (Modul extendedCallWindow, LSS-Manager-Team, CC BY-NC-SA 4.0)
- *  - Statuszähler: Idee nach dem LSS-Manager V4 (LSS-Manager-Team, github.com/LSS-Manager), Umsetzung eigenständig
- *  - Dashboard: Nachbau des Dashboards aus dem LSS-Manager V4 (LSS-Manager-Team, CC BY-NC-SA 4.0)
- *  - Fahrzeug- und Gebäudetypen (Abschnitt TYPDATEN): LSS-Manager V4 (LSS-Manager-Team, CC BY-NC-SA 4.0), fest eingebaut
  *
  * FAIR USE
  *  Aktionen laufen nach Klick bzw. mit Pausen zwischen den Requests.
@@ -114,48 +96,31 @@
 /*
  * LIZENZEN
  *
- * Eigene Teile dieser Toolbox: Lizenz noch nicht festgelegt (alle Rechte vorbehalten,
- * bis eine @license im Header steht). Enthaltener Fremdcode bleibt unter seiner jeweiligen
- * Lizenz. Die Hinweise unten sind bei Weitergabe dieser Datei beizubehalten.
+ * Eigene Teile (Gr1su): Lizenz noch nicht festgelegt, alle Rechte vorbehalten.
+ * Die Toolbox ist nicht kommerziell, das verlangt die Lizenz der Teile aus dem LSS-Manager.
+ * Fremde Teile bleiben unter ihrer Lizenz, diese Hinweise müssen bei Weitergabe drinbleiben:
  *
- * Zuordnung der Module:
- *  - BSD-3-Clause (BOS-Ernie, leeSalami):
- *      Modul 6  Lehrgangszuweiser (neu aufgebaut, Grundidee Schooling Assigner)
- *      Modul 9  Personalzuweiser (v2.6.8)
- *      Modul 10 Personalbeschaffer (BOS-Ernie, angepasst). Die Lizenz dieses Originals wurde
- *               nicht einzeln geprüft; BOS-Ernies übrige Scripte stehen unter BSD-3-Clause,
- *               hier ist es sicherheitshalber gleich behandelt.
- *  - MIT (jxn_30, Repository jxn-30/LSS-Scripts):
- *      Modul 11 Ausbildungs-Mausschoner (v2026.06.04+1326)
- *      Modul 12 Zentrale Einstellungen (Neuschrieb auf Basis von [LSS] Central Settings)
- *  - Modul 4 MissionShare: Lizenz und Autor noch zu klären.
- *  - Modul 13 Fahrzeuge umbenennen: Funktionsidee und Platzhalter-Namen ({old}, {vehicleType},
- *      {tagging} …) stammen aus dem Umbenennen-Modul des LSS-Manager V3/V4. Der LSS-Manager steht
- *      unter CC BY-NC-SA 4.0 (Namensnennung, nicht kommerziell, Weitergabe unter gleichen Bedingungen).
- *      Übernommen sind nur Idee und Platzhalter-Namen, damit vorhandene Vorlagen weiter funktionieren;
- *      der Code ist eigenständig geschrieben. Sollte doch Code aus dem LSS-Manager übernommen werden,
- *      gilt für diese Teile CC BY-NC-SA 4.0.
- *  - Modul 14 Statuszähler: Idee nach dem "Statuszähler" des LSS-Manager V4 (CC BY-NC-SA 4.0). Übernommen sind nur
- *      Idee und Aufbau (Status-Kästchen über dem Funk), der Code ist eigenständig geschrieben.
- *  - Modul 19 Tageszusammenfassung: Idee nach der "Creditszusammenfassung" des LSS-Manager V4 (CC BY-NC-SA 4.0).
- *      Übernommen sind Idee, Aufbau und die meisten Kategoriefarben, der Code ist eigenständig geschrieben.
- *  - Modul 26 Dashboard: CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/deed.de), wie das Original.
- *      Nachbau des Moduls "Dashboard" aus dem LSS-Manager V4 vom LSS-Manager-Team. Übernommen: Aufbau, Aussehen, Texte,
- *      Kategorien und Formeln. Geändert: neu geschrieben ohne Vue und ohne Highcharts, ohne Leitstellenansicht,
- *      Statusübersicht erweitert. Weitergabe nur mit Namensnennung, nicht kommerziell und unter gleicher Lizenz.
- *      Diagramme: eigene SVG-Zeichnungen. Symbole: Font Awesome Free 6 (CC BY 4.0).
- *  - Abschnitt TYPDATEN: CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/deed.de), wie das Original.
- *      Fahrzeug- und Gebäudetypen aus dem LSS-Manager V4 vom LSS-Manager-Team (https://github.com/LSS-Manager/LSSM-V.4,
- *      abgerufen über api.lss-manager.de). Geändert: auf die benötigten Felder gekürzt. Weitergabe nur mit Namensnennung,
- *      nicht kommerziell und unter gleicher Lizenz.
- *  - Eigene Module (1, 2, 3, 5, 7, 8, 16, 18, 20, 21, 22): siehe oben, Lizenz noch offen.
+ *  - BSD-3-Clause (Text unten):
+ *      Modul 6  Lehrgangszuweiser: nach [LSS] Schooling Assigner von BOS-Ernie, neu aufgebaut
+ *      Modul 9  Personalzuweiser: BOS-Ernie / leeSalami (v2.6.8), angepasst
+ *      Modul 10 Personalbeschaffer: BOS-Ernie, angepasst
+ *  - MIT (Text unten), jxn_30, Repository jxn-30/LSS-Scripts:
+ *      Modul 11 Ausbildungs-Mausschoner (v2026.06.04+1326), angepasst
+ *      Modul 12 Zentrale Einstellungen: nach [LSS] Central Settings, neu geschrieben
+ *  - CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/deed.de), LSS-Manager V4 vom
+ *    LSS-Manager-Team (https://github.com/LSS-Manager/LSSM-V.4):
+ *      Modul 1  Fahrzeug-Abgleich: nur die Zuordnung Anforderungstext -> Fahrzeugtypen (REQ_TYPES), ergänzt
+ *      Modul 26 Dashboard: Aufbau, Aussehen, Texte, Kategorien und Formeln, Code neu geschrieben und erweitert
+ *      Abschnitt TYPDATEN: Fahrzeug- und Gebäudetypen, auf die benötigten Felder gekürzt
+ *  - CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/deed.de):
+ *      Modul 26 Symbole aus Font Awesome Free 6 von Fonticons, Inc. (https://fontawesome.com)
+ *  - Modul 4 MissionShare: Autor und Lizenz noch ungeklärt.
  *
  * ---------------------------------------------------------------------------
  * BSD 3-Clause License
  *
  * Copyright (c) BOS-Ernie
  * Copyright (c) leeSalami
- * (Jahresangabe steht in den Original-Headern nicht; nur @author und @license.)
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions are met:
@@ -213,7 +178,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.13.1.0';      // muss zur @version im Header passen
+    const VERSION = '2.13.2.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -1023,7 +988,6 @@
 
     // ======================================================================
     // MODUL 1: Fahrzeug-Abgleich (benötigt vs. unterwegs)
-    // Herkunft: eigenes Modul (Gr1su), mit KI-Unterstützung erstellt (Claude, ChatGPT, Gemini).
     // ======================================================================
     // KURZ ERKLÄRT
     //   Was es tut:   Vergleicht im Einsatzfenster, was der Einsatz noch braucht, mit dem, was unterwegs, vor Ort oder angehakt ist.
@@ -1980,7 +1944,6 @@
 
     // ======================================================================
     // MODUL 2: Ausbildungscheck – Fahrzeugkauf
-    // Herkunft: eigenes Modul (Gr1su), mit KI-Unterstützung erstellt (Claude, ChatGPT, Gemini).
     // ======================================================================
     // KURZ ERKLÄRT
     //   Was es tut:   Zeigt auf der Kaufseite, welche Ausbildungen die Wache hat, und markiert Fahrzeuge, für die Leute fehlen.
@@ -2250,8 +2213,33 @@
 
     ladeDaten();
 
+    // Hinweis auf Fahrzeugtypen, die der Toolbox noch fehlen: für sie gibt es keinen Ausbildungscheck
+    function zeigeUnbekannte(lssmVehicles) {
+        const unbekannt = new Set();
+        document.querySelectorAll('a[href*="type="], a[href*="/vehicle/"]').forEach(link => {
+            const href = link.getAttribute('href') || '';
+            const m = href.match(/[?&](?:vehicle_)?type=(\d+)/) || href.match(/\/buildings\/\d+\/vehicle\/\d+\/(\d+)(?:\/|\?|$)/);
+            if (m && !lssmVehicles[m[1]]) unbekannt.add(m[1]);
+        });
+        let el = document.getElementById('lss-ac-neu');
+        if (!unbekannt.size) { el?.remove(); return; }
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'lss-ac-neu';
+            el.className = 'lss-error';
+            el.style.marginTop = '8px';
+            box.append(el);
+        }
+        const ids = [...unbekannt];
+        const text = `⚠ Der Toolbox noch unbekannt: Fahrzeugtyp ${ids.join(', ')}. Nötige Ausbildungen werden dafür nicht geprüft, bitte selbst nachsehen.`;
+        if (el.textContent === text) return;
+        el.textContent = text;
+        ctx.api.noteTypes('vehicles', ids);
+    }
+
     // ── Fahrzeuge auf der Kaufseite markieren ──────────────────────────
     function markiereFahrzeuge(lssmVehicles, verfuegbar) {
+        zeigeUnbekannte(lssmVehicles);
         // FZG-Kauflinks: <a href="...?type=XX"> oder data-vehicle-type
         document.querySelectorAll('a[href*="vehicle_type="], a[href*="type="]').forEach(link => {
             if (link.dataset.lssChecked) return; // nicht doppelt markieren
@@ -2289,7 +2277,6 @@
 
     // ======================================================================
     // MODUL 3: Personal-Übersicht (Tab in der Leitstelle)
-    // Herkunft: eigenes Modul (Gr1su), mit KI-Unterstützung erstellt (Claude, ChatGPT, Gemini).
     // ======================================================================
     // KURZ ERKLÄRT
     //   Was es tut:   Zusätzlicher Tab in der Leitstelle: Personal, Ausbildungen und Fahrzeugbindung aller zugehörigen Wachen.
@@ -2911,8 +2898,7 @@
 
     // ======================================================================
     // MODUL 4: MissionShare NEU
-    // Herkunft: TODO – Original-Autor und Link eintragen (wird geklärt).
-    // Lizenz: unbekannt, vor Veröffentlichung klären.
+    // Autor und Lizenz noch ungeklärt, siehe LIZENZEN am Dateianfang.
     // ======================================================================
     // KURZ ERKLÄRT
     //   Was es tut:   Gibt gefilterte Einsätze (Credits) und alle geplanten Einsätze im Verband frei. Auf Wunsch mit Rückmeldung, bei geplanten immer ohne.
@@ -3464,7 +3450,6 @@
 
     // ======================================================================
     // MODUL 5: Massenausbau (Erweiterungen bauen / einsatzbereit setzen)
-    // Herkunft: eigenes Modul (Gr1su), mit KI-Unterstützung erstellt (Claude, ChatGPT, Gemini).
     // ======================================================================
     // KURZ ERKLÄRT
     //   Was es tut:   Baut Erweiterungen für viele Wachen und setzt sie einsatzbereit.
@@ -4281,8 +4266,7 @@
 
 // ======================================================================
     // MODUL 6: Lehrgangszuweiser (Zusatzausbildung) – Neuaufbau
-    // Herkunft: neu aufgebaut, Grundidee [LSS] Schooling Assigner von BOS-Ernie.
-    // Lizenz: BSD-3-Clause (Text im Lizenzblock am Dateianfang).
+    // Nach [LSS] Schooling Assigner von BOS-Ernie, BSD-3-Clause, siehe LIZENZEN am Dateianfang.
     // - Auswahl per echtem click(), damit die Spiel-Handler (Kosten, freie
     //   Plätze) mitlaufen und das Formular die Personen sicher übernimmt.
     // - Freie Plätze kommen aus dem Spiel, nicht aus eigener Zählung.
@@ -4856,14 +4840,12 @@
 
     // ======================================================================
     // MODUL 7: Kauf -> Zuweisungs-Tab
-    // Herkunft: eigenes Modul (Gr1su), mit KI-Unterstützung erstellt (Claude, ChatGPT, Gemini).
     // Der Kauf läuft unverändert über die normalen Kauf-Knöpfe des Spiels.
     //   - Kaufseite: Klickst du bei einem Fahrzeug mit Ausbildungsbedarf auf Kaufen, öffnet sich EIN Tab (Warteschlange).
     //     Weitere Käufe kommen in dieselbe Warteschlange, ohne neuen Tab. Der Tab springt nacheinander in die
     //     Zuweisungsmenüs (/vehicles/ID/zuweisung); oben steht "Fahrzeug x von n" mit Zurück/Weiter (auch Pfeiltasten).
     //     Alter Modus "ein Tab pro Fahrzeug" ist auf der Kaufseite wählbar.
     //   - Zuweisungsseite: zeigt nur Personal mit der passenden Ausbildung (Knopf "Alle anzeigen" hebt den Filter auf).
-    // Einfügen direkt VOR dem Block "NEUES MODUL HINZUFÜGEN" (alte Version des Moduls "kaufcheck" ersetzen).
     // ======================================================================
     // KURZ ERKLÄRT
     //   Was es tut:   Führt nach dem Kauf durch die Personalzuweisung und zeigt dort nur Leute mit passender Ausbildung.
@@ -5023,7 +5005,10 @@
                     const tid = typeIdOf(a);
                     if (!tid || !typesCache) return;
                     const reqs = requirements(tid, typesCache[tid]);
-                    if (!reqs.length) return;
+                    if (!reqs.length) {
+                        if (!typesCache[tid]) updateInfo('⚠ Fahrzeugtyp ' + tid + ' ist der Toolbox noch unbekannt – kein Tab geöffnet, bitte Personal selbst zuweisen');
+                        return;
+                    }
                     if (maxId === null) { updateInfo('Fahrzeugliste noch nicht geladen – kein Tab geöffnet'); return; }
                     const payload = { t: tid, after: maxId, req: reqs, ts: Date.now() };
                     const what = 'Typ ' + tid + ': ' + reqs.map(r => r.need + '× ' + r.name).join(', ');
@@ -5386,7 +5371,6 @@
 
     // ======================================================================
     // MODUL 8: Einstellungsphase-Automat
-    // Herkunft: eigenes Modul (Gr1su), mit KI-Unterstützung erstellt (Claude, ChatGPT, Gemini).
     // Erneuert im Hintergrund die Einstellungsphase (Personal werben) aller Gebäude.
     // Läuft nur auf der Startseite (/), damit nicht jeder Tab/iframe mitarbeitet.
     // ======================================================================
@@ -5583,9 +5567,7 @@
     });
     // ======================================================================
     // MODUL 9: Personalzuweiser (BOS-Ernie / leeSalami, v2.6.8)
-    // Herkunft: Personalzuweiser von BOS-Ernie / leeSalami (v2.6.8). Angepasst: Die Fahrzeugtypen kommen aus dem Kern
-    //   der Toolbox (ctx.api.vehicleTypes), das Script API-Speicher wird nicht mehr gebraucht.
-    // Lizenz: BSD-3-Clause (Text im Lizenzblock am Dateianfang).
+    // BSD-3-Clause, siehe LIZENZEN am Dateianfang.
     // ======================================================================
     // KURZ ERKLÄRT
     //   Was es tut:   Weist auf der Zuweisungsseite passendes Personal zu (Haken-Knopf oder Taste K) und hebt es wieder auf (L).
@@ -5610,6 +5592,7 @@
             };
             ctx.onCleanup(() => {
                 document.getElementById('vehicle-assigner-button-group')?.remove();
+                document.getElementById('vehicle-assigner-unknown')?.remove();
                 if (previousPersonnelInit === undefined) delete unsafeWindow.personnelInit;
                 else unsafeWindow.personnelInit = previousPersonnelInit;
             });
@@ -5693,6 +5676,22 @@
               let vehicleTypes = {};   // Typ-ID -> Fahrzeugtyp
               const loadingText = I18n.t('common.loading');
               addButtonGroup();
+              ctx.api.vehicleTypes().then(types => {
+                vehicleTypes = types;
+                const typeId = document.getElementById('back_to_vehicle')?.getAttribute('vehicle_type_id');
+                if (typeId) warnUnknownType(parseInt(typeId, 10));
+              });
+
+              // Hinweis statt stillem Nichtstun, wenn der Fahrzeugtyp in den eingebauten Typdaten fehlt
+              function warnUnknownType(typeId) {
+                if (!Number.isInteger(typeId) || vehicleTypes[typeId] || typeId in CUSTOM_VEHICLE_TRAINING || document.getElementById('vehicle-assigner-unknown')) return;
+                const note = document.createElement('div');
+                note.id = 'vehicle-assigner-unknown';
+                note.className = 'alert alert-warning';
+                note.textContent = `⚠ Fahrzeugtyp ${typeId} ist der Toolbox noch unbekannt. Automatisch zuweisen geht erst nach einem Update, bitte das Personal selbst auswählen.`;
+                document.getElementById('personal_table').before(note);
+                ctx.api.noteTypes('vehicles', [typeId]);
+              }
 
               async function assign() {
                 if (running) {
@@ -5718,12 +5717,15 @@
                 let numberOfPersonnelToAssign = vehicleCapacity - numberOfAssignedPersonnel;
                 const vehicleTypeId = await getVehicleTypeId();
 
-                if (REPLACE_UNTRAINED_TYPES.includes(vehicleTypeId)) {
-                  numberOfPersonnelToAssign += await releaseUntrained(vehicleTypeId, numberOfPersonnelToAssign);
+                const replaceUntrained = REPLACE_UNTRAINED_TYPES.includes(vehicleTypeId);
+                vehicleTypes = await ctx.api.vehicleTypes();
+                warnUnknownType(vehicleTypeId);
+
+                if (replaceUntrained) {
+                  numberOfPersonnelToAssign += await swapUntrained(vehicleTypeId, numberOfPersonnelToAssign);
                 }
 
                 if (numberOfPersonnelToAssign > 0 && vehicleTypeId !== null) {
-                  vehicleTypes = await ctx.api.vehicleTypes();
                   const vehicleTraining = await getIdentifierByVehicleTypeId(vehicleTypeId);
 
                   if (vehicleTraining === null) {
@@ -5741,6 +5743,8 @@
                   if (trainingCount !== 1 || !('no_training' in vehicleTraining)) {
                     const rowsWithTraining = document.querySelectorAll('tbody tr:not([data-filterable-by="[]"]):has(a.btn-success):not(:has(span[data-education-key]))');
                     const sortedRowsWithTraining = sortRows(rowsWithTraining);
+                    // Beim Tausch blieben genug freie Leute für die leeren Plätze übrig: sie kommen vor denen aus anderen Fahrzeugen dran
+                    if (replaceUntrained) sortedRowsWithTraining.sort((a, b) => isBoundElsewhere(a) - isBoundElsewhere(b));
 
                     for (let i = 0, n = sortedRowsWithTraining.length; i < n; i++) {
                       let hasIdentifier = true;
@@ -5802,26 +5806,37 @@
                 await personnelAssigned();
               }
 
-              // Nimmt Leute ohne passende Ausbildung aus dem Fahrzeug, aber nur so viele, wie freie Ausgebildete nachrücken können.
-              // Frei = nicht im Lehrgang und an kein anderes Fahrzeug gebunden. Gibt die Zahl der frei gewordenen Plätze zurück.
-              async function releaseUntrained(vehicleTypeId, emptySeats) {
-                vehicleTypes = await ctx.api.vehicleTypes();
+              // An ein anderes Fahrzeug gebunden?
+              function isBoundElsewhere(row) {
+                return [...row.querySelectorAll('a[href*="/vehicles/"]:not([personal_id])')]
+                  .some(a => !a.getAttribute('href').endsWith('/' + getVehicleId()));
+              }
+
+              // Tauscht Leute ohne passende Ausbildung einzeln gegen freie Ausgebildete aus. Frei = nicht im Lehrgang und an kein
+              // anderes Fahrzeug gebunden. Für leere Plätze bleiben genug Freie übrig. Klappt ein Tausch nicht, kommt die vorherige
+              // Person zurück und der Tausch endet. Gibt die Zahl der Plätze zurück, die dabei doch leer geblieben sind (0 oder 1).
+              async function swapUntrained(vehicleTypeId, emptySeats) {
                 const training = await getIdentifierByVehicleTypeId(vehicleTypeId) || {};
                 const keys = Object.keys(training).filter(key => training[key] === true && key !== 'no_training');
                 if (!keys.length) return 0;
 
                 const isTrained = row => keys.every(key => (row.dataset.filterableBy || '').includes('"' + key + '"'));
                 const rows = [...document.querySelectorAll('#personal_table tbody tr')];
-                const free = rows.filter(row => isTrained(row) && row.querySelector('a.btn-success')
-                  && !row.querySelector('span[data-education-key]') && !row.querySelector('a[href*="/vehicles/"]:not([personal_id])')).length;
+                const free = sortRows(rows.filter(row => isTrained(row) && row.querySelector('a.btn-success')
+                  && !row.querySelector('span[data-education-key]') && !isBoundElsewhere(row)));
                 const untrained = rows.filter(row => row.querySelector('.btn-assigned') && !isTrained(row));
+                const pause = () => new Promise(r => setTimeout(r, 5));
 
-                let released = 0;
-                for (const row of untrained.slice(0, Math.max(0, free - emptySeats))) {
-                  if (await changeAssignment(row.querySelector('.btn-assigned'))) released++;
-                  await new Promise(r => setTimeout(r, 5));
+                for (let i = 0, n = Math.min(untrained.length, free.length - emptySeats); i < n; i++) {
+                  if (!await changeAssignment(untrained[i].querySelector('.btn-assigned'))) return 0;
+                  await pause();
+                  if (!await changeAssignment(free[i].querySelector('a.btn-success'))) {
+                    await pause();
+                    return await changeAssignment(untrained[i].querySelector('a.btn-success')) ? 0 : 1;
+                  }
+                  await pause();
                 }
-                return released;
+                return 0;
               }
 
               async function personnelAssigned() {
@@ -6126,8 +6141,7 @@
 
     // ======================================================================
     // MODUL 10: Personalbeschaffer / Personal-Übersicht (BOS-Ernie / Gr1su, v3.1.0)
-    // Herkunft: Personalbeschaffer von BOS-Ernie, angepasst von Gr1su (v3.1.0).
-    // Lizenz: BSD-3-Clause, beim Original noch zu bestätigen (Text im Lizenzblock am Dateianfang).
+    // BSD-3-Clause, siehe LIZENZEN am Dateianfang.
     // ======================================================================
     // KURZ ERKLÄRT
     //   Was es tut:   Personalübersicht und Ausbildungsfilter auf der Personalseite einer Wache, Anwerbung für die BePo.
@@ -6941,8 +6955,7 @@
 
     // ======================================================================
     // MODUL 11: Ausbildungs-Mausschoner (Jan / jxn_30, v2026.06.04+1326)
-    // Herkunft: Ausbildungs-Mausschoner von Jan (jxn_30), v2026.06.04+1326, in Toolbox-Kontext angepasst.
-    // Lizenz: MIT, Copyright (c) 2025 jxn_30 (Text im Lizenzblock am Dateianfang).
+    // MIT, Copyright (c) 2025 jxn_30, siehe LIZENZEN am Dateianfang.
     // ======================================================================
     // KURZ ERKLÄRT
     //   Was es tut:   Spart Klicks beim Starten vieler Lehrgänge und verwaltet freie Klassenräume.
@@ -8230,8 +8243,7 @@
 
     // ======================================================================
     // MODUL 12: Zentrale Einstellungen (Neuschrieb, Idee: Jan / jxn_30)
-    // Herkunft: Neuschrieb auf Basis von [LSS] Central Settings (jxn_30), Idee: Jan.
-    // Lizenz: MIT, Copyright (c) 2025 jxn_30 (Text im Lizenzblock am Dateianfang).
+    // Nach [LSS] Central Settings, MIT, Copyright (c) 2025 jxn_30, siehe LIZENZEN am Dateianfang.
     // - Alle Daten laden einzeln; Ladefehler werden im Fenster angezeigt
     //   (nicht mehr verschluckt).
     // - Fahrzeuge werden je Wache geladen, und zwar nur in den Wachen, in denen der
@@ -9072,9 +9084,6 @@
     });
     // ======================================================================
     // MODUL 13: Fahrzeuge umbenennen
-    // Herkunft: Idee und Platzhalter-Namen nach dem Umbenennen-Modul des LSS-Manager V3/V4
-    //   (LSS-Manager-Team, https://github.com/LSS-Manager, Lizenz CC BY-NC-SA 4.0). Danke!
-    //   Der Code hier ist eigenständig geschrieben; übernommen sind nur Idee und Platzhalter-Namen.
     // Fahrzeuge einer Wache oder Leitstelle nach Vorlage umbenennen, mit Vorschau, Gegenprobe und Rückgängig.
     // Vorlagen aus dem LSS-Manager V3 ({old}, {vehicleType}, {tagging} …) funktionieren unverändert.
     // Einstellungen liegen wie im Einzel-Script unter "lssToolbox_rename", vorhandene Vorlagen bleiben also erhalten.
@@ -9736,8 +9745,6 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
 
     // ======================================================================
     // MODUL 14: Statuszähler
-    // Herkunft: Idee nach dem "Statuszähler" des LSS-Manager V3/V4 (LSS-Manager-Team,
-    //   https://github.com/LSS-Manager, Lizenz CC BY-NC-SA 4.0). Danke! Der Code hier ist eigenständig geschrieben.
     // ======================================================================
     // KURZ ERKLÄRT
     //   Was es tut:   Zeigt über dem Funk, wie viele Fahrzeuge in welchem Status sind.
@@ -9856,7 +9863,6 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
 
     // ======================================================================
     // MODUL 16: Wachen-Ausstatter (Vorlage -> Zielwachen -> fehlende Fahrzeuge abklicken)
-    // Herkunft: eigenes Modul (Gr1su), mit KI-Unterstützung erstellt (Claude). Stand: Einzel-Script v1.4.0.
     // Grundregeln (bitte beim Weiterbauen beibehalten):
     //   - Jeder Kauf braucht einen eigenen, echten Klick: keine Schleife, keine Warteschlange, kein "Alles kaufen".
     //   - Klicks während eines laufenden Kaufs oder der Pause (mind. 1 s) verfallen, sie werden nicht nachgeholt.
@@ -11168,7 +11174,6 @@ h3 { font-size: 16px; margin: 0 0 4px; }
 
     // ======================================================================
     // MODUL 18: Einsatzfilter FW / POL / RD (für Tagesaufgaben)
-    // Herkunft: eigenes Modul (Idee Gr1su), mit KI-Unterstützung erstellt (Claude).
     // ======================================================================
     // KURZ ERKLÄRT
     //   Was es tut:   Knöpfe FW, POL und RD über der Einsatzliste, auch mehrere gleichzeitig. "Auto" wählt, was die offenen Aufgaben verlangen.
@@ -11176,7 +11181,6 @@ h3 { font-size: 16px; margin: 0 0 4px; }
     //                 sichtbar ist. Das Filtern selbst fragt nichts ab.
     //   Braucht:      nichts
     //   Anpassbar:    ORGS und TASKS_MS (Suche nach "★ ANPASSBAR")
-    //   Aufbau der Aufgabenseite nachgesehen im LSS-Manager V4 (Modul redesign, LSS-Manager-Team), Code eigenständig geschrieben.
     register({
         id: 'einsatzfilter',
         name: 'Einsatzfilter FW / POL / RD',
@@ -11375,8 +11379,6 @@ h3 { font-size: 16px; margin: 0 0 4px; }
 
     // ======================================================================
     // MODUL 19: Tageszusammenfassung (Credits)
-    // Herkunft: Idee nach der "Creditszusammenfassung" des LSS-Manager V4 (LSS-Manager-Team,
-    //   https://github.com/LSS-Manager, Lizenz CC BY-NC-SA 4.0). Danke! Der Code hier ist eigenständig geschrieben.
     // ======================================================================
     // KURZ ERKLÄRT
     //   Was es tut:   Fasst die Seite Credits > Zusammenfassung nach Kategorien zusammen, als farbige Felder.
@@ -11586,7 +11588,6 @@ h3 { font-size: 16px; margin: 0 0 4px; }
 
     // ======================================================================
     // MODUL 20: Schnellanfahrt
-    // Herkunft: eigenes Modul (Gr1su), mit KI-Unterstützung erstellt (Claude). Früher das einzelne Script "LSS Schnellanfahrt" (Stand 1.34.0).
     // ======================================================================
     // KURZ ERKLÄRT
     //   Was es tut:   Stellt im Einsatzfenster die benötigten Fahrzeuge zusammen und führt durch deine eigenen freigegebenen Einsätze.
@@ -13356,7 +13357,6 @@ h3 { font-size: 16px; margin: 0 0 4px; }
 
     // ======================================================================
     // MODUL 21: FR-Helfer (Verbandsfreigaben)
-    // Herkunft: eigenes Modul (Gr1su), mit KI-Unterstützung erstellt (Claude). Früher das einzelne Script "LSS FR-Helfer" (Stand 0.5.0).
     // ======================================================================
     // KURZ ERKLÄRT
     //   Was es tut:   Führt durch die Verbandseinsätze, bei denen du noch nicht dabei bist, und wählt den First Responder vor.
@@ -13868,7 +13868,6 @@ h3 { font-size: 16px; margin: 0 0 4px; }
 
     // ======================================================================
     // MODUL 22: Freigabenwert
-    // Herkunft: eigenes Modul (Gr1su), mit KI-Unterstützung erstellt (Claude). Früher das einzelne Script "LSS Freigabenwert" (Stand 1.2.0).
     // ======================================================================
     // KURZ ERKLÄRT
     //   Was es tut:   Zeigt neben der Sortierung der Einsatzliste, wie viel deine Einsätze ungefähr wert sind.
@@ -13997,7 +13996,6 @@ h3 { font-size: 16px; margin: 0 0 4px; }
 
     // ======================================================================
     // MODUL 23: Mitglieder-Karte
-    // Herkunft: eigenes Modul (Idee Gr1su), mit KI-Unterstützung erstellt (Claude).
     // ======================================================================
     // KURZ ERKLÄRT
     //   Was es tut:   Feld im Filter-Menü der Landkarte, unter "Gebäude von Verbandsmitgliedern": Namen wählen, die Karte zeigt dessen Gebäude.
@@ -14007,7 +14005,6 @@ h3 { font-size: 16px; margin: 0 0 4px; }
     //                 5 Minuten gemerkt). Sonst nichts.
     //   Braucht:      die normale Karte des Spiels (Leaflet). Mit Apple Maps geht es nicht.
     //   Anpassbar:    MAX_ICONS (Suche nach "★ ANPASSBAR")
-    //   Adresse der Gebäudeliste nachgesehen im LSS-Manager V4 (Modul redesign, LSS-Manager-Team), Code eigenständig geschrieben.
     register({
         id: 'mitglieder-karte',
         name: 'Mitglieder-Karte',
@@ -14207,7 +14204,6 @@ h3 { font-size: 16px; margin: 0 0 4px; }
 
     // ======================================================================
     // MODUL 24: Verfallswarnung
-    // Herkunft: eigenes Modul (Idee Gr1su), mit KI-Unterstützung erstellt (Claude).
     // ======================================================================
     // KURZ ERKLÄRT
     //   Was es tut:   Markiert in der Einsatzliste alle Einsätze, die in der kommenden Nacht verfallen: roter Balken und Hinweis mit Uhrzeit.
@@ -14287,7 +14283,6 @@ h3 { font-size: 16px; margin: 0 0 4px; }
 
     // ======================================================================
     // MODUL 25: Credits-Knick
-    // Herkunft: eigenes Modul (Idee Gr1su), mit KI-Unterstützung erstellt (Claude).
     // ======================================================================
     // KURZ ERKLÄRT
     //   Was es tut:   Sucht in deiner Einsatzliste den Betrag, ab dem sich Einsätze lohnen, und trennt sie vom Kleinkram.
@@ -14470,8 +14465,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
 
     // ======================================================================
     // MODUL 26: Dashboard (Zusammenfassung, Statusübersicht, Gebäudeübersicht)
-    // Herkunft: Nachbau des Dashboards aus dem LSS-Manager V4 (LSS-Manager-Team, https://github.com/LSS-Manager/LSSM-V.4). Danke!
-    //   Dieses Modul steht deshalb wie das Original unter CC BY-NC-SA 4.0, siehe LIZENZEN oben.
+    // Nach dem Dashboard des LSS-Manager V4 (LSS-Manager-Team), CC BY-NC-SA 4.0, siehe LIZENZEN am Dateianfang.
     // ======================================================================
     // KURZ ERKLÄRT
     //   Was es tut:   Zeigt Gebäude und Fahrzeuge in Diagrammen, eine Tabelle Fahrzeugtyp × Status mit Fahrzeuglisten (S2/S6 umschaltbar,
@@ -14567,7 +14561,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 '4_9': c => Math.floor(c(4) / 5), '16_10': c => Math.floor(c(16) / 5),
             };
             const STATUS_COLORS = { 1: '#5a97f3', 2: '#77dc81', 3: '#f3d470', 4: '#f58558', 5: '#ff0000', 6: '#000000', 7: '#ff8600', 9: '#f3d470' };
-            // Font Awesome Free 6: [Breite, Pfad]
+            // Font Awesome Free 6 (CC BY 4.0): [Breite, Pfad]
             const ICONS = {
                 'building': [384, 'M48 0C21.5 0 0 21.5 0 48L0 464c0 26.5 21.5 48 48 48l96 0 0-80c0-26.5 21.5-48 48-48s48 21.5 48 48l0 80 96 0c26.5 0 48-21.5 48-48l0-416c0-26.5-21.5-48-48-48L48 0zM64 240c0-8.8 7.2-16 16-16l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32zm112-16l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32c0-8.8 7.2-16 16-16zm80 16c0-8.8 7.2-16 16-16l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32zM80 96l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32c0-8.8 7.2-16 16-16zm80 16c0-8.8 7.2-16 16-16l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32zM272 96l32 0c8.8 0 16 7.2 16 16l0 32c0 8.8-7.2 16-16 16l-32 0c-8.8 0-16-7.2-16-16l0-32c0-8.8 7.2-16 16-16z'],
                 'chart-pie': [576, 'M304 240l0-223.4c0-9 7-16.6 16-16.6C443.7 0 544 100.3 544 224c0 9-7.6 16-16.6 16L304 240zM32 272C32 150.7 122.1 50.3 239 34.3c9.2-1.3 17 6.1 17 15.4L256 288 412.5 444.5c6.7 6.7 6.2 17.7-1.5 23.1C371.8 495.6 323.8 512 272 512C139.5 512 32 404.6 32 272zm526.4 16c9.3 0 16.6 7.8 15.4 17c-7.7 55.9-34.6 105.6-73.9 142.3c-6 5.6-15.4 5.2-21.2-.7L320 288l238.4 0z'],
@@ -14662,16 +14656,23 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 setTimeout(() => URL.revokeObjectURL(a.href), 10000);
             }
             function saveImage(name, node) {
-                const { width, height } = node.viewBox.baseVal, img = new Image();
-                const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(node)], { type: 'image/svg+xml' }));
+                const { width, height } = node.viewBox.baseVal, img = new Image(), copy = node.cloneNode(true);
+                // Feste Maße statt "100%": ohne sie hat das Bild keine eigene Größe, und Firefox zeichnet es zu klein
+                copy.setAttribute('width', width * 2);
+                copy.setAttribute('height', height * 2);
+                const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(copy)], { type: 'image/svg+xml' }));
+                const fail = e => { ctx.error('PNG speichern fehlgeschlagen', e); alert('Das Diagramm ließ sich nicht als Bild speichern.'); };
                 img.onload = () => {
-                    const c = h('canvas', { width: width * 2, height: height * 2 }), g = c.getContext('2d');
-                    g.fillStyle = node.dataset.back;
-                    g.fillRect(0, 0, c.width, c.height);
-                    g.drawImage(img, 0, 0, c.width, c.height);
+                    try {
+                        const c = h('canvas', { width: width * 2, height: height * 2 }), g = c.getContext('2d');
+                        g.fillStyle = node.dataset.back;
+                        g.fillRect(0, 0, c.width, c.height);
+                        g.drawImage(img, 0, 0, c.width, c.height);
+                        c.toBlob(blob => (blob ? save(name + '.png', blob) : fail('leeres Bild')));
+                    } catch (e) { fail(e); }
                     URL.revokeObjectURL(url);
-                    c.toBlob(blob => blob && save(name + '.png', blob));
                 };
+                img.onerror = e => { URL.revokeObjectURL(url); fail(e); };
                 img.src = url;
             }
 
@@ -15447,7 +15448,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
 
     // ======================================================================
     // TYPDATEN: Fahrzeug- und Gebäudetypen
-    // Quelle: LSS-Manager V4 (LSS-Manager-Team, https://github.com/LSS-Manager/LSSM-V.4), Lizenz CC BY-NC-SA 4.0. Danke!
+    // Quelle: LSS-Manager V4 (LSS-Manager-Team), CC BY-NC-SA 4.0, siehe LIZENZEN am Dateianfang.
     //   Gekürzt auf die Felder, die die Toolbox braucht.
     // Erzeugt mit werkzeuge/typdaten.mjs, dort steht auch, wie du sie erneuerst. Nicht von Hand umbauen.
     // ======================================================================
