@@ -4,7 +4,7 @@
 //   node tests/browser.mjs            testet lss-toolbox.user.js
 //   CHROME=/pfad/chrome node ...      anderer Browser
 //
-// Die Erwartungen stehen je Seite in einer eigenen Datei: startseite.js, einsatz.js, werbung.js, frhelfer.js, ueberlastet.js, zurueckstellen.js, protokoll.js, ausstatter.js.
+// Die Erwartungen stehen je Seite in einer eigenen Datei: startseite.js, einsatz.js, werbung.js, frhelfer.js, ueberlastet.js, zurueckstellen.js, protokoll.js, ausstatter.js, doppelt.js.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import http from 'node:http';
@@ -53,6 +53,7 @@ const PROTOKOLL = `<table id="protocol_table"><thead><tr><th>Name</th><th>Gebäu
 <tr id="e2b"><td colspan="4">${wache(3001, 'SEG A')} - Lisa O.</td></tr>
 <tr id="e3"><td>31. Dezember, 23:02 Uhr</td><td>Gebäude-Erweiterung fertiggestellt</td><td>Zelle</td><td>${wache(3004, 'PW')}</td></tr></tbody></table>`;
 const SEITEN = {
+    doppelt: { pfad: '/', html: () => '<ul><li><a href="/note">Notizen</a></li></ul><script>window.LSSToolbox = { erste: true };</script>' },
     ausstatter: { pfad: '/', html: () => `<meta name="csrf-token" content="geheim"><ul><li><a href="/note">Notizen</a></li></ul><script>localStorage['lsstb.wachen-ausstatter.state'] = JSON.stringify({ training: { 41: { b: 3001, t: 91, n: 'Hund 41', m: 5, f: 6 }, 45: { b: 3002, t: 91, n: 'Hund 45', m: 5, f: 2 } } });</script>` },
     protokoll: { pfad: '/buildings/3000', html: () => `<meta name="csrf-token" content="geheim"><div id="tab_protocol"></div><template id="nachgeladen">${PROTOKOLL}</template>` },
     zurueckstellen: { pfad: '/', html: () => `<div class="mission-participation-filters"></div><div id="mission_list">${Object.entries(ART).map(([i, [typ, credits]]) => eintrag(i, typ, credits).replace('class="panel "', 'class="panel panel-success"')).join('')}</div>` },

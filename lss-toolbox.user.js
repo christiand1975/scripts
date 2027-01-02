@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.16.0.0
+// @version      2.17.0.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Wachen-Ausstatter, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick, Dashboard, Personal zuweisen im Protokoll)
@@ -180,7 +180,8 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.16.0.0';      // muss zur @version im Header passen
+    const VERSION = '2.17.0.0';      // muss zur @version im Header passen
+    const DEV = false;               // true steht nur in der DEV-Fassung, das setzt werkzeuge/dev-fassung.mjs
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -191,6 +192,18 @@
     // ======================================================================
     // KERN: Registry, Einstellungen, Kontext pro Modul, Steuer-UI
     // ======================================================================
+    // Die normale und die DEV-Fassung dürfen nie gleichzeitig arbeiten, sonst liefe alles doppelt. Wer zuerst startet, läuft.
+    function warnTwice() {
+        if (window.top !== window || document.getElementById('lsstb-doppelt')) return;
+        const box = document.createElement('div');
+        box.id = 'lsstb-doppelt';
+        box.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:100000;padding:10px 16px;background:#a94442;color:#fff;font:bold 14px sans-serif;text-align:center;cursor:pointer';
+        box.textContent = 'LSS Toolbox und LSS Toolbox DEV sind beide eingeschaltet. Bitte eine davon in Tampermonkey ausschalten und neu laden. (Klick blendet den Hinweis aus)';
+        box.addEventListener('click', () => box.remove());
+        document.body.append(box);
+    }
+    if (window.LSSToolbox) { warnTwice(); return; }
+
     const PREFIX = 'lsstb';
     const IS_TOP = window.top === window;      // Steuer-UI nur im Hauptfenster, Module laufen auch in iFrames
     const modules = [];
@@ -812,7 +825,7 @@
     // ----------------------------------------------------------------------
     const panelApi = {};
     let updateRemote = null;
-    const menuLabel = () => (updateRemote ? '🛠 Toolbox ⬆' : '🛠 Toolbox');
+    const menuLabel = () => `🛠 Toolbox${DEV ? ' DEV' : ''}${updateRemote ? ' ⬆' : ''}`;
 
     function findNotesLink() {
         const byHref = document.querySelector('a[href="/note"], a[href="/notes"], a[href^="/note?"]');
@@ -954,7 +967,7 @@
         ver.id = 'lsstb-ver';
         ver.className = 'lsstb-foot';
         ver.style.cssText = 'border-top:none;margin-top:0;padding-top:0;';
-        ver.textContent = 'v' + VERSION;
+        ver.textContent = (DEV ? 'DEV-Testversion ' : '') + 'v' + VERSION;
         const fresh = document.createElement('div');              // Typen, die es im Spiel gibt, aber noch nicht in TYPE_DATA
         fresh.className = 'lsstb-foot';
         fresh.style.color = '#f0ad4e';
@@ -16048,7 +16061,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
 
     async function checkForUpdate() {
         if (!CONFIG.updateUrl) return;
-        let info = store.get('update', null);                  // { t, remote }
+        let info = store.get(DEV ? 'update-dev' : 'update', null);                  // { t, remote }
         if (!info || Date.now() - info.t > 3 * 36e5) {         // höchstens alle 3 h nachsehen
             try {
                 // Die Versionsnummer steht ganz oben: nur den Anfang der Datei holen. Klappt das nicht, die ganze Datei.
@@ -16058,7 +16071,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 const head = (await r.text()).slice(0, 4000);
                 const m = head.match(/@version\s+(\S+)/);
                 info = { t: Date.now(), remote: m ? m[1] : null };
-                store.set('update', info);
+                store.set(DEV ? 'update-dev' : 'update', info);
             } catch (e) {
                 console.warn('[LSS-Toolbox] Update-Prüfung fehlgeschlagen:', e);
                 return;
@@ -16074,5 +16087,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
     }
 
     // Für Debugging in der Konsole erreichbar
-    window.LSSToolbox = { modules, running, store, startModule, stopModule, open: () => panelApi.open && panelApi.open() };
+    const self = window.LSSToolbox = { modules, running, store, startModule, stopModule, open: () => panelApi.open && panelApi.open() };
+    // Ältere Fassungen prüfen nicht, ob schon eine läuft, und überschreiben den Eintrag
+    if (IS_TOP) setTimeout(() => { if (window.LSSToolbox !== self) warnTwice(); }, 4000);
 })();
