@@ -4,7 +4,7 @@
 //   node tests/browser.mjs            testet lss-toolbox.user.js
 //   CHROME=/pfad/chrome node ...      anderer Browser
 //
-// Die Erwartungen stehen je Seite in einer eigenen Datei: startseite.js, einsatz.js, werbung.js, frhelfer.js, ueberlastet.js.
+// Die Erwartungen stehen je Seite in einer eigenen Datei: startseite.js, einsatz.js, werbung.js, frhelfer.js, ueberlastet.js, protokoll.js, ausstatter.js.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import http from 'node:http';
@@ -26,7 +26,22 @@ const eintrag = (i, typ, credits) => `<div id="mission_${i}" class="missionSideB
 const EINSATZ_MIT_FR = `<script>window.alarme = []; if (!sessionStorage['lss-fr-helfer']) sessionStorage['lss-fr-helfer'] = JSON.stringify({ done: [], skipped: [], last: 0 }); localStorage['lss-fr-helfer.filter'] = JSON.stringify({ pause: 3 });</script>
 <h1 id="missionH1">E</h1><input type="checkbox" class="vehicle_checkbox" value="11"><span id="vehicle_element_content_11" vehicle_type="KdoW"></span>
 <button id="frrAlertButton" onclick="document.querySelector('.vehicle_checkbox').checked = true">FR</button><button id="mission_alarm_btn" onclick="alarme.push(Date.now())">Alarm</button>`;
+// Für protokoll.js und ausstatter.js (jede Seite läuft auf eigenen Fahrzeugen): Leitstelle mit Protokoll-Tab. SEG 3001 hat ein freies Hundefahrzeug (91), eins auf Status 6 (91), ein besetztes und einen KTW.
+// SEG 3002 hat zu wenig Ausgebildete. Nummer 31 und 32 haben die Ausbildung, 33 nicht, 34 ist an ein anderes Fahrzeug gebunden.
+const zuweisung = { posts: [], fms: { 21: 2, 22: 6, 23: 2, 24: 2, 25: 2, 41: 6, 45: 2 } };
+const SEG = { 3001: [[21, 91, 0], [22, 91, 0], [23, 91, 9], [24, 28, 0]], 3002: [[25, 91, 0]], 3003: [] };
+const person = (fz, nr, kann, extra = '') => `<tr data-filterable-by='${kann ? '["rettungshund"]' : '[]'}'><td>P${nr}</td><td>${kann ? 'Rettungshundeführer (SEG)' : ''}</td><td>${extra || `<a class="btn btn-success" personal_id="${nr}" href="/vehicles/${fz}/zuweisungDo/${nr}">Zuweisen</a>`}</td></tr>`;
+const personal = fz => `<select class="education-filter"><option value="all">Alle</option><option value="rettungshund">Rettungshundeführer (SEG)</option></select><table id="personal_table"><thead><tr><th>Name</th><th>Ausbildung</th><th></th></tr></thead><tbody>
+${person(fz, 33, false)}${person(fz, 34, true, '<a href="/vehicles/99">anderes</a>')}${person(fz, 35, true)}${fz % 10 === 5 ? '' : [31, 32, 36, 37, 38, 39].map(n => person(fz, n, true)).join('')}</tbody></table>`;
+const wache = (id, name) => `<a href="/buildings/${id}">${name}</a>`;
+const PROTOKOLL = `<table id="protocol_table"><thead><tr><th>Name</th><th>Gebäude</th></tr></thead><tbody>
+<tr id="e1"><td>01. Januar, 08:51 Uhr</td><td>Lehrgang erfolgreich</td><td>Rettungshundeführer</td><td>${wache(3900, 'Schule')}</td><td>${wache(3001, 'SEG A')}<br>- Hannah J.<br>${wache(3002, 'SEG B')} - Emma C.<br>${wache(3001, 'SEG A')} - Anna Y.<br>${wache(3003, 'SEG C')} - Tim A.</td></tr>
+<tr id="e2"><td>01. Januar, 08:51 Uhr</td><td>Lehrgang erfolgreich</td><td>Rettungshundeführer</td><td>${wache(3900, 'Schule')}</td></tr>
+<tr id="e2b"><td colspan="4">${wache(3001, 'SEG A')} - Lisa O.</td></tr>
+<tr id="e3"><td>31. Dezember, 23:02 Uhr</td><td>Gebäude-Erweiterung fertiggestellt</td><td>Zelle</td><td>${wache(3004, 'PW')}</td></tr></tbody></table>`;
 const SEITEN = {
+    ausstatter: { pfad: '/', html: () => `<meta name="csrf-token" content="geheim"><ul><li><a href="/note">Notizen</a></li></ul><script>localStorage['lsstb.wachen-ausstatter.state'] = JSON.stringify({ training: { 41: { b: 3001, t: 91, n: 'Hund 41', m: 5, f: 6 }, 45: { b: 3002, t: 91, n: 'Hund 45', m: 5, f: 2 } } });</script>` },
+    protokoll: { pfad: '/buildings/3000', html: () => `<meta name="csrf-token" content="geheim"><div id="tab_protocol"></div><template id="nachgeladen">${PROTOKOLL}</template>` },
     startseite: { pfad: '/', html: () => `<ul><li><a href="/note">Notizen</a></li></ul><div id="missions_outer"><div class="mission-participation-filters"></div><div class="missions-panel-main"><a class="mission_selection">x</a></div><div id="missions-panel-body"><div id="mission_list">${Array.from({ length: 30 }, (_, i) => eintrag(i + 1, i % 3 + 1, (i + 1) * 500)).join('')}</div></div></div><div id="radio_panel_heading"></div>` },
     einsatz: { pfad: '/missions/1', html: () => `<h1 id="missionH1">E</h1><div id="missing_text" class="alert"><div data-requirement-type="vehicles">Fehlende Fahrzeuge: 2 Löschfahrzeuge (LF), 1 Drehleiter (DLK 23)</div></div><table><tr><td><input type="checkbox" class="vehicle_checkbox" value="11" vehicle_type_id="0" vehicle_type="LF 20"></td></tr><tr><td><input type="checkbox" class="vehicle_checkbox" value="12" vehicle_type_id="2" vehicle_type="DLK 23"></td></tr></table><p id="leer">leer</p>` },
     werbung: { pfad: '/', html: () => '' },
@@ -58,6 +73,8 @@ window.T = {
     },
     // Echter Tastendruck über die Fernsteuerung des Browsers, Scripte können das sonst nicht
     taste: key => fetch('/taste', { method: 'POST', body: key }),
+    // Echter Mausklick auf ein Element
+    klick(el) { const r = el.getBoundingClientRect(); return fetch('/klick', { method: 'POST', body: JSON.stringify([r.x + r.width / 2, r.y + r.height / 2]) }); },
     async lauf(test) {
         try { await test(); } catch (e) { this.ergebnisse.push({ name: 'Test abgebrochen', ok: false, ist: String(e.stack ?? e), soll: '' }); }
         await fetch('/bericht', { method: 'POST', body: JSON.stringify({ ergebnisse: this.ergebnisse, err: __err }) });
@@ -69,6 +86,17 @@ let ueberlastet = 1;             // so viele Aufrufe beantwortet die Seite "uebe
 function antwort(seite, url) {
     if (seite === 'ueberlastet' && url === SEITEN[seite].pfad && ueberlastet-- > 0)
         return [503, 'text/html; charset=utf-8', `<!DOCTYPE html><meta charset="utf-8"><body><script>${VORSPANN}</script>Fehler<script>sessionStorage['lss-fr-helfer'] = JSON.stringify({ done: ['7'], skipped: [], last: 0 })</script><script src="/toolbox.js"></script><script src="/test.js"></script>`];
+    if (seite === 'protokoll' || seite === 'ausstatter') {
+        if (url === '/zustand') return [200, 'application/json', JSON.stringify(zuweisung)];
+        if (url === '/api/buildings') return [200, 'application/json', JSON.stringify([[3000, 7], [3001, 12], [3002, 12], [3003, 12], [3900, 3]].map(([id, t]) => ({ id, caption: 'G' + id, building_type: t, latitude: 1, longitude: 1 })))];
+        const fahrzeug = ([id, t, n]) => ({ id, caption: 'Hund ' + id, vehicle_type: t, assigned_personnel_count: n, fms_real: zuweisung.fms[id], building_id: 3001 });
+        let m;
+        if ((m = /^\/api\/v2\/buildings\/(\d+)\/vehicles$/.exec(url))) return [200, 'application/json', JSON.stringify({ result: (seite === 'ausstatter' ? { 3001: [[41, 91, 0]], 3002: [[45, 91, 0]] } : SEG)[m[1]].map(fahrzeug) })];
+        if ((m = /^\/api\/v2\/vehicles\/(\d+)$/.exec(url))) return [200, 'application/json', JSON.stringify({ result: { id: Number(m[1]), fms_real: zuweisung.fms[m[1]] } })];
+        if ((m = /^\/vehicles\/(\d+)\/set_fms\/(\d)$/.exec(url))) { zuweisung.fms[m[1]] = Number(m[2]); return [200, 'text/html', 'ok']; }
+        if ((m = /^\/vehicles\/(\d+)\/zuweisung$/.exec(url))) return [200, 'text/html; charset=utf-8', personal(Number(m[1]))];
+        if ((m = /^\/vehicles\/(\d+)\/zuweisungDo\/(\d+)$/.exec(url))) { zuweisung.posts.push(m[1] + ':' + m[2]); return [200, 'text/html', '<a class="btn-assigned"></a>']; }
+    }
     if (seite === 'werbung') {
         if (url === '/api/buildings') return [200, 'application/json', JSON.stringify(WACHEN)];
         if (url === '/geworben') return [200, 'application/json', JSON.stringify(WACHEN.filter(w => geworben.has(w.id)).map(w => w.building_type))];
@@ -95,11 +123,18 @@ async function teste(seite) {
     // Chrome DevTools Protocol über eine Leitung: JSON-Nachrichten, getrennt durch ein Nullzeichen
     const antworten = new Map();
     const befehl = (method, params = {}, sessionId) => new Promise(r => { antworten.set(++nr, r); chrome.stdio[3].write(JSON.stringify({ id: nr, method, params, sessionId }) + '\0'); });
-    async function druecke(key) {
+    async function verbinde() {
         if (!sitzung) {
             const ziel = (await befehl('Target.getTargets')).targetInfos.find(t => t.type === 'page');
             sitzung = (await befehl('Target.attachToTarget', { targetId: ziel.targetId, flatten: true })).sessionId;
         }
+    }
+    async function klicke(x, y) {
+        await verbinde();
+        for (const type of ['mousePressed', 'mouseReleased']) await befehl('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, sitzung);
+    }
+    async function druecke(key) {
+        await verbinde();
         for (const type of ['keyDown', 'keyUp']) await befehl('Input.dispatchKeyEvent', { type, key, text: type === 'keyDown' ? key : undefined, code: 'Key' + key.toUpperCase(), windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0) }, sitzung);
     }
     const bericht = new Promise(r => { melde = r; });
@@ -107,6 +142,11 @@ async function teste(seite) {
         if (req.url === '/bericht') {
             let body = '';
             req.on('data', d => { body += d; }).on('end', () => { res.end(); melde(JSON.parse(body)); });
+            return;
+        }
+        if (req.url === '/klick') {
+            let ort = '';
+            req.on('data', d => { ort += d; }).on('end', async () => { res.end(); await klicke(...JSON.parse(ort)); });
             return;
         }
         if (req.url === '/taste') {

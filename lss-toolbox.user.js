@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.13.5.0
+// @version      2.16.1.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
-// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Wachen-Ausstatter, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick, Dashboard)
+// @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Wachen-Ausstatter, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick, Dashboard, Personal zuweisen im Protokoll)
 // @match        https://www.leitstellenspiel.de/*
 // @match        https://leitstellenspiel.de/*
 // @match        https://polizei.leitstellenspiel.de/*
@@ -80,6 +80,8 @@
  *            Berechnet, ab welchem Verdienst sich Einsätze lohnen, markiert sie und blendet auf Klick den Kleinkram aus.
  *  MODUL 26:  Dashboard
  *            Diagramme zu Gebäuden und Fahrzeugen, Statusübersicht mit Fahrzeuglisten, alle Gebäude mit Ausbauten.
+ *  MODUL 27:  Protokoll: Personal zuweisen
+ *            Knopf an beendeten Lehrgängen im Protokoll der Leitstelle: besetzt die Fahrzeuge, denen diese Ausbildung fehlt.
  *  NEUES MODUL        Vorlage für ein weiteres Modul
  *  TYPDATEN           Alle Fahrzeug- und Gebäudetypen, erzeugt mit werkzeuge/typdaten.mjs
  *  START              Update-Hinweis und Start der Module
@@ -178,7 +180,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.13.5.0';      // muss zur @version im Header passen
+    const VERSION = '2.16.1.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -852,7 +854,7 @@
     const GROUPS = [
         ['Einsatzliste & Karte', ['einsatzfilter', 'credits-knick', 'freigabenwert', 'verfallswarnung', 'missionshare', 'tageszusammenfassung', 'mitglieder-karte']],
         ['Alarmieren & Status', ['schnellanfahrt', 'fahrzeug-abgleich', 'fr-helfer', 'status-zaehler', 'zusammenfassung']],
-        ['Personal & Ausbildung', ['personal-uebersicht', 'personalzuweiser', 'personalbeschaffer', 'hire', 'lehrgangszuweiser', 'ausbildungs-mausschoner']],
+        ['Personal & Ausbildung', ['personal-uebersicht', 'protokoll-zuweisen', 'personalzuweiser', 'personalbeschaffer', 'hire', 'lehrgangszuweiser', 'ausbildungs-mausschoner']],
         ['Wachen & Fahrzeuge', ['wachen-ausstatter', 'ausbildungscheck', 'kaufcheck', 'fahrzeuge-umbenennen', 'massenausbau', 'zentrale-einstellungen']],
     ];
 
@@ -9863,6 +9865,209 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
     });
 
     // ======================================================================
+    // PERSONAL ZUWEISEN: gemeinsame Regeln für Wachen-Ausstatter (Modul 16) und Protokoll (Modul 27)
+    //   Ein Aufruf von assign() gilt für genau ein Fahrzeug. Aufrufen nur nach einem echten Klick, nie in einer Schleife.
+    //   request kommt aus createRequest(): immer nacheinander und ohne automatische Wiederholung.
+    // ======================================================================
+    const STAFF = (() => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+        // Kleinwachen zählen zur gleichen Art wie die große Wache
+        const SMALL = { 18: 0, 19: 6, 20: 2 };
+        const kindOf = b => SMALL[b.building_type] ?? b.building_type;
+        // Welche Ausbildung zählt, wenn ein Typ (z. B. NEF) in mehreren Organisationen vorkommt
+        const ORG = {
+            0: 'Feuerwehr', 2: 'Rettungsdienst', 5: 'Rettungsdienst', 6: 'Polizei', 9: 'THW',
+            11: 'Polizei', 12: 'Rettungsdienst', 13: 'Polizei', 17: 'Polizei', 24: 'Polizei', 29: 'Polizei',
+            26: 'Wasserrettung', 28: 'Wasserrettung',
+        };
+
+        // Anfragen nacheinander mit Abstand. state.pauseUntil und state.blocked merken sich eine Bremse des Servers (429)
+        function createRequest(S, CFG) {
+            let chain = Promise.resolve();
+            let lastRequest = 0;
+            return function request(url, init) {
+                const run = async () => {
+                    const block = S.pauseUntil - Date.now();
+                    if (S.blocked && block > 0)
+                        throw new Error(
+                            `Der Server bremst gerade. Bitte noch ${Math.ceil(block / 1000)} s warten.`
+                        );
+                    S.blocked = false;
+                    const wait = lastRequest + CFG.readPauseMs - Date.now();
+                    if (wait > 0) await sleep(wait);
+                    try {
+                        const res = await fetch(url, { credentials: 'same-origin', ...init });
+                        if (res.status === 429) {
+                            S.blocked = true;
+                            S.pauseUntil = Date.now() + CFG.blockedMs;
+                            throw new Error('Zu viele Anfragen (429). Eine Minute Pause.');
+                        }
+                        return res;
+                    } finally {
+                        lastRequest = Date.now();
+                    }
+                };
+                const p = chain.then(run);
+                chain = p.catch(() => {});
+                return p;
+            };
+        }
+
+        // Kurzname aus dem Personal -> Name des Lehrgangs, damit derselbe Lehrgang nicht doppelt auftaucht
+        const courseName = n => EDU.EDU_MAP[n] ? n
+            : (Object.keys(EDU.EDU_MAP).find(k => EDU.EDU_MAP[k] === n) ?? n);
+
+        // Sitzplätze eines Fahrzeugtyps, typ = Eintrag aus den Typdaten
+        const seatsOf = typ => typ?.staff?.max || typ?.staff?.min || 1;
+
+        // [{ name, need }]: gleiche Quelle wie Ausbildungscheck und Kauf-Tab (EDU)
+        function coursesFor(type, typ, building, seats = seatsOf(typ)) {
+            if (!typ) return [];
+            const own = building && ORG[kindOf(building)];
+            const only = typ.schooling?.[own] ? { ...typ, schooling: { [own]: typ.schooling[own] } } : typ;
+            const list = EDU.requirements(type, only).map(q => ({ name: courseName(q.name), need: Math.min(q.need, seats) }));
+            // Alle Sitzplätze werden mit Ausgebildeten besetzt, auch wenn das Fahrzeug selbst weniger verlangt:
+            // Einsätze fordern oft mehrere Ausgebildete, sonst heißt es dort "es fehlen noch x".
+            // Bei mehreren Lehrgängen gilt je Lehrgang die nötige Zahl, der Rest hat irgendeinen davon (siehe planStaff).
+            if (list.length === 1) list[0].need = seats;
+            return list;
+        }
+
+        const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content ?? '';
+
+        // Zuweisungsseite lesen: wer ist frei, wer schon zugewiesen, wer passt zu welchem Lehrgang?
+        function parseStaff(html, courses) {
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            const trs = [...doc.querySelectorAll('#personal_table tbody tr')].filter(tr => tr.querySelector('td'));
+            if (!trs.length) throw new Error('Personalliste nicht gefunden.');
+            const eduCol = [...doc.querySelectorAll('#personal_table thead th')].findIndex(th => /ausbildung/i.test(th.textContent));
+            // Lehrgangsschlüssel stehen im Filter des Spiels (Wert = Schlüssel, Text = Name)
+            const options = [...doc.querySelectorAll('select.education-filter option')]
+                .filter(o => o.value !== 'all' && o.value !== 'no-education');
+            const keysOf = courses.map(c => new Set(options.filter(o => EDU.matchEduName(c.name, o.textContent.trim())).map(o => o.value)));
+            return trs.map(tr => {
+                let keys = [];
+                try { keys = JSON.parse(tr.getAttribute('data-filterable-by') || '[]'); } catch (e) { /* ohne Angabe */ }
+                const cell = eduCol >= 0 ? tr.querySelectorAll('td')[eduCol] : null;
+                if (cell) cell.querySelectorAll('br').forEach(br => br.replaceWith('\n'));
+                const names = (cell?.textContent ?? '').split(/[,;\n]+/).map(x => x.trim()).filter(Boolean);
+                const button = tr.querySelector('a.btn-success[personal_id]');
+                const assigned = !!tr.querySelector('.btn-assigned');
+                const inSchool = !!tr.querySelector('span[data-education-key]');
+                const elsewhere = !assigned && !!tr.querySelector('a[href*="/vehicles/"]:not([personal_id])');
+                return {
+                    href: button?.getAttribute('href'),
+                    assigned, inSchool, elsewhere,
+                    free: !!button && !assigned && !inSchool && !elsewhere,
+                    skills: keys.length || names.length,
+                    fits: courses.map((c, i) => keys.some(k => keysOf[i].has(k)) || names.some(n => EDU.matchEduName(c.name, n))),
+                };
+            });
+        }
+
+        // Wen zuweisen? Nur Leute mit passender Ausbildung: erst was je Lehrgang nötig ist, dann bis alle
+        // Sitzplätze (crew) besetzt sind. lacking = Lehrgänge, für die es nicht reicht, short = so viele Leute fehlen insgesamt
+        function planStaff(people, courses, crew) {
+            const open = courses.map((c, i) => Math.max(0, c.need - people.filter(p => p.assigned && p.fits[i]).length));
+            const pick = [];
+            const useful = p => p.fits.filter((f, i) => f && open[i] > 0).length;
+            const pool = people.filter(p => p.free);
+            for (;;) {
+                const best = pool.filter(p => !pick.includes(p) && useful(p) > 0)
+                    .sort((a, b) => useful(b) - useful(a) || a.skills - b.skills)[0];
+                if (!best) break;
+                pick.push(best);
+                best.fits.forEach((f, i) => { if (f && open[i] > 0) open[i]--; });
+            }
+            const lacking = courses.map((c, i) => ({ ...c, i, lack: open[i] })).filter(c => c.lack > 0);
+            let short = Math.max(0, crew - people.filter(p => p.assigned && p.fits.some(Boolean)).length - pick.length);
+            for (const p of pool.sort((a, b) => a.skills - b.skills))
+                if (short > 0 && p.fits.some(Boolean) && !pick.includes(p)) { pick.push(p); short--; }
+            return { pick, lacking, short };
+        }
+
+        // Aktuellen Status frisch vom Spiel holen. no-store: sonst kann der Browser die Antwort von eben noch einmal liefern
+        async function readFms(request, id) {
+            const res = await request(`/api/v2/vehicles/${id}`, { cache: 'no-store' });
+            if (!res.ok) throw new Error(`Status nicht lesbar (${res.status}).`);
+            return Number((await res.json()).result?.fms_real);
+        }
+        // Status setzen und nachprüfen. Das Spiel zeigt den neuen Status manchmal erst nach ein paar Sekunden an,
+        // deshalb wird bis zu viermal nachgesehen. Gesetzt wird nur einmal.
+        async function setStatus(request, id, to) {
+            const res = await request(`/vehicles/${id}/set_fms/${to}`, { cache: 'no-store' });
+            if (!res.ok) throw new Error(`Status ${to} nicht gesetzt (${res.status}).`);
+            let now;
+            for (const wait of [700, 1500, 2500, 4000]) {
+                await sleep(wait);
+                now = await readFms(request, id);
+                if (now === to) { Fleet.setLocal(Number(id), to); return; }
+            }
+            throw new Error(`Status ${to} wurde gesetzt, das Spiel meldet aber weiter Status ${now}. Bitte am Fahrzeug nachsehen.`);
+        }
+
+        // Ein Fahrzeug besetzen. Ergebnis: { kind, text, complete, s2 = steht noch auf Status 6, set6 = eben auf 6 gesetzt }
+        async function assign({ id, courses, crew, fms: fms0, request, CFG, say }) {
+            let done = 0;
+            try {
+                const res = await request(`/vehicles/${id}/zuweisung`);
+                if (!res.ok) throw new Error(`Zuweisungsseite nicht erreichbar (${res.status}).`);
+                const people = parseStaff(await res.text(), courses);
+                const { pick, lacking, short } = planStaff(people, courses, crew);
+
+                for (const p of pick) {
+                    say(`Weise zu … ${done + 1} von ${pick.length}`);
+                    if (done) await sleep(CFG.assignPauseMs + Math.random() * CFG.buyJitterMs);
+                    const url = new URL(p.href, location.origin);
+                    if (url.origin !== location.origin) throw new Error('Unerwarteter Zuweisungs-Link.');
+                    const r = await request(url.pathname + url.search, {
+                        method: 'POST',
+                        headers: {
+                            'content-type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                            'x-csrf-token': csrf(),
+                            'x-requested-with': 'XMLHttpRequest',
+                        },
+                    });
+                    // Das Spiel schickt die Zeile zurück; "btn-assigned" heißt: zugewiesen
+                    if (!r.ok || !(await r.text()).includes('btn-assigned')) throw new Error('Das Spiel hat die Zuweisung nicht bestätigt.');
+                    done++;
+                }
+                const count = `${done} ${done === 1 ? 'Person' : 'Personen'} zugewiesen.`;
+
+                if (lacking.length || short) {
+                    const why = (lacking.length ? lacking : courses.map((c, i) => ({ ...c, i, lack: 0 }))).map(c => {
+                        const fit = people.filter(p => p.fits[c.i]);
+                        const bound = fit.filter(p => p.elsewhere).length;
+                        const school = fit.filter(p => !p.elsewhere && p.inSchool).length;
+                        const extra = [bound && `${bound} an andere Fahrzeuge gebunden`, school && `${school} in Ausbildung`].filter(Boolean);
+                        return `${c.name}: ${c.need - c.lack} von ${c.need} besetzt${extra.length ? ` (${extra.join(', ')})` : ''}`;
+                    }).join('; ');
+                    const text = `${done ? count + ' ' : ''}Nicht genügend ausgebildetes Personal. ${why}${short && courses.length > 1 ? `; insgesamt ${crew - short} von ${crew} Ausgebildeten` : ''}.`;
+                    await sleep(CFG.assignPauseMs);
+                    const fms = await readFms(request, id);
+                    if (fms === 6) return { kind: 'err', text: `${text} Steht bereits auf Status 6.` };
+                    if (fms !== 2) return { kind: 'err', text: `${text} Status 6 nicht gesetzt, weil das Fahrzeug gerade nicht auf Status 2 steht.` };
+                    try {
+                        await setStatus(request, id, 6);
+                        return { kind: 'err', text: `${text} Auf Status 6 gesetzt.`, set6: true };
+                    } catch (err) { return { kind: 'err', text: `${text} ${err.message}` }; }
+                }
+                // Eine Person kann mehrere Lehrgänge abdecken: dann reichen weniger Leute, als der Zähler erwartet
+                const s2 = fms0 === 6 ? id : null;
+                return {
+                    kind: 'ok', complete: true, s2,
+                    text: (done ? count : 'Ausgebildetes Personal ist schon zugewiesen.') + (s2 ? ' Das Fahrzeug steht noch auf Status 6.' : ''),
+                };
+            } catch (err) {
+                throw new Error(`${done ? `${done} zugewiesen, dann abgebrochen. ` : ''}${err.message}`);
+            }
+        }
+
+        return { SMALL, kindOf, createRequest, courseName, seatsOf, coursesFor, setStatus, assign };
+    })();
+
+    // ======================================================================
     // MODUL 16: Wachen-Ausstatter (Vorlage -> Zielwachen -> fehlende Fahrzeuge abklicken)
     // Grundregeln (bitte beim Weiterbauen beibehalten):
     //   - Jeder Kauf braucht einen eigenen, echten Klick: keine Schleife, keine Warteschlange, kein "Alles kaufen".
@@ -9896,8 +10101,6 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
                 calcMax: 100, // höchstens so viele Wachen je Kostenberechnung abfragen
             };
 
-            // Kleinwachen zählen zur gleichen Art wie die große Wache
-            const SMALL = { 18: 0, 19: 6, 20: 2 };
             // Schulen, Krankenhäuser, Leitstellen usw. haben keine kaufbaren Fahrzeuge
             const NO_VEHICLES = new Set([1, 3, 4, 7, 8, 10, 14, 16, 27]);
             const TYPE_NAMES = {
@@ -9957,8 +10160,8 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
 
             const sleep = ms => new Promise(r => setTimeout(r, ms));
             const fmt = n => Number(n).toLocaleString('de-DE');
-            const kindOf = b => SMALL[b.building_type] ?? b.building_type;
-            const isSmall = b => b.small_building === true || b.building_type in SMALL;
+            const { kindOf } = STAFF;
+            const isSmall = b => b.small_building === true || b.building_type in STAFF.SMALL;
             const kindName = b =>
                 (TYPE_NAMES[kindOf(b)] ?? `Gebäudetyp ${b.building_type}`) +
                 (isSmall(b) ? ' (klein)' : '');
@@ -9969,12 +10172,6 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
             // Sortierung der Zielwachen; bei Gleichstand zählt der jeweils andere Wert, dann der Name
             const staff = b => b.personal_count ?? 0;
             const level = b => b.level ?? 0;
-            // Welche Ausbildung zählt, wenn ein Typ (z. B. NEF) in mehreren Organisationen vorkommt
-            const ORG = {
-                0: 'Feuerwehr', 2: 'Rettungsdienst', 5: 'Rettungsdienst', 6: 'Polizei', 9: 'THW',
-                11: 'Polizei', 12: 'Rettungsdienst', 13: 'Polizei', 17: 'Polizei', 24: 'Polizei', 29: 'Polizei',
-                26: 'Wasserrettung', 28: 'Wasserrettung',
-            };
             const SORTS = {
                 staffDesc: ['Personal: meiste zuerst', (a, b) => staff(b) - staff(a) || level(b) - level(a)],
                 staffAsc: ['Personal: wenigste zuerst', (a, b) => staff(a) - staff(b) || level(a) - level(b)],
@@ -10011,35 +10208,7 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
             // Bewusst nicht über ctx.http: das wiederholt bei 429/503 automatisch. Der Kauf-Link ist ein GET,
             // und ein Kauf darf hier nie von selbst wiederholt werden.
 
-            let chain = Promise.resolve();
-            let lastRequest = 0;
-
-            function request(url, init) {
-                const run = async () => {
-                    const block = S.pauseUntil - Date.now();
-                    if (S.blocked && block > 0)
-                        throw new Error(
-                            `Der Server bremst gerade. Bitte noch ${Math.ceil(block / 1000)} s warten.`
-                        );
-                    S.blocked = false;
-                    const wait = lastRequest + CFG.readPauseMs - Date.now();
-                    if (wait > 0) await sleep(wait);
-                    try {
-                        const res = await fetch(url, { credentials: 'same-origin', ...init });
-                        if (res.status === 429) {
-                            S.blocked = true;
-                            S.pauseUntil = Date.now() + CFG.blockedMs;
-                            throw new Error('Zu viele Anfragen (429). Eine Minute Pause.');
-                        }
-                        return res;
-                    } finally {
-                        lastRequest = Date.now();
-                    }
-                };
-                const p = chain.then(run);
-                chain = p.catch(() => {});
-                return p;
-            }
+            const request = STAFF.createRequest(S, CFG);
 
             async function getJson(url) {
                 const res = await request(url, { cache: 'no-store', headers: { Accept: 'application/json' } });
@@ -10069,26 +10238,9 @@ body.dark .ltr{--bg:#2b2b2b;--fg:#eee;--mut:#aaa;--line:#4a4a4a;--soft:#363636;-
 
             /* ---------- Fahrzeuge mit Ausbildungsbedarf ---------- */
 
-            // Kurzname aus dem Personal -> Name des Lehrgangs, damit derselbe Lehrgang nicht doppelt auftaucht
-            const courseName = n => EDU.EDU_MAP[n] ? n
-                : (Object.keys(EDU.EDU_MAP).find(k => EDU.EDU_MAP[k] === n) ?? n);
-
-            // Sitzplätze eines Fahrzeugtyps
-            const seatsOf = type => S.staff[type]?.staff?.max || S.staff[type]?.staff?.min || 1;
-
-            // [{ name, need }]: gleiche Quelle wie Ausbildungscheck und Kauf-Tab (EDU)
-            function coursesFor(type, building, seats = seatsOf(type)) {
-                const typ = S.staff[type];
-                if (!typ) return [];
-                const own = building && ORG[kindOf(building)];
-                const only = typ.schooling?.[own] ? { ...typ, schooling: { [own]: typ.schooling[own] } } : typ;
-                const list = EDU.requirements(type, only).map(q => ({ name: courseName(q.name), need: Math.min(q.need, seats) }));
-                // Alle Sitzplätze werden mit Ausgebildeten besetzt, auch wenn das Fahrzeug selbst weniger verlangt:
-                // Einsätze fordern oft mehrere Ausgebildete, sonst heißt es dort "es fehlen noch x".
-                // Bei mehreren Lehrgängen gilt je Lehrgang die nötige Zahl, der Rest hat irgendeinen davon (siehe planStaff).
-                if (list.length === 1) list[0].need = seats;
-                return list;
-            }
+            // Sitzplätze und Lehrgänge eines Fahrzeugtyps, Regeln siehe STAFF
+            const seatsOf = type => STAFF.seatsOf(S.staff[type]);
+            const coursesFor = (type, building, seats) => STAFF.coursesFor(type, S.staff[type], building, seats);
             const persons = n => `${n} ${n === 1 ? 'Person' : 'Personen'}`;
             const courseText = (type, b) => {
                 const c = coursesFor(type, b);
@@ -10805,79 +10957,6 @@ h3 { font-size: 16px; margin: 0 0 4px; }
 
             /* ---------- Personal zuweisen: ein Klick = ein Fahrzeug ---------- */
 
-            const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content ?? '';
-
-            // Zuweisungsseite lesen: wer ist frei, wer schon zugewiesen, wer passt zu welchem Lehrgang?
-            function parseStaff(html, courses) {
-                const doc = new DOMParser().parseFromString(html, 'text/html');
-                const trs = [...doc.querySelectorAll('#personal_table tbody tr')].filter(tr => tr.querySelector('td'));
-                if (!trs.length) throw new Error('Personalliste nicht gefunden.');
-                const eduCol = [...doc.querySelectorAll('#personal_table thead th')].findIndex(th => /ausbildung/i.test(th.textContent));
-                // Lehrgangsschlüssel stehen im Filter des Spiels (Wert = Schlüssel, Text = Name)
-                const options = [...doc.querySelectorAll('select.education-filter option')]
-                    .filter(o => o.value !== 'all' && o.value !== 'no-education');
-                const keysOf = courses.map(c => new Set(options.filter(o => EDU.matchEduName(c.name, o.textContent.trim())).map(o => o.value)));
-                return trs.map(tr => {
-                    let keys = [];
-                    try { keys = JSON.parse(tr.getAttribute('data-filterable-by') || '[]'); } catch (e) { /* ohne Angabe */ }
-                    const cell = eduCol >= 0 ? tr.querySelectorAll('td')[eduCol] : null;
-                    if (cell) cell.querySelectorAll('br').forEach(br => br.replaceWith('\n'));
-                    const names = (cell?.textContent ?? '').split(/[,;\n]+/).map(x => x.trim()).filter(Boolean);
-                    const button = tr.querySelector('a.btn-success[personal_id]');
-                    const assigned = !!tr.querySelector('.btn-assigned');
-                    const inSchool = !!tr.querySelector('span[data-education-key]');
-                    const elsewhere = !assigned && !!tr.querySelector('a[href*="/vehicles/"]:not([personal_id])');
-                    return {
-                        href: button?.getAttribute('href'),
-                        assigned, inSchool, elsewhere,
-                        free: !!button && !assigned && !inSchool && !elsewhere,
-                        skills: keys.length || names.length,
-                        fits: courses.map((c, i) => keys.some(k => keysOf[i].has(k)) || names.some(n => EDU.matchEduName(c.name, n))),
-                    };
-                });
-            }
-
-            // Wen zuweisen? Nur Leute mit passender Ausbildung: erst was je Lehrgang nötig ist, dann bis alle
-            // Sitzplätze (crew) besetzt sind. lacking = Lehrgänge, für die es nicht reicht, short = so viele Leute fehlen insgesamt
-            function planStaff(people, courses, crew) {
-                const open = courses.map((c, i) => Math.max(0, c.need - people.filter(p => p.assigned && p.fits[i]).length));
-                const pick = [];
-                const useful = p => p.fits.filter((f, i) => f && open[i] > 0).length;
-                const pool = people.filter(p => p.free);
-                for (;;) {
-                    const best = pool.filter(p => !pick.includes(p) && useful(p) > 0)
-                        .sort((a, b) => useful(b) - useful(a) || a.skills - b.skills)[0];
-                    if (!best) break;
-                    pick.push(best);
-                    best.fits.forEach((f, i) => { if (f && open[i] > 0) open[i]--; });
-                }
-                const lacking = courses.map((c, i) => ({ ...c, i, lack: open[i] })).filter(c => c.lack > 0);
-                let short = Math.max(0, crew - people.filter(p => p.assigned && p.fits.some(Boolean)).length - pick.length);
-                for (const p of pool.sort((a, b) => a.skills - b.skills))
-                    if (short > 0 && p.fits.some(Boolean) && !pick.includes(p)) { pick.push(p); short--; }
-                return { pick, lacking, short };
-            }
-
-            // Aktuellen Status frisch vom Spiel holen. no-store: sonst kann der Browser die Antwort von eben noch einmal liefern
-            async function readFms(id) {
-                const res = await request(`/api/v2/vehicles/${id}`, { cache: 'no-store' });
-                if (!res.ok) throw new Error(`Status nicht lesbar (${res.status}).`);
-                return Number((await res.json()).result?.fms_real);
-            }
-            // Status setzen und nachprüfen. Das Spiel zeigt den neuen Status manchmal erst nach ein paar Sekunden an,
-            // deshalb wird bis zu viermal nachgesehen. Gesetzt wird nur einmal.
-            async function setStatus(id, to) {
-                const res = await request(`/vehicles/${id}/set_fms/${to}`, { cache: 'no-store' });
-                if (!res.ok) throw new Error(`Status ${to} nicht gesetzt (${res.status}).`);
-                let now;
-                for (const wait of [700, 1500, 2500, 4000]) {
-                    await sleep(wait);
-                    now = await readFms(id);
-                    if (now === to) { Fleet.setLocal(Number(id), to); return; }
-                }
-                throw new Error(`Status ${to} wurde gesetzt, das Spiel meldet aber weiter Status ${now}. Bitte am Fahrzeug nachsehen.`);
-            }
-
             async function assignStaff(event, id) {
                 if (!event.isTrusted || S.busy || S.calc || Date.now() < S.pauseUntil) return;
                 let e = S.training[id];
@@ -10887,68 +10966,20 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 const say = (kind, text, s2) => { S.staffMsg = { kind, text: `${title}: ${text}`, s2 }; if (S.view === 'training' && !S.assign) render(); };
                 S.busy = true;
                 say('info', 'Personal wird geprüft …');
-                let done = 0;
                 try {
                     if (e.m === undefined) {   // Eintrag aus einer älteren Version: Angaben nachladen
                         await loadStationCounts(e.b);
                         if (!S.training[id]) throw new Error('Dieses Fahrzeug ist schon besetzt.');
                         e = S.training[id];
                     }
-                    const courses = coursesFor(e.t, b, e.m);
-                    const res = await request(`/vehicles/${id}/zuweisung`);
-                    if (!res.ok) throw new Error(`Zuweisungsseite nicht erreichbar (${res.status}).`);
-                    const people = parseStaff(await res.text(), courses);
-                    const crew = e.m;
-                    const { pick, lacking, short } = planStaff(people, courses, crew);
-
-                    for (const p of pick) {
-                        say('info', `Weise zu … ${done + 1} von ${pick.length}`);
-                        if (done) await sleep(CFG.assignPauseMs + Math.random() * CFG.buyJitterMs);
-                        const url = new URL(p.href, location.origin);
-                        if (url.origin !== location.origin) throw new Error('Unerwarteter Zuweisungs-Link.');
-                        const r = await request(url.pathname + url.search, {
-                            method: 'POST',
-                            headers: {
-                                'content-type': 'application/x-www-form-urlencoded; charset=UTF-8',
-                                'x-csrf-token': csrf(),
-                                'x-requested-with': 'XMLHttpRequest',
-                            },
-                        });
-                        // Das Spiel schickt die Zeile zurück; "btn-assigned" heißt: zugewiesen
-                        if (!r.ok || !(await r.text()).includes('btn-assigned')) throw new Error('Das Spiel hat die Zuweisung nicht bestätigt.');
-                        done++;
+                    const r = await STAFF.assign({ id, courses: coursesFor(e.t, b, e.m), crew: e.m, fms: e.f, request, CFG, say: text => say('info', text) });
+                    if (S.training[id]) {
+                        if (r.complete) S.training[id].done = true;
+                        if (r.set6) Object.assign(S.training[id], { s6: true, f: 6 });
                     }
-                    const count = `${done} ${done === 1 ? 'Person' : 'Personen'} zugewiesen.`;
-
-                    if (lacking.length || short) {
-                        const why = (lacking.length ? lacking : courses.map((c, i) => ({ ...c, i, lack: 0 }))).map(c => {
-                            const fit = people.filter(p => p.fits[c.i]);
-                            const bound = fit.filter(p => p.elsewhere).length;
-                            const school = fit.filter(p => !p.elsewhere && p.inSchool).length;
-                            const extra = [bound && `${bound} an andere Fahrzeuge gebunden`, school && `${school} in Ausbildung`].filter(Boolean);
-                            return `${c.name}: ${c.need - c.lack} von ${c.need} besetzt${extra.length ? ` (${extra.join(', ')})` : ''}`;
-                        }).join('; ');
-                        const text = `${done ? count + ' ' : ''}Nicht genügend ausgebildetes Personal. ${why}${short && courses.length > 1 ? `; insgesamt ${crew - short} von ${crew} Ausgebildeten` : ''}.`;
-                        await sleep(CFG.assignPauseMs);
-                        const fms = await readFms(id);
-                        if (fms === 6) say('err', `${text} Steht bereits auf Status 6.`);
-                        else if (fms !== 2) say('err', `${text} Status 6 nicht gesetzt, weil das Fahrzeug gerade nicht auf Status 2 steht.`);
-                        else {
-                            try {
-                                await setStatus(id, 6);
-                                if (S.training[id]) { S.training[id].s6 = true; S.training[id].f = 6; }
-                                say('err', `${text} Auf Status 6 gesetzt.`);
-                            } catch (err) { say('err', `${text} ${err.message}`); }
-                        }
-                    } else {
-                        // Eine Person kann mehrere Lehrgänge abdecken: dann reichen weniger Leute, als der Zähler erwartet
-                        if (S.training[id]) S.training[id].done = true;
-                        const s2 = e.f === 6 ? id : null;
-                        say('ok', (done ? count : 'Ausgebildetes Personal ist schon zugewiesen.')
-                            + (s2 ? ' Das Fahrzeug steht noch auf Status 6.' : ''), s2);
-                    }
+                    say(r.kind, r.text, r.s2);
                 } catch (err) {
-                    say('err', `${done ? `${done} zugewiesen, dann abgebrochen. ` : ''}${err.message}`);
+                    say('err', err.message);
                 }
                 // Bestand neu lesen und Mindestpause abwarten, erst dann ist der nächste Klick möglich
                 await Promise.all([recheck(e.b), sleep(CFG.buyPauseMs + Math.random() * CFG.buyJitterMs)]);
@@ -10965,7 +10996,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                         S.busy = true;
                         ev.target.disabled = true;
                         try {
-                            await setStatus(m.s2, 2);
+                            await STAFF.setStatus(request, m.s2, 2);
                             S.staffMsg = { kind: 'ok', text: 'Fahrzeug steht wieder auf Status 2.' };
                         } catch (err) { S.staffMsg = { kind: 'err', text: err.message }; }
                         S.busy = false;
@@ -15457,6 +15488,192 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 while (modals.length) modals.at(-1).close();
                 document.getElementById(MENU)?.remove();
             });
+        },
+    });
+
+    // ======================================================================
+    // MODUL 27: Protokoll: Personal zuweisen (beendete Lehrgänge in der Leitstelle)
+    // Grundregeln wie beim Wachen-Ausstatter: ein echter Klick = ein Fahrzeug, kein "Alle zuweisen", Klicks während einer
+    // laufenden Zuweisung verfallen. Wer genommen wird und wann Status 6 gesetzt wird, steht bei STAFF.
+    // ======================================================================
+    // KURZ ERKLÄRT
+    //   Was es tut:   Knopf an jedem Eintrag "Lehrgang erfolgreich": zeigt je Wache die Fahrzeuge, denen diese Ausbildung fehlt.
+    //   Wann es lädt: Erst beim Klick, und nur die Wachen aus dem Eintrag.
+    //   Braucht:      Gebäudeliste, Typdaten, Ausbildungs-Zuordnung (EDU), Zuweisung (STAFF).
+    //   Anpassbar:    CFG (Suche nach "★ ANPASSBAR")
+    register({
+        id: 'protokoll-zuweisen',
+        name: 'Protokoll: Personal zuweisen',
+        description: 'Knopf an beendeten Lehrgängen im Protokoll: zeigt die Fahrzeuge der Wachen, denen diese Ausbildung fehlt, und besetzt sie mit einem Klick pro Fahrzeug.',
+        where: 'Leitstelle > Protokoll',
+        match: loc => /^\/buildings\/\d+(\/protocol\w*)?\/?$/.test(loc.pathname),
+
+        init(ctx) {
+            // ★ ANPASSBAR: Pausen dürfen größer werden, nicht kleiner.
+            const CFG = {
+                readPauseMs: 400, // Abstand zwischen reinen Abfragen
+                blockedMs: 60000, // Pause, wenn der Server "429 zu viele Anfragen" meldet
+                assignPauseMs: 1000, // Mindestabstand zwischen zwei Zuweisungen
+                buyJitterMs: 300, // zufälliger Aufschlag
+            };
+            const { h } = ctx.dom;
+            const S = { busy: false, pauseUntil: 0, blocked: false };
+            const request = STAFF.createRequest(S, CFG);
+            const clean = el => el.textContent.replace(/\s+/g, ' ').trim();
+            const cells = tr => [...tr.children].filter(x => x.tagName === 'TD');
+            const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
+            const lock = on => { S.busy = on; document.body.classList.toggle('lsstb-pz-busy', on); };
+            ctx.onCleanup(() => document.body.classList.remove('lsstb-pz-busy'));
+            const added = new Set();                 // alles, was dieses Modul in die Seite gesetzt hat
+            const seen = new WeakSet();              // schon geprüfte Zeilen
+            ctx.onCleanup(() => added.forEach(el => el.remove()));
+            ctx.addStyle(`
+                .lsstb-pz-btn { margin-left:8px; }
+                .lsstb-pz { padding:8px; border:1px solid rgba(128,128,128,.5); border-radius:4px; }
+                .lsstb-pz h5 { margin:10px 0 4px; font-weight:bold; }
+                .lsstb-pz h5:first-child { margin-top:0; }
+                .lsstb-pz .lsstb-pz-row { display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:4px 0; border-top:1px solid rgba(128,128,128,.3); }
+                .lsstb-pz .lsstb-pz-row > span:first-child { flex:1 1 200px; }
+                .lsstb-pz-busy .lsstb-pz-row button { opacity:.5; cursor:not-allowed; }
+                .lsstb-pz .lsstb-pz-msg { flex-basis:100%; }
+                .lsstb-pz .lsstb-pz-msg:empty { display:none; }`);
+
+            // Eintrag lesen: { course, stations: Map(Wachen-ID -> { name, people }), last }. Die Leute stehen in derselben Zeile
+            // oder in Zeilen ohne eigenes Datum darunter. Der erste Gebäude-Link ist die Schule, der zählt nicht mit.
+            function readEntry(tr) {
+                const tds = cells(tr);
+                const at = tds.findIndex(td => clean(td) === 'Lehrgang erfolgreich');
+                const course = at >= 0 && tds[at + 1] ? clean(tds[at + 1]) : '';
+                if (!course) return null;
+                const rows = [tr];
+                for (let next = tr.nextElementSibling; next && !/\d{1,2}:\d{2} Uhr/.test(next.cells?.[0]?.textContent ?? ''); next = next.nextElementSibling) rows.push(next);
+                const links = rows.flatMap(r => [...r.querySelectorAll('a[href*="/buildings/"]')]);
+                const stations = new Map();
+                for (const a of links.slice(1)) {
+                    const id = a.getAttribute('href').match(/\/buildings\/(\d+)/)?.[1];
+                    if (!id) continue;
+                    const s = stations.get(id) ?? { name: clean(a), people: 0 };
+                    s.people++;
+                    stations.set(id, s);
+                }
+                return stations.size ? { course, cell: tds[at + 1], stations, last: rows.at(-1) } : null;
+            }
+
+            function addButtons() {
+                const root = document.getElementById('tab_protocol') ?? document.getElementById('protocol_table') ?? document;
+                for (const tr of root.querySelectorAll('tr')) {
+                    if (seen.has(tr)) continue;
+                    seen.add(tr);
+                    const entry = readEntry(tr);
+                    if (!entry) continue;
+                    let panel = null;
+                    const button = h('button', { type: 'button', className: 'btn btn-xs btn-default lsstb-pz-btn', textContent: 'Personal zuweisen' });
+                    button.setAttribute('aria-expanded', 'false');
+                    button.addEventListener('click', e => {
+                        e.preventDefault();
+                        if (!panel) {
+                            const box = h('div', { className: 'lsstb-pz' });
+                            panel = h('tr', {}, h('td', { colSpan: 20 }, box));
+                            seen.add(panel);
+                            added.add(panel);
+                            entry.last.after(panel);
+                            fillPanel(box, entry);
+                        } else panel.hidden = !panel.hidden;
+                        button.setAttribute('aria-expanded', String(!panel.hidden));
+                    });
+                    added.add(button);
+                    entry.cell.append(button);
+                }
+            }
+
+            async function fillPanel(box, { course, stations }) {
+                box.textContent = 'Lade Wachen …';
+                let buildings, types;
+                try {
+                    [buildings, types] = await Promise.all([ctx.api.buildings(), ctx.api.vehicleTypes()]);
+                } catch (e) {
+                    box.replaceChildren(`Gebäudeliste nicht ladbar: ${e.message} `, retry(() => fillPanel(box, { course, stations })));
+                    return;
+                }
+                box.replaceChildren();
+                const parts = [...stations].map(([id, s]) => {
+                    const list = h('div', { textContent: 'wartet …' });
+                    box.append(h('h5', {}, `${s.name} `, h('small', {}, `${many(s.people, 'Person', 'Personen')} ausgebildet`)), list);
+                    return { list, building: buildings.find(b => String(b.id) === id), id };
+                });
+                for (const p of parts) {
+                    if (!box.isConnected) return;    // Seite oder Modul inzwischen geschlossen
+                    await fillStation(p, course, types);
+                }
+            }
+            const retry = fn => h('button', { type: 'button', className: 'btn btn-xs btn-default', textContent: 'Noch einmal', onclick: fn });
+
+            async function fillStation(part, course, types) {
+                const { list, building, id } = part;
+                if (!building) { list.textContent = 'Diese Wache gehört nicht (mehr) dir.'; return; }
+                list.textContent = 'Lade Fahrzeuge …';
+                try {
+                    const res = await request(`/api/v2/buildings/${id}/vehicles`, { cache: 'no-store', headers: { Accept: 'application/json' } });
+                    if (!res.ok) throw new Error(`Fahrzeuge nicht ladbar (${res.status}).`);
+                    const data = await res.json();
+                    const fitting = Object.values(data?.result ?? data ?? {}).map(v => {
+                        const typ = types[v.vehicle_type];
+                        const crew = v.max_personnel_override || STAFF.seatsOf(typ);   // im Spiel weniger Plätze eingestellt: das gilt
+                        return { v, typ, crew, courses: STAFF.coursesFor(v.vehicle_type, typ, building, crew) };
+                    }).filter(x => x.courses.some(c => EDU.matchEduName(c.name, course)));
+                    const open = fitting.filter(x => (x.v.assigned_personnel_count ?? 0) < x.crew);
+                    open.sort((a, b) => String(a.v.caption).localeCompare(String(b.v.caption), 'de', { numeric: true }));
+                    list.replaceChildren(...(open.length ? open.map(vehicleRow)
+                        : [fitting.length ? `Alle passenden Fahrzeuge sind schon besetzt (${fitting.length}).` : 'Hier steht kein Fahrzeug, das diese Ausbildung braucht.']));
+                } catch (e) {
+                    list.replaceChildren(`${e.message} `, retry(() => fillStation(part, course, types)));
+                }
+            }
+
+            function vehicleRow({ v, typ, crew, courses }) {
+                const type = typ?.caption ?? `Fahrzeugtyp ${v.vehicle_type}`;
+                const name = v.caption && v.caption !== type ? `${v.caption} (${type})` : type;
+                const count = h('small', { textContent: ` ${v.assigned_personnel_count ?? 0} von ${crew} besetzt${Number(v.fms_real) === 6 ? ', Status 6' : ''}` });
+                const msg = h('div', { className: 'lsstb-pz-msg' });
+                msg.setAttribute('role', 'status');
+                const say = (kind, text) => { msg.className = `lsstb-pz-msg ${{ ok: 'text-success', err: 'text-danger' }[kind] ?? ''}`; msg.textContent = text; };
+                // Ein Klick, eine Aktion: während eine läuft und in der Pause danach ist jeder weitere Klick wirkungslos
+                const once = async (event, fn) => {
+                    if (!event.isTrusted || S.busy || Date.now() < S.pauseUntil) return;
+                    lock(true);
+                    try { await fn(); } catch (e) { say('err', e.message); }
+                    await new Promise(r => setTimeout(r, CFG.assignPauseMs));
+                    lock(false);
+                };
+                const go = h('button', { type: 'button', className: 'btn btn-xs btn-success', textContent: 'Zuweisen' });
+                go.addEventListener('click', event => once(event, async () => {
+                    go.disabled = true;
+                    try {
+                        say('', 'Personal wird geprüft …');
+                        const r = await STAFF.assign({ id: v.id, courses, crew, fms: Number(v.fms_real), request, CFG, say: text => say('', text) });
+                        say(r.kind, r.text);
+                        if (r.set6) v.fms_real = 6;
+                        if (r.complete) { go.remove(); count.textContent = ' fertig besetzt'; }
+                        if (r.s2) {
+                            const back = h('button', { type: 'button', className: 'btn btn-xs btn-default', textContent: 'Auf Status 2 setzen' });
+                            back.addEventListener('click', ev => once(ev, async () => {
+                                back.disabled = true;
+                                try { await STAFF.setStatus(request, v.id, 2); say('ok', 'Fahrzeug steht wieder auf Status 2.'); } finally { back.disabled = false; }
+                            }));
+                            msg.append(' ', back);
+                        }
+                    } finally { go.disabled = false; }
+                }));
+                const hand = h('a', { className: 'btn btn-xs btn-default', href: `/vehicles/${v.id}/zuweisung`, target: '_blank', rel: 'noopener', textContent: 'Von Hand' });
+                return h('div', { className: 'lsstb-pz-row' }, h('span', {}, name, count), go, hand, msg);
+            }
+
+            // Das Spiel lädt den Protokoll-Tab erst beim Anklicken nach
+            let timer = null;
+            const observer = new MutationObserver(() => { timer ??= setTimeout(() => { timer = null; addButtons(); }, 300); });
+            observer.observe(document.body, { childList: true, subtree: true });
+            ctx.onCleanup(() => { observer.disconnect(); clearTimeout(timer); });
+            addButtons();
         },
     });
 
