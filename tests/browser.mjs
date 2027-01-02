@@ -4,7 +4,7 @@
 //   node tests/browser.mjs            testet lss-toolbox.user.js
 //   CHROME=/pfad/chrome node ...      anderer Browser
 //
-// Die Erwartungen stehen je Seite in einer eigenen Datei: startseite.js, einsatz.js, werbung.js, frhelfer.js, ueberlastet.js.
+// Die Erwartungen stehen je Seite in einer eigenen Datei: startseite.js, einsatz.js, werbung.js, frhelfer.js, ueberlastet.js, zurueckstellen.js.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import http from 'node:http';
@@ -26,7 +26,21 @@ const eintrag = (i, typ, credits) => `<div id="mission_${i}" class="missionSideB
 const EINSATZ_MIT_FR = `<script>window.alarme = []; if (!sessionStorage['lss-fr-helfer']) sessionStorage['lss-fr-helfer'] = JSON.stringify({ done: [], skipped: [], last: 0 }); localStorage['lss-fr-helfer.filter'] = JSON.stringify({ pause: 3 });</script>
 <h1 id="missionH1">E</h1><input type="checkbox" class="vehicle_checkbox" value="11"><span id="vehicle_element_content_11" vehicle_type="KdoW"></span>
 <button id="frrAlertButton" onclick="document.querySelector('.vehicle_checkbox').checked = true">FR</button><button id="mission_alarm_btn" onclick="alarme.push(Date.now())">Alarm</button>`;
+// Für zurueckstellen.js: drei Straßenblockaden (2, 3, 4) brauchen je eine Zivilstreife, es ist aber nur eine frei.
+// Erst wenn Einsatz 1 alarmiert ist, kommen zwei zurück. Nachladen bringt immer nur weitere Löschfahrzeuge.
+const reihe = { besuche: [], alarme: [], geladen: {} };
+const ART = { 1: [2, 500], 2: [1, 5000], 3: [1, 5000], 4: [1, 5000], 5: [3, 3000] };
+function einsatzDerReihe(id) {
+    reihe.besuche.push(id);
+    const blockaden = reihe.alarme.filter(x => ART[x][0] === 1).length;
+    const zivil = (reihe.alarme.includes(1) ? 3 : 1) - blockaden > 0;
+    return `<h1 id="missionH1">E</h1><div id="mission_general_info" data-mission-title="Art ${ART[id][0]}"></div><a id="mission_help" href="/einsaetze/${ART[id][0]}">Hilfe</a>
+<button class="missing_vehicles_load" onclick="fetch('/geladen/${id}'); const b = document.querySelector('.vehicle_checkbox').cloneNode(); b.value = 1000 + document.querySelectorAll('.vehicle_checkbox').length; b.checked = false; document.getElementById('liste').append(b)">Fahrzeuge nachladen</button>
+<div id="liste"><input type="checkbox" class="vehicle_checkbox" value="11" vehicle_type_id="0">${zivil ? '<input type="checkbox" class="vehicle_checkbox" value="12" vehicle_type_id="98">' : ''}</div>
+<input type="hidden" id="next_mission_id"><button id="mission_alarm_btn" onclick="location.href = '/alarm/${id}/' + document.getElementById('next_mission_id').value">Alarm</button>`;
+}
 const SEITEN = {
+    zurueckstellen: { pfad: '/', html: () => `<div class="mission-participation-filters"></div><div id="mission_list">${Object.entries(ART).map(([i, [typ, credits]]) => eintrag(i, typ, credits).replace('class="panel "', 'class="panel panel-success"')).join('')}</div>` },
     startseite: { pfad: '/', html: () => `<ul><li><a href="/note">Notizen</a></li></ul><div id="missions_outer"><div class="mission-participation-filters"></div><div class="missions-panel-main"><a class="mission_selection">x</a></div><div id="missions-panel-body"><div id="mission_list">${Array.from({ length: 30 }, (_, i) => eintrag(i + 1, i % 3 + 1, (i + 1) * 500)).join('')}</div></div></div><div id="radio_panel_heading"></div>` },
     einsatz: { pfad: '/missions/1', html: () => `<h1 id="missionH1">E</h1><div id="missing_text" class="alert"><div data-requirement-type="vehicles">Fehlende Fahrzeuge: 2 Löschfahrzeuge (LF), 1 Drehleiter (DLK 23)</div></div><table><tr><td><input type="checkbox" class="vehicle_checkbox" value="11" vehicle_type_id="0" vehicle_type="LF 20"></td></tr><tr><td><input type="checkbox" class="vehicle_checkbox" value="12" vehicle_type_id="2" vehicle_type="DLK 23"></td></tr></table><p id="leer">leer</p>` },
     werbung: { pfad: '/', html: () => '' },
@@ -58,6 +72,8 @@ window.T = {
     },
     // Echter Tastendruck über die Fernsteuerung des Browsers, Scripte können das sonst nicht
     taste: key => fetch('/taste', { method: 'POST', body: key }),
+    // Echter Mausklick auf ein Element
+    klick(el) { const r = el.getBoundingClientRect(); return fetch('/klick', { method: 'POST', body: JSON.stringify([r.x + r.width / 2, r.y + r.height / 2]) }); },
     async lauf(test) {
         try { await test(); } catch (e) { this.ergebnisse.push({ name: 'Test abgebrochen', ok: false, ist: String(e.stack ?? e), soll: '' }); }
         await fetch('/bericht', { method: 'POST', body: JSON.stringify({ ergebnisse: this.ergebnisse, err: __err }) });
@@ -69,6 +85,18 @@ let ueberlastet = 1;             // so viele Aufrufe beantwortet die Seite "uebe
 function antwort(seite, url) {
     if (seite === 'ueberlastet' && url === SEITEN[seite].pfad && ueberlastet-- > 0)
         return [503, 'text/html; charset=utf-8', `<!DOCTYPE html><meta charset="utf-8"><body><script>${VORSPANN}</script>Fehler<script>sessionStorage['lss-fr-helfer'] = JSON.stringify({ done: ['7'], skipped: [], last: 0 })</script><script src="/toolbox.js"></script><script src="/test.js"></script>`];
+    if (seite === 'zurueckstellen') {
+        const [, was, id, next] = /^\/(missions|alarm|geladen)\/(\d)(?:\/(\d?))?$/.exec(url) ?? [];
+        if (was === 'alarm') reihe.alarme.push(Number(id));
+        if (was === 'geladen') reihe.geladen[id] = (reihe.geladen[id] ?? 0) + 1;
+        if (was === 'missions' || was === 'alarm') {
+            const inhalt = was === 'missions' ? einsatzDerReihe(Number(id)) : next ? `<script>location.replace('/missions/${next}')</script>` : '';
+            return [200, 'text/html; charset=utf-8', `<!DOCTYPE html><meta charset="utf-8"><body>${inhalt}${was === 'alarm' && next ? '' : `<script>${VORSPANN}</script><script src="/toolbox.js"></script><script src="/test.js"></script>`}`];
+        }
+        if (url === '/reihe') return [200, 'application/json', JSON.stringify(reihe)];
+        if (url === '/einsaetze.json') return [200, 'application/json', JSON.stringify([1, 2, 3].map(i => ({ id: String(i), name: 'Art ' + i, requirements: i === 1 ? { civil_patrolcar: 1 } : { firetrucks: 1 } })))];
+        if (url.startsWith('/api/v2/vehicles')) return [200, 'application/json', JSON.stringify({ result: [0, 98].map((t, i) => ({ id: 11 + i, vehicle_type: t, fms_real: 2, building_id: 1000 })), paging: {} })];
+    }
     if (seite === 'werbung') {
         if (url === '/api/buildings') return [200, 'application/json', JSON.stringify(WACHEN)];
         if (url === '/geworben') return [200, 'application/json', JSON.stringify(WACHEN.filter(w => geworben.has(w.id)).map(w => w.building_type))];
@@ -95,11 +123,18 @@ async function teste(seite) {
     // Chrome DevTools Protocol über eine Leitung: JSON-Nachrichten, getrennt durch ein Nullzeichen
     const antworten = new Map();
     const befehl = (method, params = {}, sessionId) => new Promise(r => { antworten.set(++nr, r); chrome.stdio[3].write(JSON.stringify({ id: nr, method, params, sessionId }) + '\0'); });
-    async function druecke(key) {
+    async function verbinde() {
         if (!sitzung) {
             const ziel = (await befehl('Target.getTargets')).targetInfos.find(t => t.type === 'page');
             sitzung = (await befehl('Target.attachToTarget', { targetId: ziel.targetId, flatten: true })).sessionId;
         }
+    }
+    async function klicke(x, y) {
+        await verbinde();
+        for (const type of ['mousePressed', 'mouseReleased']) await befehl('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, sitzung);
+    }
+    async function druecke(key) {
+        await verbinde();
         for (const type of ['keyDown', 'keyUp']) await befehl('Input.dispatchKeyEvent', { type, key, text: type === 'keyDown' ? key : undefined, code: 'Key' + key.toUpperCase(), windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0) }, sitzung);
     }
     const bericht = new Promise(r => { melde = r; });
@@ -107,6 +142,11 @@ async function teste(seite) {
         if (req.url === '/bericht') {
             let body = '';
             req.on('data', d => { body += d; }).on('end', () => { res.end(); melde(JSON.parse(body)); });
+            return;
+        }
+        if (req.url === '/klick') {
+            let ort = '';
+            req.on('data', d => { ort += d; }).on('end', async () => { res.end(); await klicke(...JSON.parse(ort)); });
             return;
         }
         if (req.url === '/taste') {

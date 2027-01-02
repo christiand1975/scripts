@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Toolbox
 // @namespace    lss-toolbox
-// @version      2.13.5.0
+// @version      2.14.0.0
 // @author       Gr1su
 // @homepageURL  https://github.com/christiand1975/scripts
 // @description  Bündelt mehrere Leitstellenspiel-Helfer als einzeln schaltbare Module (Fahrzeug-Abgleich, Ausbildungscheck, Personal-Übersicht, MissionShare, Massenausbau, Lehrgangszuweiser, Anwerbungen nicht Premium, Personalzuweiser, Personalbeschaffer, Ausbildungs-Mausschoner, Zentrale Einstellungen, Fahrzeuge umbenennen, Statuszähler, Wachen-Ausstatter, Einsatzfilter, Tageszusammenfassung, Schnellanfahrt, FR-Helfer, Freigabenwert, Mitglieder-Karte, Verfallswarnung, Credits-Knick, Dashboard)
@@ -178,7 +178,7 @@
     // KONFIGURATION – hier deine Werte eintragen
     // ======================================================================
     // ★ ANPASSBAR: Versionsnummer, muss gleich der @version oben sein.
-    const VERSION = '2.13.5.0';      // muss zur @version im Header passen
+    const VERSION = '2.14.0.0';      // muss zur @version im Header passen
     const CONFIG = {
         // Adresse der veröffentlichten .user.js, z. B.
         // 'https://raw.githubusercontent.com/DEINNAME/lss-toolbox/main/lss-toolbox.user.js'
@@ -11619,7 +11619,10 @@ h3 { font-size: 16px; margin: 0 0 4px; }
  *     Ist der AAO-Name abgekürzt, macht das Script einen Vorschlag. Sind mehrere AAOs möglich,
  *     wählst du mit Taste 1, 2 oder 3. Nach dem Alarmieren ist die Zuordnung gemerkt.
  *  3. Taste F noch einmal: Es wird alarmiert, und der nächste Einsatz öffnet sich.
- *  Taste G überspringt einen Einsatz.
+ *  Die Liste läuft nach Credits, die höchsten zuerst.
+ *  Fehlen bei der Methode Bedarf auch nach 10-mal Nachladen noch nötige Fahrzeuge, stellt F den Einsatz zurück, zusammen mit allen
+ *  noch offenen Einsätzen derselben Art. Zurückgestelltes kommt am Ende der Liste wieder dran, bis alles alarmiert ist.
+ *  Taste G stellt nur diesen einen Einsatz ans Ende.
  *  Am Handy gibt es statt der Tasten große Knöpfe, und der Startknopf schwebt über der Fußleiste.
  *
  * WAS DAS SCRIPT ABSICHTLICH NICHT TUT
@@ -11738,6 +11741,9 @@ h3 { font-size: 16px; margin: 0 0 4px; }
             const LOAD_MODE = 'einmal';
             // Notbremse, damit es nie endlos lädt. Vorher hört es schon auf, wenn nichts Neues mehr kommt.
             const MAX_LOADS = 50;
+            // ★ ANPASSBAR: So oft wird beim Durchgehen der Liste (Methode Bedarf) je Einsatz höchstens nachgeladen.
+            //   Fehlt danach noch etwas Nötiges, wird der Einsatz ans Ende der Liste gestellt.
+            const QUEUE_LOADS = 10;
             // ★ ANPASSBAR: So oft wird höchstens nachgeladen, wenn nur noch Verzichtbares fehlt (Ausbreitung, Reserve, NEF ...).
             const SOFT_LOADS = 3;
             // ★ ANPASSBAR: War eine Fahrzeugart in der kompletten Liste nicht mehr frei, wird so viele Minuten lang nicht
@@ -12176,7 +12182,8 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     const guessed = () => all().reduce((t, v) => t + ridersGuess(v), 0);
                     for (const v of [...pool]) { if (guessed() >= riders) break; if (v.type === 137) take(v); }
                     const known = Object.keys(riderMap).length > 0;
-                    const canLoad = worthLoading('reiter') && (!owned || owned.has('134') || owned.has('137') || known);
+                    const anyRiders = !owned || owned.has('134') || owned.has('137') || known;
+                    const canLoad = worthLoading('reiter') && anyRiders;
                     if (guessed() < riders && canLoad && (!owned || owned.has('137'))) wantMore = true;     // vielleicht steht ein Zugfahrzeug weiter hinten in der Liste
                     const sure = () => trained() + all().reduce((t, v) => t + ridersSpare(v), 0);
                     if (guessed() < riders) for (const v of [...pool]) { if (sure() >= riders) break; if (ridersSpare(v)) take(v); }
@@ -12184,7 +12191,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                         // Zugfahrzeuge fahren mit, nur ihre Reiter sind nicht eingelesen: anzeigen, aber nicht aufhalten
                         const likely = guessed() >= riders;
                         missing.push({ text: `${riders - sure()} Reiter${likely ? ' nicht sicher' : ''}${known && !likely ? '' : ' (Tipp: Knopf „Reiter einlesen“)'}`,
-                            optional: likely, load: canLoad && !likely, key: likely ? '' : 'reiter' });
+                            optional: likely, load: canLoad && !likely, can: anyRiders, key: likely ? '' : 'reiter' });
                     }
                 }
                 const replaced = [];                                     // Anforderungen, für die nur ein Ersatz gefunden wurde
@@ -12210,7 +12217,8 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     }
                     const open = need[k] - got;
                     if (open > 0) missing.push({ text: `${open}× ${NEED[k][0]}`, optional: OPTIONAL.has(k) || got >= (core.need[k] || 0) || (k === 'seg_elw' && !m.r.seg_elw)
-                        || ([...PATROL, 'police_service_group_leader'].includes(k) && got >= ((m.base || m).r[k] || 0)), load: !k.endsWith('_only_if_needed') && worthLoading(k), key: k });
+                        || ([...PATROL, 'police_service_group_leader'].includes(k) && got >= ((m.base || m).r[k] || 0)), load: !k.endsWith('_only_if_needed') && worthLoading(k),
+                        can: !k.endsWith('_only_if_needed') && owns(k), key: k });
                 });
                 const sum = of => all().reduce((t, v) => t + of(v), 0);
                 // Je Pferdetransporter ein Zugfahrzeug mit Reitern
@@ -12308,8 +12316,9 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                         for (const v of pool) { if (!types.includes(v.type)) continue; if (trained() >= rescuers) break; take(v); }
                     }
                     if (trained() < rescuers) {
+                        const anyCrew = !owned || Object.keys(WATER_RESCUE.crew).some(t => owned.has(t));
                         missing.push({ text: `${rescuers - trained()} Wasserretter${own.length ? '' : ' (Tipp: Knopf „Wasserretter“)'}`, optional: trained() >= waterRescuers(m.base || m, core.need.boats),
-                            load: worthLoading('wasserretter') && (!owned || Object.keys(WATER_RESCUE.crew).some(t => owned.has(t))), key: 'wasserretter' });
+                            load: worthLoading('wasserretter') && anyCrew, can: anyCrew, key: 'wasserretter' });
                     }
                 }
 
@@ -12514,6 +12523,14 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                         .filter(id => id && isOpen(id, document) &&
                             document.getElementById('mission_panel_' + id)?.classList.contains('panel-success'));
                 }
+                // Liste für den Durchgang: höchste Credits zuerst, dazu die Einsatzart (mit Variante) je Einsatz
+                function newQueue(ids) {
+                    const list = [...new Set(ids)].map(id => {
+                        const el = document.getElementById('mission_' + id);
+                        return { id, type: ctx.game.missionKeys(el)?.full || '', credits: ctx.game.credits(el) ?? -1 };
+                    }).sort((a, b) => b.credits - a.credits);
+                    return { ids: list.map(x => x.id), types: Object.fromEntries(list.map(x => [x.id, x.type])), done: [], later: [], round: 1, t: Date.now() };
+                }
 
                 ctx.addStyle(`
                     #lsstb-sa-start { margin-left: 4px; touch-action: manipulation; }
@@ -12556,8 +12573,9 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     if (!e.isTrusted) return;                            // nur echte Klicks
                     const ids = refresh();
                     if (!ids.length) { alert('Keine eigenen freigegebenen Einsätze gefunden, bei denen du noch nicht dabei bist.'); return; }
-                    ctx.set('queue', { ids, done: [], skipped: [], t: Date.now() });
-                    const url = '/missions/' + ids[0];
+                    const queue = newQueue(ids);
+                    ctx.set('queue', queue);
+                    const url = '/missions/' + queue.ids[0];
                     const tab = window.open(url, TAB_NAME);
                     if (tab) tab.focus(); else location.href = url;      // Tab vom Browser blockiert: hier öffnen
                 });
@@ -12571,13 +12589,36 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 // queue bleibt null, wenn dieser Einsatz nicht zu einer frischen Liste gehört
                 const queue = (() => {
                     const q = ctx.get('queue', null);
-                    return q && Array.isArray(q.done) && q.ids.includes(id) && Date.now() - q.t < QUEUE_HOURS * 36e5 ? q : null;
+                    return q && Array.isArray(q.done) && q.ids.includes(id) && Date.now() - q.t < QUEUE_HOURS * 36e5
+                        ? { types: {}, later: [], round: 1, ...q } : null;           // Liste aus einer älteren Version ergänzen
                 })();
-                const nextId = () => queue.ids.slice(queue.ids.indexOf(id) + 1)
-                    .find(x => !queue.done.includes(x) && isOpen(x)) || null;
-                function tick(list) {
-                    if (!queue || queue[list].includes(id)) return;
-                    queue[list].push(id);
+                const waiting = x => !queue.done.includes(x) && isOpen(x);
+                // Alles, was in diesem Durchgang nach diesem Einsatz noch kommt
+                const ahead = () => queue.ids.slice(queue.ids.indexOf(id) + 1).filter(x => !queue.later.includes(x) && waiting(x));
+                // Nächster Einsatz. Ist der Durchgang zu Ende, kommen die zurückgestellten wieder dran.
+                const nextId = () => ahead()[0] || queue.later.find(waiting) || null;
+                function markDone() {
+                    if (!queue || queue.done.includes(id)) return;
+                    queue.done.push(id);
+                    ctx.set('queue', queue);
+                }
+                // Diesen Einsatz ans Ende stellen, auf Wunsch mit allen noch offenen derselben Art. Ergebnis: Zahl der weiteren Einsätze
+                function postpone(wholeType) {
+                    const type = queue.types[id];
+                    const same = wholeType && type ? ahead().filter(x => queue.types[x] === type) : [];
+                    queue.later = [...queue.later.filter(x => x !== id), id, ...same];
+                    ctx.set('queue', queue);
+                    return same.length;
+                }
+                // Vor dem Wechsel zu next: Beginnt damit ein neuer Durchgang, rücken die zurückgestellten Einsätze ans Ende der Liste
+                function enter(next, msg = '') {
+                    if (queue.later.includes(next)) {
+                        queue.ids = [...queue.ids.filter(x => !queue.later.includes(x)), ...queue.later];
+                        queue.from = queue.ids.length - queue.later.length;          // hier beginnt der neue Durchgang
+                        queue.later = [];
+                        queue.round++;
+                    }
+                    queue.msg = { id: next, text: msg };
                     ctx.set('queue', queue);
                 }
 
@@ -12643,6 +12684,8 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 const byNeed = () => method === 'bedarf' && listState !== 'fehlt';
                 let chosenAt = 0;           // Zeitpunkt von "AAO wählen", 0 = noch nicht gewählt
                 let incomplete = false;     // laut Spiel sind nicht alle Fahrzeuge der AAO frei
+                let lacking = '';           // was beim Durchgehen der Liste Nötiges fehlt: F stellt den Einsatz dann zurück
+                let lackingAt = 0;          // seit wann (Schutz vor Doppeltipp)
                 let busy = false;           // Alarmierung oder Seitenwechsel läuft
                 let stopped = false;        // Modul wurde ausgeschaltet
                 let loading = false;        // Fahrzeuge werden gerade nachgeladen
@@ -12760,8 +12803,11 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     const last = !!queue && !nextId();
                     const tows = byNeed() && !finished ? autoTows().length : 0;
                     const info2 = finished ? [] : [`${n} Fahrzeuge gewählt${tows ? ` + ${tows} Zugfahrzeuge automatisch` : ''}`, loadBtn() ? 'Fahrzeuganzeige begrenzt' : 'alle Fahrzeuge geladen'];
-                    if (queue) info2.push(`Einsatz ${queue.ids.indexOf(id) + 1} von ${queue.ids.length}`,
-                        `${queue.done.length} alarmiert, ${queue.skipped.length} übersprungen`);
+                    if (queue) {
+                        const from = queue.ids.indexOf(id) >= (queue.from || 0) ? queue.from || 0 : 0;
+                        info2.push(`${queue.round > 1 ? `Durchgang ${queue.round}: ` : ''}Einsatz ${queue.ids.indexOf(id) + 1 - from} von ${queue.ids.length - from}`,
+                            `${queue.done.length} alarmiert, ${queue.later.length} zurückgestellt`);
+                    }
                     text.replaceChildren(h('div', {}, ...headline()));
                     if (!finished && byNeed() && needs?.spread) {
                         const { all, used } = needs.spread;
@@ -12779,6 +12825,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     }
                     if (last && finished) text.append(h('div', { className: 'sa-note' }, 'Fertig, das war der letzte Einsatz deiner Liste.'));
                     else if (note) text.append(h('div', { className: 'sa-note' }, note));
+                    if (queue?.msg?.id === id && queue.msg.text && !finished && !lacking) text.append(h('div', { className: 'sa-small' }, queue.msg.text));
                     text.append(h('div', { className: 'sa-small' }, info2.join(' · ')));
 
                     const K = KEY_GO.toUpperCase();
@@ -12790,8 +12837,9 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     else if (!ready) label(go, byNeed() ? 'Fahrzeuge wählen' : 'AAO wählen', K);
                     else if (incomplete) label(go, 'Trotzdem alarmieren', 'nur Klick');
                     else label(go, last ? 'Alarmieren' : 'Alarmieren + weiter', K);
-                    label(skip, finished ? 'Weiter' : 'Überspringen', KEY_SKIP.toUpperCase());
-                    skip.hidden = last;
+                    if (lacking && !finished) label(skip, last ? 'Noch einmal suchen' : 'Zurückstellen + weiter', K);
+                    else label(skip, finished ? 'Weiter' : queue ? 'Ans Ende stellen' : 'Überspringen', KEY_SKIP.toUpperCase());
+                    skip.hidden = last && !(lacking && !finished);
                     skip.disabled = busy;
                     change.disabled = swap.disabled = busy || loading;
                     label(swap, byNeed() ? 'Methode: Bedarf' : method === 'bedarf' ? 'Bedarf neu laden' : 'Methode: AAO', KEY_METHOD.toUpperCase());
@@ -12805,7 +12853,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     riderBtn.disabled = busy || loading;
                     again.hidden = !finished || !canAlarm;
                     change.hidden = finished || byNeed() || found.how !== 'gemerkt' && found.how !== 'weg' && !found.list.length;
-                    home.hidden = !(last && finished && window.top === window);   // nur wenn der Einsatz als ganze Seite offen ist
+                    home.hidden = !((last && finished || queue?.round > 1) && window.top === window);   // nur wenn der Einsatz als ganze Seite offen ist
                     place();
                 }
                 // Viele Änderungen auf einmal (eine AAO hakt oft Dutzende Fahrzeuge an) nur einmal zeichnen
@@ -12922,7 +12970,8 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                 function isShort(round = 0) {
                     if (byNeed()) {
                         const { missing, wantMore } = makePlan();
-                        return missing.some(x => x.load && !x.optional) || (round < SOFT_LOADS && (wantMore || missing.some(x => x.load)));
+                        // Beim Durchgehen der Liste wird Nötiges immer neu gesucht, auch wenn es eben noch nirgends frei war
+                        return missing.some(x => (queue ? x.can ?? x.load : x.load) && !x.optional) || (round < SOFT_LOADS && (wantMore || missing.some(x => x.load)));
                     }
                     found.list.forEach(a => {
                         try { window.aao_available?.(Number(a.id), false); } catch (e) { /* dann gilt die bisherige Anzeige */ }
@@ -13013,6 +13062,10 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     const hard = open.filter(x => !x.optional).map(x => x.text);
                     const soft = open.filter(x => x.optional && x.load).map(x => x.text);
                     incomplete = hard.length > 0 || unknown.length > 0;
+                    // Nur zurückstellen, wenn Warten hilft: Fahrzeuge, die du gar nicht besitzt, kommen auch später nicht
+                    const open2 = open.filter(x => !x.optional && (x.can ?? x.load)).map(x => x.text);
+                    lacking = !queue ? '' : open2.join(', ') || (checked() ? '' : 'keine passenden Fahrzeuge frei');
+                    if (lacking) lackingAt = Date.now();
                     note = [hard.length && `Fehlt noch: ${hard.join(', ')}.`, soft.length && `Fährt ohne: ${soft.join(', ')} (nicht frei).`, unknown.length && `Unbekannte Anforderung, bitte selbst prüfen: ${unknown.join(', ')}.`,
                         !checked() && 'Keine passenden Fahrzeuge gefunden.'].filter(Boolean).join(' ');
                 }
@@ -13033,16 +13086,18 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     useRiders();                                         // der Spiel-Tab hat inzwischen vielleicht eingelesen
                     // Verfügbarkeit VOR dem Anklicken prüfen: danach sind die Fahrzeuge schon verplant
                     incomplete = isShort(round);
+                    lacking = '';
                     note = '';
+                    const maxLoads = queue && byNeed() ? QUEUE_LOADS : MAX_LOADS;
                     const wanted = () => incomplete || LOAD_MODE === 'alles' || (LOAD_MODE === 'einmal' && round === 0 && !byNeed());
-                    while (wanted() && round < MAX_LOADS && loadBtn()) {
+                    while (wanted() && round < maxLoads && loadBtn()) {
                         loading = true;
                         note = `Lade Fahrzeuge nach, Runde ${round + 1}. Bisher ${uniqueBoxes($$('.vehicle_checkbox')).length} in der Liste.`;
                         draw();
                         if (round > 0) await sleep(LOAD_PAUSE);
                         if (busy) return;                                // inzwischen übersprungen
                         let more = await loadMore(++round);
-                        if (!more && loadBtn()) more = await loadMore(++round);          // einmal wiederholen, falls der Server hakte
+                        if (!more && round < maxLoads && loadBtn()) more = await loadMore(++round);          // einmal wiederholen, falls der Server hakte
                         incomplete = isShort(round);
                         if (!more) break;
                     }
@@ -13119,8 +13174,9 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     if (wait > 0 && wait <= MIN_PAUSE) { note = 'Kurz warten, dann noch einmal drücken.'; return; }
                     ctx.set('last', Date.now());
                     learn();
+                    markDone();
                     const next = queue && nextId();
-                    tick('done');
+                    if (next) enter(next);
                     leave('Die Seite hat nicht gewechselt. Bitte prüfen, ob alarmiert wurde.');
                     const field = document.getElementById('next_mission_id');
                     const nativeNext = document.getElementById('alert_next_btn');
@@ -13131,6 +13187,14 @@ h3 { font-size: 16px; margin: 0 0 4px; }
 
                 function press(byKey) {
                     if (busy || loading || finished) return;
+                    if (lacking && byKey) {
+                        if (Date.now() - lackingAt < DOUBLE_TAP) return;             // Doppeltipp
+                        review();                                                    // inzwischen von Hand ergänzt?
+                        if (lacking) { doSkip(); return; }
+                        chosenAt = Date.now();
+                        draw();
+                        return;
+                    }
                     if (isReady(checked())) {
                         // Letzte Kontrolle direkt vor dem Alarmieren: Sind inzwischen Haken verschwunden?
                         if (byNeed() && needs && !incomplete) {
@@ -13146,10 +13210,20 @@ h3 { font-size: 16px; margin: 0 0 4px; }
 
                 function doSkip() {
                     if (busy) return;
-                    const next = queue && nextId();
+                    let next = queue && nextId();
                     const nativeNext = document.getElementById('mission_next_mission_btn');
                     ctx.set('resume', null);
-                    if (next) { if (!finished) tick('skipped'); leave('Der nächste Einsatz ließ sich nicht öffnen.'); location.href = '/missions/' + next; }
+                    if (next || (queue && lacking && !finished)) {
+                        let msg = '';
+                        if (!finished) {
+                            const more = postpone(!!lacking);
+                            if (lacking) msg = `„${title}“ zurückgestellt${more ? `, dazu ${more} weitere dieser Art` : ''}. Es fehlte: ${lacking}.`;
+                            next = nextId() || id;
+                        }
+                        enter(next, msg);
+                        leave('Der nächste Einsatz ließ sich nicht öffnen.');
+                        location.href = '/missions/' + next;
+                    }
                     else if (!queue && nativeNext) { leave('Der nächste Einsatz ließ sich nicht öffnen.'); nativeNext.click(); }
                     else note = 'Das war der letzte Einsatz deiner Liste.';
                     draw();
@@ -13160,7 +13234,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     delete map[typeKey];
                     ctx.set('map', map);
                     found = { list: [], how: '', options: rank(allAaos(), title).top };   // jetzt gilt, was du wählst oder selbst anklickst
-                    chosenAt = 0; incomplete = false; own = [];
+                    chosenAt = 0; incomplete = false; lacking = ''; own = [];
                     if (typeof window.vehicleSelectionReset === 'function') window.vehicleSelectionReset();
                     note = 'Wähl jetzt die richtige AAO oder klick sie im Einsatzfenster an.';
                     draw();
@@ -13173,7 +13247,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     if (method === 'bedarf' && listState === 'fehlt') { note = 'Lade die Einsatzanforderungen noch einmal …'; draw(); getNeeds(true); return; }
                     method = method === 'bedarf' ? 'aao' : 'bedarf';
                     ctx.set('methode', method);
-                    chosenAt = 0; incomplete = false; own = [];
+                    chosenAt = 0; incomplete = false; lacking = ''; own = [];
                     if (typeof window.vehicleSelectionReset === 'function') window.vehicleSelectionReset();
                     note = '';
                     draw();
@@ -13217,7 +13291,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     spreadMode = { immer: 'klug', klug: 'aus', aus: 'immer' }[spreadMode] || 'immer';
                     ctx.set('ausbreitung2', spreadMode);
                     needs = withExpansion(rawNeeds, missionList, spreadMode);
-                    chosenAt = 0; incomplete = false; own = []; note = '';
+                    chosenAt = 0; incomplete = false; lacking = ''; own = []; note = '';
                     if (typeof window.vehicleSelectionReset === 'function') window.vehicleSelectionReset();
                     draw();
                 }
@@ -13241,7 +13315,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     useWaterCrew();
                     delete emptyKeys.wasserretter;
                     ctx.set('leer', emptyKeys);
-                    chosenAt = 0; incomplete = false; own = [];          // bisherige Auswahl leeren, F wählt neu
+                    chosenAt = 0; incomplete = false; lacking = ''; own = [];          // bisherige Auswahl leeren, F wählt neu
                     if (typeof window.vehicleSelectionReset === 'function') window.vehicleSelectionReset();
                     note = parts.length ? 'Wasserretter gespeichert.' : 'Eigene Wasserretter gelöscht.';
                     draw();
@@ -13262,7 +13336,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                     if (busy) return;
                     delete emptyKeys.reiter;
                     ctx.set('leer', emptyKeys);
-                    chosenAt = 0; incomplete = false; own = [];          // bisherige Auswahl leeren, F wählt neu
+                    chosenAt = 0; incomplete = false; lacking = ''; own = [];          // bisherige Auswahl leeren, F wählt neu
                     if (typeof window.vehicleSelectionReset === 'function') window.vehicleSelectionReset();
                     const total = Object.values(riderMap).reduce((a, b) => a + b, 0);
                     note = !r ? 'Reiter konnten nicht eingelesen werden.' : !r.stations ? 'Keine eigenen Pferdetransporter gefunden.'
@@ -13343,7 +13417,7 @@ h3 { font-size: 16px; margin: 0 0 4px; }
                         if (!own.some(a => a.el === el)) own.push(toAao(el));
                     }
                     // Haken von Hand geändert
-                    if (e.target.closest?.('#mission_alarm_btn, .alert_next, #alert_next_btn, .alert_next_alliance') && checked()) { learn(); tick('done'); }
+                    if (e.target.closest?.('#mission_alarm_btn, .alert_next, #alert_next_btn, .alert_next_alliance') && checked()) { learn(); markDone(); }
                     drawSoon();
                 }, true);
                 ctx.on(document, 'change', drawSoon);
