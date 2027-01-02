@@ -41,3 +41,31 @@ jobs:
         with:
           persist-credentials: false
       - run: node tests/browser.mjs
+
+  # Nur dev und nur nach bestandenen Prüfungen: Fassungen mit "DEV" im Namen bauen und in den Zweig dev-install legen.
+  # Von dort holen sich die installierten DEV-Scripts ihre Updates.
+  dev-fassung:
+    name: DEV-Fassungen veröffentlichen
+    needs: [scripts, browser]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Bauen und ablegen
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch --depth=1 origin dev-install; then
+            git worktree add -B dev-install ../fassung FETCH_HEAD
+          else
+            git worktree add --orphan -b dev-install ../fassung
+          fi
+          node werkzeuge/dev-fassung.mjs --ziel ../fassung --nummer "$GITHUB_RUN_NUMBER"
+          cd ../fassung
+          git add -A
+          if git diff --cached --quiet; then echo "Nichts Neues"; exit 0; fi
+          git commit -m "DEV-Fassungen aus dev ${GITHUB_SHA::7}"
+          git push origin dev-install
